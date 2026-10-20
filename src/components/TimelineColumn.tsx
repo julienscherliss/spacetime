@@ -18,7 +18,7 @@ import { GroupTimelineBlock } from '@/components/GroupTimelineBlock';
 import { GroupNamePrompt } from '@/components/GroupNamePrompt';
 import { CondensedTaskBlock } from '@/components/CondensedTaskBlock';
 import { timeToMinutes, minutesToTime, snapTo15, formatTime12h, formatHour12h } from '@/hooks/useCurrentTime';
-import { Calendar as CalIcon, Check, Copy, Unlink, Link, XCircle, Info } from 'lucide-react';
+import { Calendar as CalIcon, Check, Copy, Link, XCircle, Info } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { getOccupiedSlots, findValidPosition, clampResize, wouldOverlap, getRoutineConflicts, getCalendarConflicts } from '@/utils/collisionDetection';
 import { clusterTasks, TaskCluster, getZoomForCluster } from '@/utils/taskClustering';
@@ -1977,10 +1977,10 @@ export function TimelineColumn({
                     ? 'border-primary/50 bg-primary/[0.06]'
                     : 'border-muted-foreground/30 bg-muted/[0.06]'
           }`}>
-            <div className={`px-2 py-1 flex items-center gap-1.5 h-full ${
+            <div className={`px-2 py-1 flex flex-wrap content-center items-center gap-x-1.5 gap-y-0 h-full ${
               scheduledDragBlocked ? 'justify-center flex-col' : scheduledDragRelinkMode ? 'justify-center flex-col' : ''
-            }`}>
-              <span className={`text-[10px] font-mono transition-colors duration-200 ${
+            } ${!scheduledDragBlocked && !scheduledDragRelinkMode ? 'pr-6' : ''}`}>
+              <span className={`text-[10px] leading-none whitespace-nowrap font-mono transition-colors duration-200 ${
                 scheduledDragBlocked
                   ? 'text-destructive/70'
                   : scheduledDragRelinkMode
@@ -2006,12 +2006,12 @@ export function TimelineColumn({
                 </>
               )}
               {!scheduledDragBlocked && !scheduledDragCopyMode && !scheduledDragRelinkMode && scheduledDragIsLinked && (
-                <span className={`text-[8px] font-mono tracking-wider uppercase transition-colors duration-200 ${
+                <span className={`text-[8px] leading-none whitespace-nowrap font-mono tracking-wider uppercase transition-colors duration-200 ${
                   scheduledDragUnlinkMode
                     ? 'text-destructive/50'
                     : 'text-primary/40'
                 }`}>
-                  {scheduledDragUnlinkMode ? 'unlink this' : 'move linked'}
+                  {scheduledDragUnlinkMode ? 'move this only' : 'move linked'}
                 </span>
               )}
             </div>
@@ -2023,12 +2023,12 @@ export function TimelineColumn({
                 <Copy size={14} />
               </div>
             )}
-            {/* Unlink icon on far right for linked tasks */}
+            {/* Move-linked option on the far right for linked tasks */}
             {!scheduledDragBlocked && scheduledDragIsLinked && !scheduledDragRelinkMode && (
               <div className={`absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors duration-150 ${
-                scheduledDragUnlinkMode ? 'text-destructive/70' : 'text-muted-foreground/25'
+                scheduledDragUnlinkMode ? 'text-muted-foreground/25' : 'text-primary/70'
               }`}>
-                <Unlink size={14} />
+                <Link size={14} />
               </div>
             )}
           </div>

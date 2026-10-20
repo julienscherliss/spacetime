@@ -1,0 +1,89 @@
+import React from 'react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { TimelineColumn } from '@/components/TimelineColumn';
+import { useTaskStore, type Task } from '@/store/taskStore';
+import { useScheduledDragStore } from '@/store/scheduledDragStore';
+import { useTimezoneStore } from '@/store/timezoneStore';
+
+vi.mock('@/integrations/supabase/client', () => ({ supabase: { auth: {
+  getSession: async () => ({ data: { session: null } }),
+  onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+} } }));
+const date = '2026-04-02';
+const base: Task = { id: 'parent', title: 'Recurring probe', date: '2026-04-01', time: '09:00',
+  duration: 30, priority: 0, originalPriority: 0, completed: false, createdAt: '2026-04-01T00:00:00Z',
+  moveCount: 0, type: 'recurring', recurrence: { type: 'daily' }, linked: true, linkedGroupId: 'series', seriesId: 'series' };
+const initial = useTaskStore.getState();
+beforeEach(() => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date('2026-04-02T12:00:00Z'));
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => null });
+  useTimezoneStore.setState({ mobilityMode: 'normal' });
+  useScheduledDragStore.getState().cancel();
+  useTaskStore.setState({ tasks: [base, { ...base, id: 'occurrence', date, isRecurrenceInstance: true,
+    recurrenceParentId: 'parent' }, { ...base, id: 'next', date: '2026-04-03', isRecurrenceInstance: true,
+    recurrenceParentId: 'parent' }] });
+});
+afterEach(() => { cleanup(); useTaskStore.setState(initial); useScheduledDragStore.getState().cancel(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); delete (document as any).elementFromPoint; });
+function setup() {
+  function Timeline() { const tasks = useTaskStore(s => s.tasks); return <TimelineColumn date={date}
+    tasks={tasks.filter(t => t.date === date)} nowMinutes={0} isToday={false} hourHeight={60} />; }
+  const view = render(<Timeline />);
+  const column = view.container.querySelector('[data-timeline-column]')!;
+  const block = view.container.querySelector('[data-task-block]')!;
+  vi.spyOn(column, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 300, top: 0, bottom: 1440, width: 300, height: 1440, x: 0, y: 0, toJSON() {} });
+  vi.spyOn(block, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 300, top: 180, bottom: 210, width: 300, height: 30, x: 0, y: 180, toJSON() {} });
+  fireEvent.pointerDown(block, { clientX: 100, clientY: 190, button: 0 });
+  act(() => vi.advanceTimersByTime(300));
+  return view;
+}
+const move = (x: number) => fireEvent.pointerMove(window, { clientX: x, clientY: 250 });
+const drop = () => fireEvent.pointerUp(window, { clientX: 100, clientY: 250 });
+
+it('defaults a linked drag to moving only this occurrence; the rest of the series and vacated slot survive', () => {
+  setup();
+  expect(useScheduledDragStore.getState().unlinkMode).toBe(true);
+  move(100);
+  expect(screen.getByText('move this only')).toBeInTheDocument();
+  drop();
+  expect(useTaskStore.getState().tasks.find(t => t.id === 'occurrence')).toMatchObject({ time: '10:00', linked: false, detachedFromSeries: true, type: 'one-time' });
+  expect(useTaskStore.getState().tasks.find(t => t.id === 'next')).toMatchObject({ time: '09:00', linked: true });
+  expect(useTaskStore.getState().tasks.find(t => t.id === 'parent')?.recurrenceExceptions).toContain(date);
+  act(() => useTaskStore.getState().generateRecurringInstances(date, '2026-04-04'));
+  expect(useTaskStore.getState().tasks.filter(t => t.date === date)).toHaveLength(1);
+});
+
+it('opts into moving the linked series in the rightmost strip', () => {
+  setup(); move(285);
+  expect(useScheduledDragStore.getState().unlinkMode).toBe(false);
+  expect(screen.getByText('move linked')).toBeInTheDocument();
+  drop();
+  expect(useTaskStore.getState().tasks.every(t => t.time === '10:00' && t.linked)).toBe(true);
+});
+
+it('returns to single-occurrence mode when the pointer leaves the right-side option', () => {
+  setup(); move(285); move(100);
+  expect(useScheduledDragStore.getState().unlinkMode).toBe(true);
+  drop();
+  expect(useTaskStore.getState().tasks.find(t => t.id === 'next')?.time).toBe('09:00');
+});
+
+it('cancels without detaching or changing a task', () => {
+  setup(); move(100); const before = useTaskStore.getState().tasks;
+  fireEvent.pointerCancel(window);
+  expect(useTaskStore.getState().tasks).toBe(before);
+  expect(useScheduledDragStore.getState().active).toBe(false);
+});
+
+it('keeps the right-side copy gesture for ordinary tasks', () => {
+  useTaskStore.setState({ tasks: [{ ...base, id: 'plain', date, type: 'one-time', recurrence: undefined,
+    linked: false, linkedGroupId: undefined, seriesId: undefined }] });
+  setup(); move(285);
+  expect(useScheduledDragStore.getState().copyMode).toBe(true);
+  expect(useScheduledDragStore.getState().unlinkMode).toBe(false);
+  drop();
+  expect(useTaskStore.getState().tasks).toHaveLength(2);
+  expect(useTaskStore.getState().tasks.map(t => t.time).sort()).toEqual(['09:00', '10:00']);
+});
