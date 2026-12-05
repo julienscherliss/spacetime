@@ -6,7 +6,7 @@ import { LibraryPanel } from '@/components/LibraryPanel';
 import { useQuickAddStore } from '@/store/quickAddStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useTaskStore } from '@/store/taskStore';
-import { useLibraryDuePrompt } from '@/components/LibraryDueDatePrompt';
+import { LibraryDueDatePrompt, useLibraryDuePrompt } from '@/components/LibraryDueDatePrompt';
 
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { auth: {
   getSession: async () => ({ data: { session: null } }),
@@ -81,4 +81,112 @@ it('retains the compact Enter-to-date-prompt flow', async () => {
   expect(useQuickAddStore.getState().open).toBe(true);
   act(() => useLibraryDuePrompt.getState().clear());
   expect(useQuickAddStore.getState().open).toBe(false);
+});
+
+
+const tags = [
+  { value: 'work', label: 'Work' },
+  { value: 'personal', label: 'Personal' },
+  { value: 'personal/errands', label: 'Personal / Errands' },
+];
+
+it.each(['quick', 'sidebar', 'fullscreen'] as const)('keeps the selected tag when Enter submits a compact %s draft through the due-date prompt', async (surface) => {
+  useLibraryStore.setState({ categories: tags });
+  if (surface === 'fullscreen') useTaskStore.setState({ viewMode: 'focus' });
+  render(<>{surface === 'quick' ? <QuickAddBar /> : <LibraryPanel />}<LibraryDueDatePrompt /></>);
+  const title = screen.getByPlaceholderText(/^Add to library/);
+  fireEvent.change(title, { target: { value: 'Buy groceries #pers' } });
+  await act(async () => {
+    fireEvent.keyDown(title, { key: 'Enter' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  expect(useLibraryDuePrompt.getState().pending).toMatchObject({
+    title: 'Buy groceries', category: 'personal',
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'None', exact: true }));
+  expect(useLibraryStore.getState().items).toHaveLength(1);
+  expect(useLibraryStore.getState().items[0]).toMatchObject({ title: 'Buy groceries', category: 'personal' });
+});
+
+it.each(['quick', 'sidebar', 'fullscreen'] as const)('persists the most recently chosen subtag and draft details on Enter in %s', async (surface) => {
+  useLibraryStore.setState({ categories: tags });
+  if (surface === 'fullscreen') useTaskStore.setState({ viewMode: 'focus' });
+  render(surface === 'quick' ? <QuickAddBar /> : <LibraryPanel />);
+  const title = screen.getByPlaceholderText(/^Add to library/);
+  fireEvent.click(screen.getByRole('button', { name: 'Expand details' }));
+  fireEvent.change(screen.getByLabelText('Details', { exact: true }), { target: { value: 'Keep this note' } });
+  fireEvent.change(title, { target: { value: 'Buy groceries #work' } });
+  fireEvent.keyDown(title, { key: 'Tab' });
+  expect(title).toHaveValue('Buy groceries');
+  fireEvent.change(title, { target: { value: 'Buy groceries //errands' } });
+  await act(async () => {
+    fireEvent.keyDown(title, { key: 'Enter' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  expect(useLibraryStore.getState().items).toHaveLength(1);
+  expect(useLibraryStore.getState().items[0]).toMatchObject({
+    title: 'Buy groceries', category: 'personal/errands', note: 'Keep this note',
+  });
+  expect(useLibraryDuePrompt.getState().pending).toBeNull();
+});
+
+it.each(['quick', 'sidebar', 'fullscreen'] as const)('keeps a clicked tag when using the expanded Add button in %s', (surface) => {
+  useLibraryStore.setState({ categories: tags });
+  if (surface === 'fullscreen') useTaskStore.setState({ viewMode: 'focus' });
+  render(surface === 'quick' ? <QuickAddBar /> : <LibraryPanel />);
+  fireEvent.click(screen.getByRole('button', { name: 'Expand details' }));
+  const title = screen.getByPlaceholderText(/^Add to library/);
+  fireEvent.change(title, { target: { value: 'Buy groceries #pers' } });
+  fireEvent.click(screen.getByRole('button', { name: '#Personal', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: /^Add$/ }));
+  expect(useLibraryStore.getState().items).toHaveLength(1);
+  expect(useLibraryStore.getState().items[0]).toMatchObject({ title: 'Buy groceries', category: 'personal' });
+});
+
+it.each(['quick', 'sidebar', 'fullscreen'] as const)('preserves the selected tag when Enter confirms a due date in %s', async (surface) => {
+  useLibraryStore.setState({ categories: tags });
+  if (surface === 'fullscreen') useTaskStore.setState({ viewMode: 'focus' });
+  render(surface === 'quick' ? <QuickAddBar /> : <LibraryPanel />);
+  const title = screen.getByPlaceholderText(/^Add to library/);
+  fireEvent.change(title, { target: { value: 'Buy groceries #pers' } });
+  fireEvent.keyDown(title, { key: 'Tab' });
+  fireEvent.change(title, { target: { value: 'Buy groceries @tomorrow' } });
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const expectedDate = [tomorrow.getFullYear(), String(tomorrow.getMonth() + 1).padStart(2, '0'), String(tomorrow.getDate()).padStart(2, '0')].join('-');
+  await act(async () => {
+    fireEvent.keyDown(title, { key: 'Enter' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  expect(useLibraryStore.getState().items).toHaveLength(1);
+  expect(useLibraryStore.getState().items[0]).toMatchObject({ title: 'Buy groceries', category: 'personal', dueDate: expectedDate });
+  expect(useLibraryDuePrompt.getState().pending).toBeNull();
+});
+
+it('does not resurrect a cleared shortcut due date when saving a tagged task', () => {
+  useLibraryStore.setState({ categories: tags });
+  render(<QuickAddBar />);
+  fireEvent.click(screen.getByRole('button', { name: 'Expand details' }));
+  const title = screen.getByPlaceholderText(/^Add to library/);
+  fireEvent.change(title, { target: { value: 'Buy groceries @tomorrow' } });
+  fireEvent.keyDown(title, { key: 'Tab' });
+  fireEvent.click(screen.getByRole('button', { name: 'Tomorrow', exact: true }));
+  fireEvent.change(title, { target: { value: 'Buy groceries #pers' } });
+  fireEvent.keyDown(title, { key: 'Enter' });
+  expect(useLibraryStore.getState().items).toHaveLength(1);
+  expect(useLibraryStore.getState().items[0]).toMatchObject({ title: 'Buy groceries', category: 'personal', dueDate: null });
+});
+
+it('saves a tag selected in the library detail pane even when immediately closed', async () => {
+  const { LibraryDetailPane } = await import('@/components/LibraryDetailPane');
+  useLibraryStore.setState({ categories: tags });
+  const id = useLibraryStore.getState().addItem('Buy groceries');
+  const item = useLibraryStore.getState().items.find(i => i.id === id)!;
+  const view = render(<LibraryDetailPane item={item} onClose={() => view.unmount()} />);
+  const title = screen.getByPlaceholderText('What needs doing…');
+  fireEvent.change(title, { target: { value: 'Buy groceries #pers' } });
+  fireEvent.keyDown(title, { key: 'Enter' });
+  expect(title).toHaveValue('Buy groceries');
+  fireEvent.click(screen.getByRole('button', { name: 'Close library details' }));
+  expect(useLibraryStore.getState().items[0]).toMatchObject({ title: 'Buy groceries', category: 'personal' });
 });
