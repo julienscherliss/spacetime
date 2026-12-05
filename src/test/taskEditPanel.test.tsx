@@ -172,3 +172,14 @@ it('uses the available phone height when the keyboard also resizes the layout vi
     Object.defineProperty(window, 'visualViewport', { configurable: true, value: oldViewport });
   }
 });
+
+it('retains the selected tag when saving an existing scheduled task', () => {
+  render(<TaskEditPanel />);
+  const title = screen.getByLabelText('Task name');
+  fireEvent.change(title, { target: { value: 'Morning review #work' } });
+  fireEvent.keyDown(title, { key: 'Enter' });
+  expect(title).toHaveValue('Morning review');
+  act(() => vi.advanceTimersByTime(400));
+  fireEvent.click(screen.getByLabelText('Done editing task'));
+  expect(current()).toMatchObject({ title: 'Morning review', category: 'work' });
+});

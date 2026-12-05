@@ -19,7 +19,6 @@ export function QuickAddBar() {
   const [quickDueDate, setQuickDueDate] = useState('');
   const [quickCategory, setQuickCategory] = useState('');
   const details = useInlineLibraryDraft();
-  const pendingShortcutDueDate = useRef<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const awaitingPromptRef = useRef(false);
 
@@ -47,7 +46,6 @@ export function QuickAddBar() {
       setQuickDueDate('');
       setQuickCategory('');
       details.reset();
-      pendingShortcutDueDate.current = null;
       awaitingPromptRef.current = false;
       // Focus and move caret to the end after the bar mounts.
       requestAnimationFrame(() => {
@@ -70,8 +68,7 @@ export function QuickAddBar() {
     const titleText = cleanTitle(overrides?.title ?? input);
     if (!titleText) return;
     const autoCategory = overrides?.category ?? quickCategory;
-    const dueDate = overrides?.dueDate ?? pendingShortcutDueDate.current ?? quickDueDate;
-    pendingShortcutDueDate.current = null;
+    const dueDate = overrides?.dueDate ?? quickDueDate;
 
     const fields = details.fields();
     if (dueDate || details.expanded) {
@@ -150,9 +147,8 @@ export function QuickAddBar() {
                       onSelectDate={(dateStr, cleaned) => {
                         setInput(cleaned);
                         setQuickDueDate(dateStr);
-                        pendingShortcutDueDate.current = dateStr;
                       }}
-                      onSubmitAfterSelect={(dateStr) => handleAdd({ dueDate: dateStr })}
+                      onSubmitAfterSelect={handleAdd}
                     />
                   </div>
                   {quickCategory && (

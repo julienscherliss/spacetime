@@ -33,7 +33,7 @@ interface DateAutocompleteProps {
   inputValue: string;
   inputRef?: React.RefObject<HTMLInputElement>;
   onSelectDate: (dateStr: string, cleanedValue: string) => void;
-  onSubmitAfterSelect?: (dateStr: string) => void;
+  onSubmitAfterSelect?: (selection: { dueDate: string; title: string }) => void;
 }
 
 export function DateAutocomplete({ inputValue, inputRef, onSelectDate, onSubmitAfterSelect }: DateAutocompleteProps) {
@@ -83,6 +83,9 @@ export function DateAutocomplete({ inputValue, inputRef, onSelectDate, onSubmitA
       } else if (e.key === ' ' || e.key === 'Enter' || e.key === 'Tab') {
         if (options[selectedIdx]) {
           e.preventDefault();
+          // The autocomplete owns this key; don't also submit the parent form.
+          e.stopPropagation();
+          e.stopImmediatePropagation();
           const opt = options[selectedIdx];
           if (opt.date === '__calendar__') {
             setShowCalendar(true);
@@ -91,8 +94,7 @@ export function DateAutocomplete({ inputValue, inputRef, onSelectDate, onSubmitA
             onSelectDate(opt.date, cleaned);
             setShowMenu(false);
             if (e.key === 'Enter' && onSubmitAfterSelect) {
-              const picked = opt.date;
-              setTimeout(() => onSubmitAfterSelect(picked), 0);
+              onSubmitAfterSelect({ dueDate: opt.date, title: cleaned });
             }
           }
         }
@@ -103,7 +105,7 @@ export function DateAutocomplete({ inputValue, inputRef, onSelectDate, onSubmitA
     };
     el.addEventListener('keydown', handler);
     return () => el.removeEventListener('keydown', handler);
-  }, [showMenu, showCalendar, selectedIdx, options, inputValue, onSelectDate, inputRef]);
+  }, [showMenu, showCalendar, selectedIdx, options, inputValue, onSelectDate, onSubmitAfterSelect, inputRef]);
 
   if (!showMenu) return null;
 

@@ -413,7 +413,7 @@ function clearAllUserState(): boolean {
   catch { blockRecovery(); return false; }
   if (ownedCacheEnabled) closeOwnedCache();
   useTaskStore.setState({ tasks: [], editingTaskId: null, focusTaskId: null, focusEntryPanel: null });
-  useLibraryStore.setState({ items: [], categories: [] });
+  useLibraryStore.setState({ items: [], categories: [], hideFutureTasks: false });
   useGoalsStore.setState({ goals: [], lastCelebrated: {} });
   useReflectionStore.setState({ daily: {}, reasonFreq: {}, customReasons: [], recentTips: [], activePrompt: null });
   useCalendarStore.setState({ completedEventIds: [], deletedEventIds: [], eventCategories: {}, editingEventId: null });
@@ -836,9 +836,9 @@ export async function loadFromDB(
       // The store persists items and categories together. Restore both in one
       // write so an interruption cannot persist items with cleared categories.
       useLibraryStore.setState({
-        // Restore only this view preference from the verified owner's cache;
+        // Restore only these view preferences from the verified owner's cache;
         // never rehydrate stale library content over the freshly loaded rows.
-        ...(options.restart && !options.skipLibrary ? { showDetails: cachedLibrary?.showDetails === true } : {}),
+        ...(options.restart && !options.skipLibrary ? { showDetails: cachedLibrary?.showDetails === true, hideFutureTasks: cachedLibrary?.hideFutureTasks === true } : {}),
         ...(!options.skipLibrary ? { items: canRestore && dirtyLibrary ? cachedLibrary.items : remoteItems } : {}),
         ...(!options.skipCategories ? { categories: canRestore && dirtyCategories ? cachedLibrary.categories : remoteCategories } : {}),
       });
