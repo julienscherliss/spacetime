@@ -94,7 +94,7 @@ export function useAuth() {
     const { useCarryStore } = await import('@/store/carryStore');
     const { useCalendarStore } = await import('@/store/calendarStore');
     useTaskStore.setState({ tasks: [], editingTaskId: null, focusTaskId: null, focusEntryPanel: null });
-    useLibraryStore.setState({ items: [] });
+    useLibraryStore.setState({ items: [], hideFutureTasks: false });
     useCarryStore.setState({ carried: null });
     // Wipe Google Calendar UI state so the next signed-in user does not see
     // the previous user's connection/calendars/events. The connection itself
