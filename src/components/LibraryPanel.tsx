@@ -9,7 +9,7 @@ import {
 import {
   X, Plus, Check, Clock, AlertTriangle, Trash2,
   ArrowDownAZ, CalendarClock, Tag, ChevronDown, ChevronRight, GripVertical, CalendarDays,
-  PanelLeftClose, PanelLeftOpen, AlignLeft,
+  PanelLeftClose, PanelLeftOpen, AlignLeft, Eye, EyeOff,
 } from 'lucide-react';
 import { TagAutocomplete, isSubtagOf, hasSubtags, getParentValue } from '@/components/TagAutocomplete';
 import { DateAutocomplete } from '@/components/DateAutocomplete';
@@ -592,6 +592,23 @@ export function LibraryPanel() {
   const setSidebarMode = useLibraryStore((s) => s.setSidebarMode);
   const showDetails = useLibraryStore((s) => s.showDetails);
   const setShowDetails = useLibraryStore((s) => s.setShowDetails);
+  const hideFutureTasks = useLibraryStore((s) => s.hideFutureTasks);
+  const setHideFutureTasks = useLibraryStore((s) => s.setHideFutureTasks);
+  const [today, setToday] = useState(() => formatLocalDate(new Date()));
+  // Refresh an open filtered view across midnight or when resuming the app.
+  useEffect(() => {
+    if (!panelOpen || !hideFutureTasks) return;
+    const refresh = () => setToday(formatLocalDate(new Date()));
+    refresh();
+    const interval = setInterval(refresh, 60_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [panelOpen, hideFutureTasks]);
   const detailsToggle = (
     <button
       aria-label={showDetails ? 'Hide library details' : 'Show library details'}
@@ -601,6 +618,23 @@ export function LibraryPanel() {
     >
       <AlignLeft size={16} strokeWidth={1.5} />
       Details
+    </button>
+  );
+
+  const futureToggle = (
+    <button
+      type="button"
+      aria-label="Hide tasks due in more than 10 days"
+      aria-pressed={hideFutureTasks}
+      title={hideFutureTasks ? 'Show tasks due in more than 10 days' : 'Hide tasks due in more than 10 days'}
+      onClick={() => {
+        setToday(formatLocalDate(new Date()));
+        setHideFutureTasks(!hideFutureTasks);
+      }}
+      className={`flex shrink-0 items-center gap-1.5 min-h-11 px-2 rounded-md font-mono text-[11px] transition-colors ${hideFutureTasks ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:text-foreground'}`}
+    >
+      {hideFutureTasks ? <EyeOff size={16} strokeWidth={1.5} /> : <Eye size={16} strokeWidth={1.5} />}
+      &gt;10d
     </button>
   );
 
@@ -654,7 +688,17 @@ export function LibraryPanel() {
     return () => window.removeEventListener('library:open-fullscreen', handler);
   }, [setPanelOpen]);
 
-  const items = getFilteredItems();
+  const matchingItems = getFilteredItems();
+  const baseDate = parseLocalDate(today);
+  const items = hideFutureTasks
+    ? matchingItems.filter(item => !item.dueDate || !(getLocalDayDiff(item.dueDate, baseDate) > 10))
+    : matchingItems;
+  const hiddenCount = matchingItems.length - items.length;
+  const hiddenSummary = hideFutureTasks && hiddenCount > 0 ? (
+    <p role="status" className="px-3 py-3 text-center font-mono text-[10px] text-muted-foreground/60">
+      {hiddenCount} future task{hiddenCount === 1 ? '' : 's'} hidden
+    </p>
+  ) : null;
   const allItems = useLibraryStore((s) => s.items);
   const totalCount = allItems.filter((i) => !i.completed && !i.deletedAt).length;
 
@@ -797,8 +841,9 @@ export function LibraryPanel() {
                   <span className="text-[12px] font-mono tracking-[0.14em] text-foreground font-semibold">
                     LIBRARY
                   </span>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-1.5 sm:gap-3">
                     {detailsToggle}
+                    {futureToggle}
                     <span className="text-[11px] font-mono text-muted-foreground/50">{totalCount}</span>
                     <button
                       onClick={() => setSidebarMode(!sidebarMode)}
@@ -1087,6 +1132,7 @@ export function LibraryPanel() {
                           ))}
                         </div>
                       )}
+                      {hiddenSummary}
                     </div>
                   </div>
 
@@ -1109,8 +1155,9 @@ export function LibraryPanel() {
                   <span className="text-[12px] font-mono tracking-[0.14em] text-foreground font-semibold">
                     LIBRARY
                   </span>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-1.5 sm:gap-3">
                     {detailsToggle}
+                    {futureToggle}
                     <span className="text-[11px] font-mono text-muted-foreground/50">{totalCount}</span>
                     <button
                       onClick={() => setPanelOpen(false)}
@@ -1416,6 +1463,7 @@ export function LibraryPanel() {
                       ))}
                     </div>
                   )}
+                  {hiddenSummary}
                 </div>
 
                 {/* FAB — focus the add input */}
