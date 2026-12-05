@@ -5,7 +5,7 @@ interface TagAutocompleteProps {
   inputValue: string;
   placement?: 'overlay' | 'inline';
   onSelectTag: (category: CategoryDef, cleanedValue: string) => void;
-  onSubmitAfterSelect?: () => void;
+  onSubmitAfterSelect?: (selection: { category: string; title: string }) => void;
   inputRef?: React.RefObject<HTMLInputElement>;
   anchorRef?: React.RefObject<HTMLElement>;
 }
@@ -162,10 +162,14 @@ export function TagAutocomplete({ inputValue, onSelectTag, onSubmitAfterSelect, 
           // both inserts the tag AND submits the form, creating a duplicate task.
           (e as any).stopImmediatePropagation?.();
           const cleaned = inputValue.replace(/#\S*$/, '').replace(/\/\/\S*$/, '').trim();
-          onSelectTag(suggestions[selectedIdx], cleaned);
+          const selected = suggestions[selectedIdx];
+          onSelectTag(selected, cleaned);
           setSuggestions([]);
           if (e.key === 'Enter' && onSubmitAfterSelect) {
-            setTimeout(() => onSubmitAfterSelect(), 0);
+            // The parent still has its pre-selection React state in this event.
+            // Pass the chosen tag and title explicitly instead of relying on
+            // a timeout (which still closes over the old render).
+            onSubmitAfterSelect({ category: selected.value, title: cleaned });
           }
         }
       } else if (e.key === 'Escape') {
@@ -176,7 +180,7 @@ export function TagAutocomplete({ inputValue, onSelectTag, onSubmitAfterSelect, 
     };
     el.addEventListener('keydown', handler);
     return () => el.removeEventListener('keydown', handler);
-  }, [suggestions, selectedIdx, inputValue, onSelectTag, inputRef]);
+  }, [suggestions, selectedIdx, inputValue, onSelectTag, onSubmitAfterSelect, inputRef]);
 
   if (suggestions.length === 0) return null;
 

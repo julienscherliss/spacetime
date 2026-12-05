@@ -878,10 +878,10 @@ export function TimelineColumn({
     };
   }, [creating, getMinutesFromY, HOUR_HEIGHT, cancelGroupHoldTimer]);
 
-  const handleNewTaskSubmit = useCallback(() => {
+  const handleNewTaskSubmit = useCallback((selection?: { title?: string; category?: string; dueDate?: string }) => {
     // Read from refs so values set synchronously (e.g. by TagAutocomplete just
     // before invoking submit) are visible even if React hasn't re-rendered yet.
-    const rawTitle = newTaskTitleRef.current || newTaskTitle;
+    const rawTitle = selection?.title ?? (newTaskTitleRef.current || newTaskTitle);
     const cleanTitle = rawTitle.replace(/#\S*$/, '').replace(/\/\/\S*$/, '').replace(/@\S*$/, '').trim();
     if (!newTaskInput || !cleanTitle) {
       setNewTaskInput(null);
@@ -890,8 +890,8 @@ export function TimelineColumn({
       return;
     }
 
-    const category = newTaskCategoryRef.current || newTaskCategory || undefined;
-    const dueDate = newTaskDueDateRef.current || newTaskDueDate || undefined;
+    const category = selection?.category ?? newTaskCategoryRef.current ?? newTaskCategory;
+    const dueDate = selection?.dueDate ?? newTaskDueDateRef.current ?? newTaskDueDate;
 
     // Collision check before creating
     const allTasks = useTaskStore.getState().tasks;

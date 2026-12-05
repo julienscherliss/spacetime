@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { auth: {
   getSession: async () => ({ data: { session: null } }),
@@ -70,6 +70,31 @@ describe('task interactions save once and retain their semantics', () => {
     const pending = reflection.getState().activePrompt!;
     store.getState().forceMoveTask(pending.taskId, pending.newDate, pending.newTime, pending.newDuration);
     expect(store.getState().tasks[0]).toMatchObject({ time: '10:00', duration: 45 });
+  });
+  it.each(['tag', 'date'] as const)('creates exactly one tagged timeline task when Enter confirms a %s shortcut', async (shortcut) => {
+    const { store } = await fixture();
+    store.setState({ tasks: [] });
+    const { useLibraryStore } = await import('@/store/libraryStore');
+    useLibraryStore.setState({ categories: [{ value: 'work', label: 'Work' }] });
+    const { TimelineColumn } = await import('@/components/TimelineColumn');
+    function Timeline() { const tasks = store(state => state.tasks); return <TimelineColumn date={date} tasks={tasks} nowMinutes={0} isToday={false} hourHeight={60}/>; }
+    const view = render(<Timeline/>);
+    const column = view.container.querySelector('[data-timeline-column]')!;
+    fireEvent.mouseDown(column, { clientY: 120 });
+    fireEvent.mouseUp(window);
+    const title = screen.getByPlaceholderText(/^Task name/);
+    fireEvent.change(title, { target: { value: 'Plan the shoot #work' } });
+    if (shortcut === 'date') {
+      fireEvent.keyDown(title, { key: 'Tab' });
+      fireEvent.change(title, { target: { value: 'Plan the shoot @tomorrow' } });
+    }
+    await act(async () => {
+      fireEvent.keyDown(title, { key: 'Enter' });
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    expect(store.getState().tasks).toHaveLength(1);
+    expect(store.getState().tasks[0]).toMatchObject({ title: 'Plan the shoot', category: 'work' });
+    if (shortcut === 'date') expect(store.getState().tasks[0].dueDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
   it('previews resize movement without saving until release', async () => {
     const { store, cache } = await fixture();
