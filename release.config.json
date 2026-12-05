@@ -1,8 +1,8 @@
 {
-  "mac": "1.0.29",
-  "ios": 29,
-  "webBaseSource": "fd15347ccfb2bab1eeb0db7d9a5e2faa83ef2e5e",
+  "mac": "1.0.30",
+  "ios": 30,
+  "webBaseSource": "99dac9c04e31fc25906c2a71ffd32112eafefb5c",
   "repo": "julienscherliss/spacetime",
   "website": "https://launchspacetime.com",
-  "notes": "Quick Add and Library now expand inline for notes, subtasks, duration and urgency. Drafts are preserved when collapsed, and adding saves the complete item without opening another editor. Clean text-field focus styling preserves the existing Spacetime look. Existing account data is retained."
+  "notes": "Fix tags and due dates when saving Library, Quick Add and timeline tasks; save pending Library edits when closing details. Add an optional >10d Library visibility toggle with a remembered preference and hidden count. Existing account data is retained."
 }

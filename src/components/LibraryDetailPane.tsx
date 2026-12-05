@@ -152,9 +152,26 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
 
   useEffect(() => {
     if (autoSaveRef.current) clearTimeout(autoSaveRef.current);
-    autoSaveRef.current = setTimeout(doSave, 600);
-    return () => { if (autoSaveRef.current) clearTimeout(autoSaveRef.current); };
+    autoSaveRef.current = setTimeout(() => {
+      autoSaveRef.current = null;
+      doSave();
+    }, 600);
+    return () => {
+      if (autoSaveRef.current) clearTimeout(autoSaveRef.current);
+      autoSaveRef.current = null;
+    };
   }, [title, note, duration, category, icon, isUrgent, isImportant, dueDate, subtasks, attachments]);
+
+  // Closing the editor must not cancel a pending edit (including a newly
+  // selected tag) just because the autosave debounce has not elapsed yet.
+  const handleClose = () => {
+    if (autoSaveRef.current) {
+      clearTimeout(autoSaveRef.current);
+      autoSaveRef.current = null;
+      doSave();
+    }
+    onClose();
+  };
 
   const MAX_FILE_SIZE = 25 * 1024 * 1024;
 
@@ -230,7 +247,8 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
       <div className="px-5 pt-4 pb-1 flex items-center justify-between border-b border-border/30">
         <span className="text-[10px] font-mono tracking-[0.14em] text-muted-foreground/50">DETAIL</span>
         <button
-          onClick={onClose}
+          onClick={handleClose}
+          aria-label="Close library details"
           className="p-1.5 text-muted-foreground/50 hover:text-foreground transition-colors"
         >
           <X size={16} strokeWidth={1.5} />
