@@ -568,9 +568,6 @@ export function LibraryPanel() {
   const [input, setInput] = useState('');
   const addDetails = useInlineLibraryDraft();
   const [quickDueDate, setQuickDueDate] = useState('');
-  // Tracks a date picked via the @-shortcut so handleAdd can read it
-  // synchronously (state updates are async and would be stale).
-  const pendingShortcutDueDate = useRef<string | null>(null);
   const [quickCategory, setQuickCategory] = useState('');
   const [showSort, setShowSort] = useState(false);
   const [showNewCat, setShowNewCat] = useState(false);
@@ -720,8 +717,7 @@ export function LibraryPanel() {
     const titleText = sourceText.replace(/#\S*$/, '').replace(/@\S*$/, '').replace(/\/\/\S*$/, '').trim();
     if (!titleText) return;
     const autoCategory = overrides?.category ?? (quickCategory || (filters.category !== 'all' && filters.category !== 'none' ? filters.category : ''));
-    const dueDate = overrides?.dueDate ?? pendingShortcutDueDate.current ?? quickDueDate;
-    pendingShortcutDueDate.current = null;
+    const dueDate = overrides?.dueDate ?? quickDueDate;
 
     const fields = addDetails.fields();
     if (dueDate || addDetails.expanded) {
@@ -1023,9 +1019,8 @@ export function LibraryPanel() {
                             onSelectDate={(dateStr, cleaned) => {
                               setInput(cleaned);
                               setQuickDueDate(dateStr);
-                              pendingShortcutDueDate.current = dateStr;
                             }}
-                            onSubmitAfterSelect={(dateStr) => handleAdd({ dueDate: dateStr })}
+                            onSubmitAfterSelect={handleAdd}
                           />
                         </div>
                         {quickCategory && (
@@ -1151,9 +1146,8 @@ export function LibraryPanel() {
                         onSelectDate={(dateStr, cleaned) => {
                           setInput(cleaned);
                           setQuickDueDate(dateStr);
-                          pendingShortcutDueDate.current = dateStr;
                         }}
-                        onSubmitAfterSelect={(dateStr) => handleAdd({ dueDate: dateStr })}
+                        onSubmitAfterSelect={handleAdd}
                       />
                     </div>
                     {quickCategory && (
