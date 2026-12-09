@@ -103,7 +103,7 @@ it.each(['quick', 'sidebar', 'fullscreen'] as const)('keeps the selected tag whe
   expect(useLibraryDuePrompt.getState().pending).toMatchObject({
     title: 'Buy groceries', category: 'personal',
   });
-  fireEvent.click(screen.getByRole('button', { name: 'None', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'None' }));
   expect(useLibraryStore.getState().items).toHaveLength(1);
   expect(useLibraryStore.getState().items[0]).toMatchObject({ title: 'Buy groceries', category: 'personal' });
 });
@@ -137,7 +137,7 @@ it.each(['quick', 'sidebar', 'fullscreen'] as const)('keeps a clicked tag when u
   fireEvent.click(screen.getByRole('button', { name: 'Expand details' }));
   const title = screen.getByPlaceholderText(/^Add to library/);
   fireEvent.change(title, { target: { value: 'Buy groceries #pers' } });
-  fireEvent.click(screen.getByRole('button', { name: '#Personal', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: '#Personal' }));
   fireEvent.click(screen.getByRole('button', { name: /^Add$/ }));
   expect(useLibraryStore.getState().items).toHaveLength(1);
   expect(useLibraryStore.getState().items[0]).toMatchObject({ title: 'Buy groceries', category: 'personal' });
@@ -170,7 +170,7 @@ it('does not resurrect a cleared shortcut due date when saving a tagged task', (
   const title = screen.getByPlaceholderText(/^Add to library/);
   fireEvent.change(title, { target: { value: 'Buy groceries @tomorrow' } });
   fireEvent.keyDown(title, { key: 'Tab' });
-  fireEvent.click(screen.getByRole('button', { name: 'Tomorrow', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Tomorrow' }));
   fireEvent.change(title, { target: { value: 'Buy groceries #pers' } });
   fireEvent.keyDown(title, { key: 'Enter' });
   expect(useLibraryStore.getState().items).toHaveLength(1);
