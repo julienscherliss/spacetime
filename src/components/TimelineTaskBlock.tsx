@@ -291,11 +291,8 @@ export function TimelineTaskBlock({
       originalTime: task.time || '09:00',
       duration: task.duration || 30,
       grabOffsetY: grabOffset,
+      isLinkedTask: !!(task.linked && task.linkedGroupId),
     });
-
-    if (task.linked && task.linkedGroupId) {
-      useScheduledDragStore.setState({ isLinkedTask: true });
-    }
 
     // Start pickup hold timer (hold still = pick up into carry mode)
     startPickupTimer();
@@ -424,12 +421,13 @@ export function TimelineTaskBlock({
           useScheduledDragStore.getState().setBlocked(moveBlocked);
           useScheduledDragStore.getState().setRelinkMode(false, null);
 
-          // Copy mode: pointer in rightmost 40px of column
+          // The rightmost 40px opts into a series move for linked tasks,
+          // or a copy for ordinary tasks. Otherwise move only this occurrence.
           const currentDragState = useScheduledDragStore.getState();
           const copyZone = colRect.right - 40;
           const inCopyZone = e.clientX >= copyZone && !moveBlocked;
           if (currentDragState.isLinkedTask) {
-            useScheduledDragStore.getState().setUnlinkMode(inCopyZone);
+            useScheduledDragStore.getState().setUnlinkMode(!inCopyZone);
             useScheduledDragStore.getState().setCopyMode(false);
           } else {
             useScheduledDragStore.getState().setCopyMode(inCopyZone);

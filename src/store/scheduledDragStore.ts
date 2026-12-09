@@ -35,6 +35,7 @@ interface ScheduledDragActions {
     originalTime: string;
     duration: number;
     grabOffsetY: number;
+    isLinkedTask?: boolean;
   }) => void;
   activate: () => void;
   updatePosition: (minutes: number) => void;
@@ -78,8 +79,8 @@ export const useScheduledDragStore = create<ScheduledDragState & ScheduledDragAc
       currentMinutes: null,
       active: false,
       targetDate: params.sourceDate,
-      isLinkedTask: false,
-      unlinkMode: false,
+      isLinkedTask: !!params.isLinkedTask,
+      unlinkMode: !!params.isLinkedTask,
     }),
   activate: () => set({ active: true }),
   updatePosition: (minutes) => set({ currentMinutes: minutes }),
