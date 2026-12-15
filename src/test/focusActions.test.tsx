@@ -118,6 +118,6 @@ describe('Focus controls', () => {
     render(<FocusView />);
     expect(screen.getByText('Edit chapter')).toBeInTheDocument();
     expect(screen.getByText('Review draft')).toBeInTheDocument();
-    expect(screen.getByText('11:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('11 am')).toBeInTheDocument();
   });
 });

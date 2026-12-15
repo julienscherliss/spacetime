@@ -49,7 +49,6 @@ function linkify(text: string) {
   });
 }
 
-const PRIORITY_LABELS = ['FLEX', 'SEMI', 'FIXED', 'LOCK'] as const;
 
 export function FocusView() {
   const { tasks, routinesEnabled, updateTask, completeTask, completeChild, setEditingTask } = useTaskStore();
@@ -997,7 +996,7 @@ function FocusActions({ task, remaining, onContinued }: {
   if (!canAdjustFocusTask(task)) return null;
   const elapsed = (task.duration || 30) - remaining;
   const canSplit = elapsed > 0 && remaining > 0;
-  const button = 'min-h-11 rounded-md border border-foreground/20 px-4 text-sm font-display font-medium hover:border-foreground/50 hover:bg-foreground/5 transition-colors disabled:opacity-50';
+  const button = 'paper-focus-action min-h-11 px-3 transition-colors disabled:opacity-50';
 
   async function extend() {
     setChecking(true);
@@ -1046,8 +1045,20 @@ function FocusActions({ task, remaining, onContinued }: {
   );
 }
 
+/** "2:05" with "hours" under it, or "45" with "minutes", so the scale is never ambiguous. */
 function timerLabel(minutes: number) {
-  return [Math.floor(minutes / 60), minutes % 60].map(value => String(value).padStart(2, '0')).join(':');
+  if (minutes < 60) return String(minutes);
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
+}
+const timerUnit = (minutes: number) => (minutes < 60 ? (minutes === 1 ? 'minute' : 'minutes') : 'hours');
+/** "10 am – 1 pm", "9:30–11 am". */
+function timeRange(start: number, finish: number) {
+  const part = (mins: number) => {
+    const [clock, period] = formatTime12h(mins).split(' ');
+    return { clock: clock.replace(/:00$/, ''), period: period.toLowerCase() };
+  };
+  const a = part(start), b = part(finish);
+  return a.period === b.period ? `${a.clock}–${b.clock} ${b.period}` : `${a.clock} ${a.period} – ${b.clock} ${b.period}`;
 }
 
 interface MainFocusPanelProps {
@@ -1094,9 +1105,8 @@ function MainFocusPanel({
     >
       <div className="my-auto flex w-full max-w-xl flex-col items-center gap-5 py-2 text-center sm:gap-7 [@media(max-height:740px)]:gap-3">
         {task && (
-          <div className="flex max-w-full items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-            <span>{PRIORITY_LABELS[task.priority]}</span>
-            {task.time && <span className="whitespace-nowrap">· {formatTime12h(task.time)} – {formatTime12h(end(task) % 1440)}</span>}
+          <div className="paper-focus-range">
+            {task.time && <span className="whitespace-nowrap">{timeRange(timeToMinutes(task.time), end(task) % 1440)}</span>}
           </div>
         )}
         <div className="relative flex h-[280px] w-[280px] shrink-0 flex-col items-center justify-center [@media(max-height:740px)]:-my-8 [@media(max-height:740px)]:scale-75">
@@ -1105,7 +1115,7 @@ function MainFocusPanel({
               <SegmentedProgressRing progress={progress} size={280} segments={60} barWidth={2}
                 barLength={11} holdProgress={holdProgress} />
               <span aria-hidden="true" className="absolute inset-0" style={{ transform: `rotate(${progress * 360}deg)` }}>
-                <span className="absolute left-1/2 top-0 h-3 w-1 -translate-x-1/2 bg-primary" />
+                <span className="paper-focus-tick absolute left-1/2 top-0 h-3 w-1 -translate-x-1/2" />
               </span>
             </>
           )}
@@ -1113,9 +1123,8 @@ function MainFocusPanel({
             {timer !== undefined ? timerLabel(timer) : 'Free time'}
           </div>
           {timer !== undefined && (
-            <span className={cn('mt-3 font-mono text-[11px] uppercase tracking-[0.12em]',
-              task && overdue ? 'text-destructive' : 'text-muted-foreground')}>
-              {task ? (overdue ? 'Overdue' : 'Remaining') : 'Free time'}
+            <span className={cn('paper-focus-unit', task && overdue && 'is-overdue')}>
+              {task ? `${timerUnit(timer)} ${overdue ? 'over' : 'left'}` : `${timerUnit(timer)} until next`}
             </span>
           )}
         </div>
@@ -1136,12 +1145,12 @@ function MainFocusPanel({
           </div>
         )}
         {activeTask && <FocusActions key={activeTask.id} task={activeTask} remaining={remaining} />}
-        <div className="flex w-full max-w-sm items-baseline gap-3 border-t border-foreground/15 pt-4 text-sm text-muted-foreground">
+        <div className="paper-focus-next flex w-full max-w-sm items-baseline gap-3 pt-4">
           {nextTask && nextStart !== undefined ? (
             <>
-              <span className="font-mono text-[11px] uppercase tracking-wider">{nextStart <= nowMinutes ? 'Now' : 'Next'}</span>
-              <span className="truncate text-foreground">{nextTask.title}</span>
-              <span className="ml-auto shrink-0 font-mono text-[11px]">{formatTime12h(nextStart)}</span>
+              <span className="paper-focus-next-label">{nextStart <= nowMinutes ? 'Now' : 'Next'}</span>
+              <span className="truncate paper-focus-next-title">{nextTask.title}</span>
+              <span className="ml-auto shrink-0 paper-num">{formatTime12h(nextStart).replace(':00', '').toLowerCase()}</span>
             </>
           ) : (
             <span className="mx-auto">{task ? 'Nothing scheduled after this' : 'Nothing else scheduled today'}</span>
