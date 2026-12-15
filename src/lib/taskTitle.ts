@@ -19,14 +19,19 @@ const contact = new RegExp(
 );
 const recipientFirst = new RegExp('^send ' + person + ' (?:an? |the )?(e-?mail|text(?: message)?|message)' + context, 'iu');
 const errandWithCompanion = new RegExp("^go to the ([\\p{L}’'-]+(?: [\\p{L}’'-]+){0,2}) with " + person + '\\.?$', 'iu');
+const pickupOrDropoff = /^(pick up|drop off) (?:(?:my|our|the|a|an|some) )?([\p{L}\p{N}’'-]+(?: [\p{L}\p{N}’'-]+){0,2}?) (?:at|from|to) \S/iu;
+const caseWithOrganization = /^(open|file|start) (?:(?:a|the) )?(case|claim|complaint|ticket) (?:with(?: the)?|at(?: the)?|the the) (.+?)\.?$/i;
+const organizationName = /^(?:[A-Z][A-Z0-9]{1,9}|\p{Lu}[\p{L}’'-]+(?: \p{Lu}[\p{L}’'-]+)?)$/u;
 const ambiguousPerson = /\b(?:a|an|the|it|you|your|my|our|him|her|them|me|someone|somebody|who|what|to|with|or|and|back|off|about|regarding|for|on|at|that|this|there|when|if|now|today|tomorrow)\b/i;
 const actions = /^(?:arrange|book|buy|check|clean|complete|confirm|create|draft|edit|file|find|finish|fix|make|order|organize|pay|pick up|plan|prepare|print|read|renew|repair|research|review|schedule|send|submit|update|write)\s/i;
 
 function actionText(title: string) {
   const text = title.trim().replace(/\s+/g, ' ');
-  if (text.length > 500 || text.split(' ').length < 6 ||
+  if (text.length > 500 ||
       /[?;!@#\n]|:\/\/|\.\s|\b(?:never|not|no|don['’]t|can['’]t|avoid|maybe|unless|if|or|instead|then|and)\b/i.test(title)) return '';
-  return text.replace(/^(?:please |remind me to |i (?:need|have|want) to )/i, '');
+  return text.replace(/^(?:please |remind me to |i (?:need|have|want) to )/i, '')
+    .replace(/^pickup (?=(?:my|our|the|a|an|some) )/i, 'pick up ')
+    .replace(/^open up (?=(?:a|the) (?:case|claim|complaint|ticket)\b)/i, 'open ');
 }
 
 function ruleTitle(text: string) {
@@ -35,7 +40,17 @@ function ruleTitle(text: string) {
     const [, destination, companion] = errand;
     return capitalize(destination) + ' with ' + companion.split(' ').map(capitalize).join(' ');
   }
-  if (text.length < 32) return;
+  const trip = pickupOrDropoff.exec(text);
+  if (trip) {
+    const [, action, item] = trip;
+    return capitalize(action) + ' ' + item;
+  }
+  const request = caseWithOrganization.exec(text);
+  if (request && organizationName.test(request[3])) {
+    const [, action, type, organization] = request;
+    return capitalize(action) + ' ' + organization + ' ' + type.toLowerCase();
+  }
+  if (text.length < 32 || text.split(' ').length < 6) return;
   const direct = contact.exec(text);
   const reverse = recipientFirst.exec(text);
   const recipient = direct?.[3] ?? reverse?.[1];
@@ -74,7 +89,7 @@ export function captureTitle(title: string, details = '') {
 export async function suggestTitle(title: string, details: string, suggest: (text: string) => Promise<string | undefined>) {
   if (!useTitlePreference.getState().enabled || title.length < 48) return;
   const text = actionText(title);
-  if (!actions.test(text) || /\b(?:him|her|them|it|someone|somebody)\b/i.test(text)) return;
+  if (!actions.test(text) || text.split(' ').length < 6 || /\b(?:him|her|them|it|someone|somebody)\b/i.test(text)) return;
   const result = (await suggest(text))?.trim();
   if (!result || result.length > 40 || result.length > title.length * 0.7 ||
       !/^[\p{L}\d’'-]+(?: [\p{L}\d’'-]+){1,4}$/u.test(result) ||

@@ -28,6 +28,11 @@ it.each([
   ['send a text message to Ana about the school meeting', 'Text Ana'],
   ['Follow up with Tess before the team meeting', 'Follow up with Tess'],
   ['Review the brief before the next client meeting', 'Review the brief'],
+  ['Pickup my car at lot C', 'Pick up car'],
+  ['Drop off the film at the lab', 'Drop off film'],
+  ['open up a case the the DOJ', 'Open DOJ case'],
+  ['File a claim with the DMV.', 'File DMV claim'],
+  ['Please start a ticket with Apple Support', 'Start Apple Support ticket'],
 ])('shortens %s while retaining the full input', (input, title) => {
   expect(captureTitle(input)).toEqual({ title, details: input });
   expect(captureTitle(input, notes)).toEqual({ title, details: notes + '\n\n' + input });
@@ -41,6 +46,8 @@ it.each([
   'Call off the meeting before anyone leaves the building', 'https://example.com/what-to-do',
   'A long list of questions about the upcoming meeting',
   'go to the market with evan and jo', 'go to the market with my brother',
+  'Pickup truck at lot C', 'Pick up my car and buy milk at the grocery store',
+  'Open a case with someone at the office', 'Open a case with the person at the front desk',
 ])('leaves short or ambiguous title unchanged: %s', async input => {
   const model = vi.fn();
   expect(captureTitle(input, notes)).toEqual({ title: input, details: notes });
