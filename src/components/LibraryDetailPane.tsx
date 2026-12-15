@@ -245,7 +245,7 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
     <div className="h-full flex flex-col">
       {/* Header */}
       <div className="px-5 pt-4 pb-1 flex items-center justify-between border-b border-border/30">
-        <span className="text-[10px] font-mono tracking-[0.14em] text-muted-foreground/50">DETAIL</span>
+        <span className="text-[10px] font-mono tracking-[0.14em] text-muted-foreground/50">Details</span>
         <button
           onClick={handleClose}
           aria-label="Close library details"
@@ -409,7 +409,7 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="What needs doing…"
-            className="w-full bg-transparent font-display font-bold text-foreground text-lg leading-tight focus:outline-none placeholder:text-muted-foreground/25 mb-2"
+            className="paper-sheet-title-input w-full bg-transparent text-foreground leading-tight focus:outline-none placeholder:text-muted-foreground/40 mb-2"
           />
           <TagAutocomplete
             inputValue={title}

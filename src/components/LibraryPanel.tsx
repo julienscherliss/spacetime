@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { formatLocalDate, getLocalDayDiff, parseLocalDate } from '@/lib/dateOnly';
+import { formatMinutes } from '@/lib/analytics';
 
 function UrgencyIcons({ item }: { item: LibraryTask }) {
   return (
@@ -247,24 +248,6 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
   const catLabel = useLibraryStore.getState().categories.find(c => c.value === item.category)?.label;
   const dueBadge = getDueBadge(item.dueDate);
 
-  const getDueBorderClass = () => {
-    if (!item.dueDate) return 'border-border/30 opacity-60';
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const due = parseLocalDate(item.dueDate);
-    due.setHours(0, 0, 0, 0);
-    const diffDays = getLocalDayDiff(item.dueDate);
-    if (diffDays < 0) return 'border-destructive/60';
-    let bizDays = 0;
-    const d = new Date(today);
-    while (d < due && bizDays < 4) {
-      d.setDate(d.getDate() + 1);
-      const dow = d.getDay();
-      if (dow !== 0 && dow !== 6) bizDays++;
-    }
-    if (bizDays <= 3 && diffDays <= 7) return 'border-primary/50';
-    return 'border-border/30';
-  };
 
   return (
     <>
@@ -272,8 +255,8 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
       <button type="button" className="rail-item" onPointerDown={handlePointerDown}
         onClick={e => { if (e.detail === 0) onEdit(); }}
         title={[item.title, item.dueDate && 'Due ' + item.dueDate, item.note].filter(Boolean).join('\n')}>
-        <span className="truncate">{item.title}</span>
-        <span>{item.defaultDuration}m</span>
+        <span>{item.title}</span>
+        <span>{formatMinutes(item.defaultDuration)}</span>
       </button>
     ) : (
     <div
@@ -281,15 +264,15 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
       onPointerDown={handlePointerDown}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
-      className={`group flex items-center gap-3 rounded-md border bg-card/50 hover:bg-card transition-all cursor-pointer select-none ${getDueBorderClass()} ${
-        isMobile ? 'py-4 px-3.5 min-h-[56px]' : 'py-3 px-3 min-h-[48px]'
+      data-library-row
+      className={`paper-library-row group flex items-center gap-3 cursor-pointer select-none ${
+        isMobile ? 'py-3 min-h-[56px]' : 'py-2.5 min-h-[48px]'
       }`}
     >
-      <GripVertical size={14} className="text-muted-foreground/30 shrink-0" />
 
       <div className="flex-1 min-w-0">
         <div className={`font-mono text-foreground font-medium leading-tight flex items-center gap-2 ${isMobile ? 'text-[15px]' : 'text-[13px]'}`}>
-          <span className={showDetails ? 'break-words min-w-0' : 'truncate'}>{item.title}</span>
+          <span className="break-words min-w-0">{item.title}</span>
           <AnimatePresence>
             {showHoldHint && (
               <motion.span
@@ -326,8 +309,8 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
       </div>
 
       {item.defaultDuration > 0 && (
-        <span className={`font-mono text-muted-foreground/50 shrink-0 ${isMobile ? 'text-[11px]' : 'text-[10px]'}`}>
-          {item.defaultDuration}m
+        <span className="paper-num shrink-0">
+          {formatMinutes(item.defaultDuration)}
         </span>
       )}
 
@@ -342,7 +325,8 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
           window.dispatchEvent(new CustomEvent('tutorial:task-completed'));
         }}
         data-touch-ignore
-        className={`p-1.5 text-muted-foreground/30 hover:text-primary transition-colors ${isMobile ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+        aria-label={`Complete ${item.title}`}
+        className={`p-1.5 text-muted-foreground/60 hover:text-foreground transition-colors ${isMobile ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}
       >
         <Check size={13} strokeWidth={2} />
       </button>
@@ -580,6 +564,7 @@ export function LibraryPanel() {
   const [quickDueDate, setQuickDueDate] = useState('');
   const [quickCategory, setQuickCategory] = useState('');
   const [showSort, setShowSort] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
   const [showNewCat, setShowNewCat] = useState(false);
   const [newCatName, setNewCatName] = useState('');
   const [editingItem, setEditingItem] = useState<LibraryTask | null>(null);
@@ -838,8 +823,8 @@ export function LibraryPanel() {
             data-library-panel
             className={
               isDesktop && sidebarMode
-                ? 'fixed top-0 left-0 bottom-0 z-50 bg-background flex flex-col border-r border-border/50 shadow-xl w-[var(--library-sidebar-width)] max-w-[90vw]'
-                : 'fixed inset-0 z-50 bg-background flex flex-col'
+                ? 'paper-library fixed top-0 left-0 bottom-0 z-50 bg-background flex flex-col border-r border-border/50 w-[var(--library-sidebar-width)] max-w-[90vw]'
+                : 'paper-library fixed inset-0 z-50 bg-background flex flex-col'
             }
           >
             {isDesktop ? (
@@ -847,9 +832,7 @@ export function LibraryPanel() {
               <div className="flex flex-col h-full">
                 {/* Top bar */}
                 <div className="flex items-center justify-between px-4 py-3 border-b border-border/50">
-                  <span className="text-[12px] font-mono tracking-[0.14em] text-foreground font-semibold">
-                    LIBRARY
-                  </span>
+                  <h2 className="paper-library-heading">Library</h2>
                   <div className="flex items-center gap-1.5 sm:gap-3">
                     {detailsToggle}
                     {futureToggle}
@@ -882,7 +865,7 @@ export function LibraryPanel() {
                           className="flex items-center gap-1 text-[10px] font-mono tracking-widest text-muted-foreground/60 hover:text-foreground transition-colors px-2 py-1.5 w-full"
                         >
                           <ArrowDownAZ size={12} />
-                          {sortMode === 'recent' ? 'RECENT' : sortMode === 'alpha' ? 'A–Z' : sortMode === 'due' ? 'DUE DATE' : 'CATEGORY'}
+                          {sortMode === 'recent' ? 'Recent' : sortMode === 'alpha' ? 'A–Z' : sortMode === 'due' ? 'Due date' : 'Category'}
                           <ChevronDown size={10} className={showSort ? 'rotate-180 transition-transform' : 'transition-transform'} />
                         </button>
                         {showSort && (
@@ -905,7 +888,7 @@ export function LibraryPanel() {
 
                     {/* Category tags — vertical list */}
                     <div className="px-3 py-2 flex-1 space-y-1" data-tag-edit-zone>
-                      <span className="text-[9px] font-mono tracking-[0.15em] text-muted-foreground/40 px-2 mb-1 block">TAGS</span>
+                      <span className="text-[9px] font-mono tracking-[0.15em] text-muted-foreground/40 px-2 mb-1 block">Tags</span>
 
                       {tagEditMode ? (
                         <>
@@ -1017,7 +1000,7 @@ export function LibraryPanel() {
 
                       {/* Urgency / Due filters */}
                       <div className="pt-3 mt-2 border-t border-border/20 space-y-1">
-                        <span className="text-[9px] font-mono tracking-[0.15em] text-muted-foreground/40 px-2 mb-1 block">FILTERS</span>
+                        <span className="text-[9px] font-mono tracking-[0.15em] text-muted-foreground/40 px-2 mb-1 block">Filters</span>
                         <VerticalTagChip
                           active={filters.urgency === 'urgent'}
                           label="⏱ Urgent"
@@ -1123,7 +1106,7 @@ export function LibraryPanel() {
                             </>
                           ) : (
                             <p className="text-[12px] font-mono text-muted-foreground/40 tracking-wider">
-                              NO MATCHING ITEMS
+                              No matching items
                             </p>
                           )}
                         </div>
@@ -1160,9 +1143,7 @@ export function LibraryPanel() {
               <>
                 {/* Top bar */}
                 <div className="flex items-center justify-between px-4 py-3 border-b border-border/50">
-                  <span className="text-[12px] font-mono tracking-[0.14em] text-foreground font-semibold">
-                    LIBRARY
-                  </span>
+                  <h2 className="paper-library-heading">Library</h2>
                   <div className="flex items-center gap-1.5 sm:gap-3">
                     {detailsToggle}
                     {futureToggle}
@@ -1245,7 +1226,7 @@ export function LibraryPanel() {
                         className="flex items-center gap-1 text-[10px] font-mono tracking-widest text-muted-foreground/60 hover:text-foreground transition-colors px-2 py-1.5 min-h-[32px]"
                       >
                         <ArrowDownAZ size={12} />
-                        {sortMode === 'recent' ? 'RECENT' : sortMode === 'alpha' ? 'A–Z' : sortMode === 'due' ? 'DUE DATE' : 'CATEGORY'}
+                        {sortMode === 'recent' ? 'Recent' : sortMode === 'alpha' ? 'A–Z' : sortMode === 'due' ? 'Due date' : 'Category'}
                         <ChevronDown size={10} className={showSort ? 'rotate-180 transition-transform' : 'transition-transform'} />
                       </button>
                       {showSort && (
@@ -1264,12 +1245,21 @@ export function LibraryPanel() {
                         </div>
                       )}
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowFilters(!showFilters)}
+                      aria-expanded={showFilters}
+                      className="paper-filter-toggle flex items-center gap-1 px-2 min-h-[40px]"
+                    >
+                      Filter{activeFilterCount > 0 ? ` · ${activeFilterCount}` : ''}
+                      <ChevronDown size={12} className={showFilters ? 'rotate-180 transition-transform' : 'transition-transform'} />
+                    </button>
                     {activeFilterCount > 0 && (
                       <button
                         onClick={() => setFilter({ category: 'all', urgency: 'all', hasDueDate: null })}
                         className="text-[9px] font-mono tracking-wider text-primary/70 hover:text-primary ml-auto"
                       >
-                        CLEAR FILTERS
+                        Clear filters
                       </button>
                     )}
                     {tagEditMode && (
@@ -1277,11 +1267,12 @@ export function LibraryPanel() {
                         onClick={() => setTagEditMode(false)}
                         className="text-[9px] font-mono tracking-wider text-foreground/60 hover:text-foreground ml-auto"
                       >
-                        DONE
+                        Done
                       </button>
                     )}
                   </div>
 
+                  {(showFilters || tagEditMode) && (
                   <div data-tag-edit-zone className="space-y-2">
                     <div
                       className="flex items-center gap-2 overflow-x-auto pb-0.5 scrollbar-hide"
@@ -1441,6 +1432,7 @@ export function LibraryPanel() {
                       />
                     </div>
                   </div>
+                  )}
                 </div>
 
                 {/* Items list */}
@@ -1459,7 +1451,7 @@ export function LibraryPanel() {
                         </>
                       ) : (
                         <p className="text-[12px] font-mono text-muted-foreground/40 tracking-wider">
-                          NO MATCHING ITEMS
+                          No matching items
                         </p>
                       )}
                     </div>
@@ -1473,17 +1465,6 @@ export function LibraryPanel() {
                   {hiddenSummary}
                 </div>
 
-                {/* FAB — focus the add input */}
-                <button
-                  onClick={() => {
-                    inputRef.current?.focus();
-                    inputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                  }}
-                  className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] sm:bottom-6 right-6 z-40 w-12 h-12 rounded-full bg-primary text-primary-foreground shadow-lg flex items-center justify-center active:scale-95 transition-transform"
-                  aria-label="Add library item"
-                >
-                  <Plus size={22} strokeWidth={2} />
-                </button>
               </>
             )}
           </motion.div>

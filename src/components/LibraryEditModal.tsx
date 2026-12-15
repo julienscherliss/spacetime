@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useLibraryStore, LibraryTask, LibrarySubtask } from '@/store/libraryStore';
-import { X, Trash2, Clock, AlertTriangle, Tag, CalendarDays, Plus, Check, Paperclip, Upload, FileText, Sparkles } from 'lucide-react';
+import { X, Trash2, Clock, AlertTriangle, Tag, CalendarDays, Plus, Check, Paperclip, Upload, FileText, Sparkles, MoreHorizontal } from 'lucide-react';
 import { IconPicker } from '@/components/IconPicker';
 import { getIconByName } from '@/lib/iconLibrary';
 import { resolveCategoryIcon } from '@/lib/resolveTaskIcon';
@@ -50,11 +50,12 @@ function SubtaskRow({ subtask, onToggle, onDelete, onChange }: {
   onChange: (title: string) => void;
 }) {
   return (
-    <div className="flex items-start gap-2.5 group py-1 min-w-0 w-full">
+    <div className="paper-subtask group">
       <Checkbox
         checked={subtask.completed}
         onCheckedChange={onToggle}
-        className="h-3.5 w-3.5 mt-1 border-muted-foreground/30 data-[state=checked]:bg-primary/50 data-[state=checked]:border-primary/30 shrink-0"
+        aria-label={subtask.completed ? `Mark "${subtask.title}" not done` : `Mark "${subtask.title}" done`}
+        className="paper-check"
       />
       <textarea
         ref={(el) => autosizeTextarea(el)}
@@ -66,16 +67,15 @@ function SubtaskRow({ subtask, onToggle, onDelete, onChange }: {
           autosizeTextarea(e.currentTarget);
         }}
         onInput={(e) => autosizeTextarea(e.currentTarget)}
-        className={`block flex-1 min-w-0 w-full bg-transparent text-[13px] font-mono leading-[1.4] whitespace-pre-wrap [overflow-wrap:anywhere] focus:outline-none resize-none overflow-hidden placeholder:text-muted-foreground/25 py-1 ${
-          subtask.completed ? 'text-muted-foreground/35 line-through' : 'text-foreground/75'
-        }`}
+        className={`paper-subtask-text ${subtask.completed ? 'is-done' : ''}`}
         placeholder="Subtask…"
       />
       <button
         onClick={onDelete}
-        className="p-0.5 mt-1 text-muted-foreground/20 hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+        aria-label="Remove subtask"
+        className="paper-subtask-remove opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
       >
-        <X size={11} />
+        <X size={14} />
       </button>
     </div>
   );
@@ -100,6 +100,7 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saved'>('idle');
   const [showCatPicker, setShowCatPicker] = useState(false);
   const [showIconPicker, setShowIconPicker] = useState(false);
+  const [showMore, setShowMore] = useState(false);
   const [newCatInline, setNewCatInline] = useState('');
   const [showNewCatInput, setShowNewCatInput] = useState(false);
   const [showDurationPicker, setShowDurationPicker] = useState(false);
@@ -236,7 +237,7 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.15 }}
-      className="fixed inset-0 z-[9999] flex items-end sm:items-center justify-center bg-background/60 backdrop-blur-[2px]"
+      className="paper-sheet-overlay fixed inset-0 z-[9999] flex items-end sm:items-center justify-center"
       onClick={handleSave}
     >
       <motion.div
@@ -244,37 +245,58 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: 24 }}
         transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-        className="bg-card border border-border/50 rounded-t-lg sm:rounded-lg w-full sm:max-w-md shadow-lg max-h-[90vh] overflow-y-auto"
+        className="paper-sheet paper-library-editor w-full sm:max-w-[560px] max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* ─── Header ─── */}
-        <div className="px-5 pt-4 pb-1 flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="paper-sheet-head">
+          <p className="paper-sheet-destination">Library</p>
+          <div className="flex items-center gap-3">
             {saveStatus === 'saved' && (
               <motion.span
-                initial={{ opacity: 0, x: 4 }}
-                animate={{ opacity: 1, x: 0 }}
-                className="flex items-center gap-1 text-[9px] font-mono text-primary/60 tracking-wider"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                className="paper-sheet-destination flex items-center gap-1"
               >
-                <Check size={10} /> Saved
+                <Check size={13} /> Saved
               </motion.span>
             )}
+            <button
+              onClick={handleSave}
+              className="paper-sheet-done min-h-11"
+            >
+              Done
+            </button>
           </div>
-          <button
-            onClick={handleSave}
-            className="text-[11px] font-mono tracking-wider text-foreground/60 hover:text-foreground transition-colors"
-          >
-            Done
-          </button>
         </div>
 
-        {/* ─── Metadata chips (top, above title) ─── */}
-        <div className="px-5 pb-2 flex items-center gap-1.5 flex-wrap">
+        <div className="paper-sheet-body">
+          {/* ─── Title ─── */}
+          <div className="relative">
+            <input
+              ref={titleRef}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="What needs doing…"
+              className="paper-sheet-title-input w-full bg-transparent text-foreground leading-tight focus:outline-none placeholder:text-muted-foreground/40 mb-2"
+            />
+            <TagAutocomplete
+              inputValue={title}
+              inputRef={titleRef as React.RefObject<HTMLInputElement>}
+              onSelectTag={(cat, cleaned) => {
+                setTitle(cleaned);
+                setCategory(cat.value);
+              }}
+            />
+          </div>
+
+          {/* ─── Metadata: duration, due and tag; everything else behind ••• ─── */}
+          <div className="paper-meta-row">
           {/* Duration */}
           <Popover open={showDurationPicker} onOpenChange={setShowDurationPicker}>
             <PopoverTrigger asChild>
-              <button className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide text-muted-foreground/60 hover:text-foreground bg-muted/40 hover:bg-muted/60 transition-colors">
-                <Clock size={11} strokeWidth={1.5} />
+              <button className="paper-meta" aria-label="Duration">
+                <Clock strokeWidth={1.5} />
                 {formatDuration(duration)}
               </button>
             </PopoverTrigger>
@@ -286,14 +308,8 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
           {/* Due date */}
           <Popover open={showDuePicker} onOpenChange={setShowDuePicker}>
             <PopoverTrigger asChild>
-              <button className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
-                dueBadge?.overdue
-                  ? 'text-destructive/80 bg-destructive/10'
-                  : dueDate
-                    ? 'text-foreground/70 bg-muted/40'
-                    : 'text-muted-foreground/40 bg-muted/30 hover:bg-muted/50'
-              }`}>
-                <CalendarDays size={11} strokeWidth={1.5} />
+              <button className="paper-meta" data-state-tone={dueBadge?.overdue ? 'warning' : dueDate ? 'set' : 'empty'} aria-label="Due date">
+                <CalendarDays strokeWidth={1.5} />
                 {dueBadge ? dueBadge.text : 'Due'}
               </button>
             </PopoverTrigger>
@@ -342,12 +358,8 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
           {/* Category / Tag */}
           <Popover open={showCatPicker} onOpenChange={setShowCatPicker}>
             <PopoverTrigger asChild>
-              <button className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
-                category
-                  ? 'text-foreground/70 bg-muted/40 hover:bg-muted/60'
-                  : 'text-muted-foreground/40 bg-muted/30 hover:bg-muted/50'
-              }`}>
-                <Tag size={10} strokeWidth={1.5} />
+              <button className="paper-meta" data-state-tone={category ? 'set' : 'empty'} aria-label="Tag">
+                <Tag strokeWidth={1.5} />
                 {catLabel || 'Tag'}
               </button>
             </PopoverTrigger>
@@ -360,94 +372,68 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
             </PopoverContent>
           </Popover>
 
-          {/* Icon */}
-          {(() => {
-            const inheritedIcon = resolveCategoryIcon(category, categories);
-            const ResolvedIcon = getIconByName(icon) ?? inheritedIcon;
-            return (
-              <Popover open={showIconPicker} onOpenChange={setShowIconPicker}>
-                <PopoverTrigger asChild>
-                  <button className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
-                    icon
-                      ? 'text-foreground/80 bg-muted/40 hover:bg-muted/60'
-                      : 'text-muted-foreground/40 bg-muted/30 hover:bg-muted/50'
-                  }`}>
-                    {ResolvedIcon
-                      ? <ResolvedIcon size={11} strokeWidth={1.5} />
-                      : <Sparkles size={10} strokeWidth={1.5} />}
-                    {icon ? 'Icon' : (inheritedIcon ? 'Inherit' : 'Icon')}
+          {icon && (() => { const SetIcon = getIconByName(icon); return SetIcon ? <span className="paper-meta" data-state-tone="set" aria-label="Icon set"><SetIcon strokeWidth={1.5} /></span> : null; })()}
+          {isUrgent && <span className="paper-meta" data-state-tone="set"><Clock strokeWidth={1.5} />Urgent</span>}
+          {isImportant && <span className="paper-meta" data-state-tone="set"><AlertTriangle strokeWidth={1.5} />Important</span>}
+
+          {/* Attach */}
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isUploading}
+            className="paper-meta paper-meta-icon"
+            aria-label={isUploading ? 'Uploading attachment' : 'Attach a file'}
+            title="Attach a file"
+          >
+            {isUploading ? <><Upload strokeWidth={1.5} className="animate-pulse" />Uploading…</> : <Paperclip strokeWidth={1.5} />}
+          </button>
+
+          {/* More */}
+          <Popover open={showMore} onOpenChange={(open) => { setShowMore(open); if (!open) setShowIconPicker(false); }}>
+            <PopoverTrigger asChild>
+              <button className="paper-meta paper-meta-more" aria-label="More options" title="More options">
+                <MoreHorizontal strokeWidth={1.5} />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent className={showIconPicker ? 'p-0 z-[10000]' : 'paper-menu-pop w-56 p-1 z-[10000]'} align="start" onClick={(e) => e.stopPropagation()}>
+              {showIconPicker ? (
+                <IconPicker
+                  value={icon}
+                  suggestFor={`${title} ${catLabel}`}
+                  clearLabel={resolveCategoryIcon(category, categories) ? 'Inherit from tag' : 'No icon'}
+                  onChange={(name) => setIcon(name)}
+                  onClose={() => { setShowIconPicker(false); setShowMore(false); }}
+                />
+              ) : (
+                <div role="menu" className="paper-menu-list">
+                  <button role="menuitem" onClick={() => setShowIconPicker(true)}>
+                    <Sparkles strokeWidth={1.5} />{icon ? 'Change icon' : 'Choose icon'}
                   </button>
-                </PopoverTrigger>
-                <PopoverContent className="p-0 z-[10000]" align="start" onClick={(e) => e.stopPropagation()}>
-                  <IconPicker
-                    value={icon}
-                    suggestFor={`${title} ${catLabel}`}
-                    clearLabel={inheritedIcon ? 'Inherit from tag' : 'No icon'}
-                    onChange={(name) => setIcon(name)}
-                    onClose={() => setShowIconPicker(false)}
-                  />
-                </PopoverContent>
-              </Popover>
-            );
-          })()}
-
-          {/* Urgent */}
-          <button
-            onClick={() => setIsUrgent(!isUrgent)}
-            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
-              isUrgent
-                ? 'text-foreground/80 bg-foreground/[0.07]'
-                : 'text-muted-foreground/35 bg-muted/25 hover:bg-muted/40'
-            }`}
-          >
-            <Clock size={10} strokeWidth={1.5} />
-            {isUrgent ? 'Urgent' : ''}
-          </button>
-
-          {/* Important */}
-          <button
-            onClick={() => setIsImportant(!isImportant)}
-            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
-              isImportant
-                ? 'text-foreground/80 bg-foreground/[0.07]'
-                : 'text-muted-foreground/35 bg-muted/25 hover:bg-muted/40'
-            }`}
-          >
-            <AlertTriangle size={10} strokeWidth={1.5} />
-            {isImportant ? 'Important' : ''}
-          </button>
-        </div>
-
-        <div className="px-5 pb-5">
-          {/* ─── Title ─── */}
-          <div className="relative">
-            <input
-              ref={titleRef}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="What needs doing…"
-              className="w-full bg-transparent font-display font-bold text-foreground text-lg leading-tight focus:outline-none placeholder:text-muted-foreground/25 mb-2"
-            />
-            <TagAutocomplete
-              inputValue={title}
-              inputRef={titleRef as React.RefObject<HTMLInputElement>}
-              onSelectTag={(cat, cleaned) => {
-                setTitle(cleaned);
-                setCategory(cat.value);
-              }}
-            />
+                  <button role="menuitemcheckbox" aria-checked={isUrgent} onClick={() => setIsUrgent(!isUrgent)}>
+                    <Clock strokeWidth={1.5} />Urgent{isUrgent && <Check className="ml-auto" />}
+                  </button>
+                  <button role="menuitemcheckbox" aria-checked={isImportant} onClick={() => setIsImportant(!isImportant)}>
+                    <AlertTriangle strokeWidth={1.5} />Important{isImportant && <Check className="ml-auto" />}
+                  </button>
+                  <div className="paper-menu-sep" />
+                  <button role="menuitem" data-destructive onClick={(e) => { e.stopPropagation(); setShowMore(false); handleDelete(); }}>
+                    <Trash2 strokeWidth={1.5} />Delete
+                  </button>
+                </div>
+              )}
+            </PopoverContent>
+          </Popover>
           </div>
 
           {/* ─── Subtitle / Notes (always fully visible) ─── */}
           <DescriptionWithLinks
             value={note}
             onChange={setNote}
-            placeholder="Add details, context, links…"
+            placeholder="Add details"
           />
 
           {/* ─── Subtasks ─── */}
           {(subtasks.length > 0 || newSubtaskText) && (
-            <div className="mb-4">
+            <div className="paper-subtasks">
               {subtasks.map((st) => (
                 <SubtaskRow
                   key={st.id}
@@ -459,8 +445,8 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
               ))}
             </div>
           )}
-          <div className="flex items-start gap-2 mb-5 min-w-0 w-full">
-            <Plus size={12} className="text-muted-foreground/25 shrink-0 mt-1.5" />
+          <div className="paper-subtask paper-subtask-add">
+            <Plus className="paper-check-plus" strokeWidth={1.5} aria-hidden="true" />
             <textarea
               ref={(el) => {
                 newSubtaskRef.current = el;
@@ -476,8 +462,9 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
               onInput={(e) => autosizeTextarea(e.currentTarget)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addSubtask(); } }}
               onPaste={handleSubtaskPaste}
-              placeholder="Add subtask…"
-              className="block flex-1 min-w-0 w-full bg-transparent text-[12px] font-mono leading-[1.4] whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground/60 placeholder:text-muted-foreground/20 focus:outline-none resize-none overflow-hidden py-1"
+              placeholder="Add subtask"
+              aria-label="Add subtask"
+              className="paper-subtask-text"
             />
           </div>
 
@@ -516,29 +503,6 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
             </div>
           )}
           <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileUpload} />
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isUploading}
-            className="flex items-center gap-1.5 text-[9px] font-mono tracking-wider text-muted-foreground/30 hover:text-foreground transition-colors mb-3 disabled:opacity-50"
-          >
-            {isUploading ? (
-              <><Upload size={10} strokeWidth={1.5} className="animate-pulse" /> Uploading…</>
-            ) : (
-              <><Paperclip size={10} strokeWidth={1.5} /> Add attachment</>
-            )}
-          </button>
-
-          {/* ─── Delete ─── */}
-          <div className="flex items-center pt-3 border-t border-border/20">
-            <div className="flex-1" />
-            <button
-              onClick={(e) => { e.stopPropagation(); handleDelete(); }}
-              className="p-2.5 rounded-md text-muted-foreground/35 hover:text-destructive transition-colors"
-              title="Delete"
-            >
-              <Trash2 size={14} strokeWidth={1.5} />
-            </button>
-          </div>
         </div>
       </motion.div>
       {lightboxIndex !== null && (

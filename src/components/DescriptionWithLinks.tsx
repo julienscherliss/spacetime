@@ -50,7 +50,7 @@ export function DescriptionWithLinks({ value, onChange, placeholder, onPasteCapt
 
   // Build rendered segments: text + link chips
   const renderSegments = () => {
-    if (!hasLinks) return <span className="whitespace-pre-wrap">{value || <span className="text-[#c2c2c2]">{placeholder}</span>}</span>;
+    if (!hasLinks) return <span className="whitespace-pre-wrap">{value || <span className="text-[#c2c2c2]" data-placeholder>{placeholder}</span>}</span>;
 
     const parts: React.ReactNode[] = [];
     let remaining = value;
@@ -92,7 +92,7 @@ export function DescriptionWithLinks({ value, onChange, placeholder, onPasteCapt
   };
 
   return (
-    <div className="relative mb-2">
+    <div className="relative mb-2" data-description>
       {/* Read mode: shows shortened links */}
       {!isFocused && (
         <div
@@ -102,7 +102,7 @@ export function DescriptionWithLinks({ value, onChange, placeholder, onPasteCapt
           }}
           className="w-full text-[13px] font-mono text-foreground/60 leading-relaxed cursor-text min-h-[2.6em]"
         >
-          {value ? renderSegments() : <span className="text-[#c2c2c2]">{placeholder}</span>}
+          {value ? renderSegments() : <span className="text-[#c2c2c2]" data-placeholder>{placeholder}</span>}
         </div>
       )}
 

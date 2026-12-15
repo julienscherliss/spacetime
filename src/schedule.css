@@ -1,6 +1,6 @@
 /* Quiet, warm scheduling surface. Keep custom priority palettes outside the
    minimal theme; all dimensions below leave timeline hit-testing in minutes. */
-.app-workspace {
+.app-workspace, .paper-sheet-overlay, .paper-library {
   --paper-rail: clamp(212px, 20vw, 340px);
   --paper-inset: clamp(22px, 3.05vw, 72px);
   --paper-font: "Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -17,7 +17,7 @@
   background: hsl(var(--background));
   color: hsl(var(--foreground));
 }
-.dark .app-workspace {
+.dark .app-workspace, .dark .paper-sheet-overlay, .dark .paper-library {
   --background: 48 3% 13%;
   --foreground: 45 12% 93%;
   --muted-foreground: 40 3% 72%;
@@ -153,4 +153,198 @@
   .paper-date h2 {font:400 19px/1.1 var(--paper-font); letter-spacing:-.04em}
   .paper-date button {border:0; color:var(--paper-ink); font:13px var(--paper-font); letter-spacing:0; min-height:38px}
   .schedule-rail {display:none}
+}
+
+/* ── Sheets and Library ─────────────────────────────────────────────────────
+   One editing surface for the timeline editor, Library editor and Quick Add,
+   and Week's sidebar rows extended into the full Library. Words use the paper
+   sans; .paper-num keeps monospace for times and durations. Graphite marks
+   selection, orange stays reserved for now, red only for real warnings. */
+.app-workspace, .paper-sheet-overlay, .paper-library {
+  --paper-sheet: #fbfaf7;
+  --paper-sheet-shadow: 0 0 0 1px rgb(25 25 23 / .03), 0 10px 36px -18px rgb(25 25 23 / .11);
+  --paper-veil: color-mix(in srgb, hsl(var(--background)) 62%, transparent);
+  --paper-small: 14px;
+  --paper-body: 17px;
+  --paper-title: 28px;
+}
+.dark .app-workspace, .dark .paper-sheet-overlay, .dark .paper-library {
+  --paper-sheet: #2b2b29;
+  --paper-sheet-shadow: 0 0 0 1px rgb(255 255 255 / .04), 0 10px 36px -18px rgb(0 0 0 / .35);
+}
+.paper-sheet-overlay { background: var(--paper-veil); }
+.paper-sheet {
+  background: var(--paper-sheet); color: var(--paper-ink);
+  border: 0; border-radius: 7px; box-shadow: var(--paper-sheet-shadow);
+}
+@media (max-width: 639px) { .paper-library-editor { border-radius: 12px 12px 0 0; } }
+
+.paper-sheet, .paper-library { font-family: var(--paper-font); letter-spacing: -.012em; }
+.paper-sheet :is(.font-mono, .font-display),
+.paper-library :is(.font-mono, .font-display) { font-family: var(--paper-font); }
+.paper-sheet [class*="tracking-"], .paper-library [class*="tracking-"] { letter-spacing: -.005em; }
+/* Former 8–11px mono labels become readable secondary text. */
+.paper-sheet :is(.text-\[8px\], .text-\[9px\], .text-\[10px\], .text-\[11px\], .text-\[12px\]),
+.paper-library :is(.text-\[8px\], .text-\[9px\], .text-\[10px\], .text-\[11px\], .text-\[12px\]) { font-size: var(--paper-small); }
+.paper-sheet [class*="text-primary"], .paper-library [class*="text-primary"] { color: var(--paper-ink); }
+.paper-sheet [class*="bg-primary\/"], .paper-library [class*="bg-primary\/"] { background-color: color-mix(in srgb, var(--paper-ink) 8%, transparent); }
+.paper-sheet [class*="border-primary"], .paper-library [class*="border-primary"] { border-color: color-mix(in srgb, var(--paper-ink) 30%, transparent); }
+.paper-sheet [role=checkbox][data-state=checked], .paper-library [role=checkbox][data-state=checked] {
+  background: var(--paper-ink); border-color: var(--paper-ink); color: var(--paper-sheet);
+}
+.paper-num, .paper-sheet .paper-num, .paper-library .paper-num {
+  font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums;
+  letter-spacing: 0; font-size: var(--paper-small); color: var(--paper-dim);
+}
+/* Text fields show focus with the caret only; controls keep a visible ring for keyboard use. */
+.paper-sheet :is(input, textarea, [contenteditable], [tabindex]:not(button):not(a)):focus,
+.paper-library :is(input, textarea, [contenteditable]):focus { outline: none !important; box-shadow: none !important; }
+.paper-sheet :is(button, a, [role=checkbox], [role=button]):focus-visible,
+.paper-library :is(button, a, [role=checkbox], [role=button]):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--paper-ink) 55%, transparent); outline-offset: 2px;
+}
+.paper-sheet-destination { font-size: var(--paper-small); color: var(--paper-dim); }
+.paper-sheet-title-input, .paper-sheet .task-editor-title-wrap input {
+  font: 400 var(--paper-title)/1.25 var(--paper-font) !important; letter-spacing: -.035em; padding: 0;
+}
+.paper-sheet textarea, .paper-sheet .task-editor-description > div > div { font-family: var(--paper-font); font-size: var(--paper-body) !important; line-height: 1.55; }
+.paper-sheet textarea::placeholder { color: var(--paper-dim); opacity: .8; }
+.paper-sheet .rounded-full { font-size: var(--paper-small); }
+.paper-sheet svg.lucide { width: 16px; height: 16px; }
+.paper-sheet-add { font-size: var(--paper-body); color: var(--paper-ink); }
+.paper-sheet-footer { border-top: 1px solid var(--paper-line); }
+
+/* Timeline editor */
+.paper-sheet.task-editor-card { --editor-padding: 32px; width: 560px; }
+.paper-sheet .task-editor-header { font: var(--paper-small)/20px var(--paper-font); color: var(--paper-dim); letter-spacing: -.005em; }
+.paper-sheet .paper-sheet-done,
+.paper-sheet .task-editor-header button[aria-label="Done editing task"] {
+  font: 500 var(--paper-body) var(--paper-font); color: var(--paper-ink); letter-spacing: -.01em;
+}
+.paper-sheet .task-editor-attributes .missing-tag { color: var(--paper-dim); }
+.paper-sheet .task-editor-attributes .missing-tag::before { content: '+ '; }
+.paper-sheet .task-editor-divider { color: var(--paper-line); }
+.paper-sheet .task-editor-description textarea,
+.paper-sheet .task-editor-description > div > div { font-size: var(--paper-body) !important; line-height: 1.6; }
+.paper-sheet .task-editor-subtasks textarea { font-family: var(--paper-font); }
+.paper-sheet .task-editor-subtasks textarea::placeholder { color: var(--paper-dim); opacity: 1; }
+.paper-sheet .settings-controls button[data-setting] { font-size: var(--paper-body); color: var(--paper-ink); border-bottom-color: var(--paper-line); }
+.paper-sheet .settings-controls button[data-setting] > span { font-size: var(--paper-small); color: var(--paper-dim); }
+.paper-sheet .task-editor-settings-title { font: 400 var(--paper-title)/1.25 var(--paper-font); letter-spacing: -.035em; }
+.paper-sheet .task-editor-settings-name { font: var(--paper-small)/1.5 var(--paper-font); color: var(--paper-dim); }
+.paper-sheet .task-editor-actions { border-top: 1px solid var(--paper-line); padding-top: 6px; }
+.paper-sheet .task-editor-actions > button { font-size: var(--paper-small); color: var(--paper-dim); }
+.paper-sheet .task-editor-actions > button:hover { color: var(--paper-ink); background: transparent; }
+.paper-sheet .task-editor-actions > .flex-1 + button { margin-left: 4px; }
+.paper-sheet .task-editor-actions > .flex-1 + button:hover { color: hsl(var(--destructive)); }
+.paper-sheet .task-editor-reminders, .paper-sheet .task-editor-delete-confirm { background: var(--paper-sheet); border-color: var(--paper-line); }
+
+/* Library */
+.paper-library { background: hsl(var(--background)) !important; color: var(--paper-ink); }
+.paper-library .border-b, .paper-library .border-r, .paper-library .border-l, .paper-library .border-t { border-color: var(--paper-line); }
+.paper-library-heading { font: 400 clamp(26px,2vw,32px)/1.1 var(--paper-font); letter-spacing: -.045em; color: var(--paper-ink); }
+.paper-library input { font-size: var(--paper-body); }
+.paper-library input::placeholder { font-size: var(--paper-body); color: var(--paper-dim); opacity: 1; }
+.paper-library [data-tutorial="library-list"].space-y-1\.5 > * + * { margin-top: 0; }
+.paper-library-row {
+  border-bottom: 1px solid var(--paper-line); padding-inline: 4px; border-radius: 0;
+  font-size: var(--paper-body);
+}
+.paper-library-row:hover { background: color-mix(in srgb, var(--paper-ink) 3%, transparent); }
+.paper-library-row > .flex-1 > div:first-child {
+  font-size: var(--paper-body) !important; font-weight: 400; letter-spacing: -.02em; color: var(--paper-ink); line-height: 1.35;
+}
+.paper-library-row > .flex-1 > div + div > span { font-size: var(--paper-small); color: var(--paper-dim); }
+.paper-library-row [data-library-description] { font-size: 15px; color: var(--paper-dim); line-height: 1.55; }
+.paper-library-row .paper-num { min-width: 4.5em; text-align: right; }
+.paper-filter-toggle { font-size: var(--paper-small); color: var(--paper-dim); }
+.paper-filter-toggle[aria-expanded=true], .paper-filter-toggle:hover { color: var(--paper-ink); }
+.paper-library .rounded-full.border { border-color: var(--paper-line); }
+
+/* Week sidebar rows wrap instead of clipping. */
+@media(min-width:768px) {
+  .rail-item {align-items:baseline; padding-block:5px}
+  .rail-item span:first-child {min-width:0; overflow-wrap:anywhere}
+  .rail-item span+span {flex:none}
+}
+@media (prefers-reduced-motion: reduce) {
+  .paper-library *, .paper-sheet * { transition: none !important; }
+}
+@media (max-width: 767px) {
+  .app-workspace, .paper-sheet-overlay, .paper-library { --paper-title: 24px; --paper-body: 17px; --paper-small: 14px; }
+  .paper-sheet.task-editor-card { --editor-padding: 22px; }
+  .paper-sheet :is(.px-8) { padding-inline: 22px; }
+}
+
+/* ── Notebook page (Library editor) ─────────────────────────────────────────
+   An empty item should look almost empty: title first, three quiet facts,
+   everything else behind •••. Interactive text stays legible, never faded. */
+.paper-sheet :is([class^="text-muted-foreground\/"], [class*=" text-muted-foreground\/"]) { color: var(--paper-dim); }
+.paper-sheet [data-description] > :is(div, textarea) { font: 400 var(--paper-body)/1.55 var(--paper-font) !important; letter-spacing: -.015em; color: color-mix(in srgb, var(--paper-ink) 88%, transparent); min-height: 1.6em; }
+.paper-sheet [data-description] [data-placeholder] { color: var(--paper-dim); opacity: .85; }
+.paper-sheet ::placeholder { color: var(--paper-dim) !important; opacity: .85 !important; }
+.paper-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 32px 0; }
+.paper-sheet .paper-sheet-done { font: 400 15px var(--paper-font); color: var(--paper-dim); letter-spacing: -.01em; }
+.paper-sheet .paper-sheet-done:hover { color: var(--paper-ink); }
+.paper-sheet-body { padding: 4px 32px 22px; }
+.paper-sheet-body .paper-sheet-title-input { margin-bottom: 6px; }
+.paper-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; margin: 0 0 14px; }
+.paper-meta {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 36px;
+  font: 400 var(--paper-small)/1 var(--paper-font); letter-spacing: -.005em; color: var(--paper-ink);
+  background: none; border: 0; padding: 0;
+}
+.paper-meta svg { width: 15px; height: 15px; flex: none; color: var(--paper-dim); }
+.paper-meta[data-state-tone=empty] { color: var(--paper-dim); }
+.paper-meta[data-state-tone=warning], .paper-meta[data-state-tone=warning] svg { color: hsl(var(--destructive)); }
+button.paper-meta:hover, button.paper-meta:hover svg { color: var(--paper-ink); }
+.paper-meta-icon { min-width: 36px; justify-content: center; }
+.paper-meta-icon + .paper-meta-more { margin-left: -18px; }
+.paper-meta-more { min-width: 36px; justify-content: center; margin-left: -6px; }
+.paper-meta-more svg { width: 18px; height: 18px; }
+.paper-sheet-body > div:has(> [contenteditable]), .paper-sheet-body textarea { font-size: var(--paper-body); }
+.paper-subtasks { margin: 10px 0 0; }
+.paper-subtask { display: flex; align-items: flex-start; gap: 11px; min-width: 0; width: 100%; }
+.paper-subtask-text {
+  display: block; flex: 1; min-width: 0; background: transparent; resize: none; overflow: hidden;
+  font: 400 var(--paper-body)/1.4 var(--paper-font) !important; letter-spacing: -.015em;
+  color: var(--paper-ink); padding: 3px 0; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.paper-subtask-text.is-done { color: var(--paper-dim); text-decoration: line-through; text-decoration-thickness: 1px; }
+/* 17px × 1.4 line + 3px padding: centre a 15px box on the first line. */
+.paper-check.paper-check {
+  width: 15px; height: 15px; flex: none; margin-top: 7.4px; border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--paper-ink) 42%, transparent); background: transparent; box-shadow: none;
+}
+.paper-check[data-state=checked] { background: color-mix(in srgb, var(--paper-ink) 55%, transparent); border-color: transparent; color: var(--paper-sheet); }
+.paper-check svg { width: 11px; height: 11px; }
+.paper-check-plus { width: 15px; height: 15px; flex: none; margin-top: 7.4px; color: var(--paper-dim); }
+.paper-subtask-add { margin-top: 2px; }
+.paper-subtask-add .paper-subtask-text { color: var(--paper-ink); }
+.paper-subtask-remove { flex: none; padding: 5px; margin-top: 1px; color: var(--paper-dim); }
+.paper-subtask-remove:hover { color: hsl(var(--destructive)); }
+.paper-attach {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; min-width: 36px; margin: 8px 0 -8px -8px; padding: 0 8px;
+  font-size: var(--paper-small); color: var(--paper-dim);
+}
+.paper-attach svg { width: 16px; height: 16px; }
+.paper-attach:hover { color: var(--paper-ink); }
+.paper-menu-pop { background: var(--paper-sheet, #fbfaf7); border: 0; border-radius: 7px; box-shadow: 0 0 0 1px rgb(25 25 23 / .06), 0 10px 30px -12px rgb(25 25 23 / .25); }
+.paper-menu-list button {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 0 10px; border-radius: 4px;
+  font: 400 15px "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: -.012em; color: #191917; text-align: left;
+}
+.paper-menu-list button svg { width: 16px; height: 16px; color: #696965; }
+.paper-menu-list button:hover { background: rgb(25 25 23 / .05); }
+.paper-menu-list button[data-destructive] { color: hsl(var(--destructive)); }
+.paper-menu-list button[data-destructive] svg { color: currentColor; }
+.paper-menu-list button:disabled { opacity: .5; }
+.paper-menu-sep { height: 1px; margin: 4px 6px; background: rgb(25 25 23 / .1); }
+.dark .paper-menu-pop { background: #2b2b29; }
+.dark .paper-menu-list button { color: #f6f5f1; }
+.dark .paper-menu-list button:hover { background: rgb(255 255 255 / .06); }
+@media (max-width: 767px) {
+  .paper-sheet-head { padding-inline: 22px; }
+  .paper-sheet-body { padding-inline: 22px; }
+  .paper-meta-row { gap: 4px 18px; }
 }

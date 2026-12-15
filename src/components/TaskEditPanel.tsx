@@ -564,7 +564,7 @@ export function TaskEditPanel() {
   };
   const attributes = [
     ...(dueDate ? [<button key="due" aria-label="Edit due date" title={dueDate} onClick={(event)=>openSetting(()=>setShowDuePicker(true), event.currentTarget)}>{dueLabel}</button>] : []),
-    <button key="tag" aria-label="Edit tag" className={!taskCategory?'missing-tag':''} onClick={(event)=>openSetting(()=>setShowCatPicker(true), event.currentTarget)}>{tagLabel || 'no tag'}</button>,
+    <button key="tag" aria-label="Edit tag" className={!taskCategory?'missing-tag':''} onClick={(event)=>openSetting(()=>setShowCatPicker(true), event.currentTarget)}>{tagLabel || 'Add tag'}</button>,
     ...(reminders.length ? [<button key="reminders" aria-label="Edit reminders" title="Reminders" onClick={()=>setShowReminderModal(true)}><Bell/></button>] : []),
     ...(taskIcon ? [<button key="icon" aria-label="Edit task icon" onClick={(event)=>openSetting(()=>setShowIconPicker(true), event.currentTarget)}>{(() => {const Icon=getIconByName(taskIcon)||Sparkles;return <Icon/>;})()}</button>] : []),
     ...(priority ? [<button key="priority" aria-label="Edit priority" onClick={(event)=>openSetting(()=>setShowPriorityPicker(true), event.currentTarget)}>{PRIORITY_LABELS[priority]}</button>] : []),
@@ -825,7 +825,7 @@ export function TaskEditPanel() {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.15 }}
-          className="task-editor-overlay fixed inset-0 z-[9999] flex items-center justify-center bg-background/60 backdrop-blur-[2px]"
+          className="task-editor-overlay paper-sheet-overlay fixed inset-0 z-[9999] flex items-center justify-center"
           style={viewport?{height:viewport.height,top:viewport.top,bottom:'auto'}:undefined}
           onClick={(e) => {
             if (e.target === e.currentTarget) handleClose();
@@ -836,7 +836,7 @@ export function TaskEditPanel() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 24 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="task-editor-card bg-card border border-border/50 rounded-lg shadow-lg"
+            className="task-editor-card paper-sheet"
             ref={dialogRef} tabIndex={-1}
             role="dialog" aria-modal="true" aria-label={showSettings?'Task settings':'Edit task'} data-settings={showSettings}
             style={{maxHeight:viewport?Math.max(0,Math.min(viewport.height-24,isMobile?(window.innerHeight>600?window.innerHeight*.68:viewport.height-24):window.innerHeight*.84)):undefined}}
@@ -885,7 +885,7 @@ export function TaskEditPanel() {
                     className="task-editor-reminders relative bg-card border border-border rounded-lg shadow-lg w-[300px]"
                   >
                     <div className="flex items-center justify-between px-4 py-3 border-b border-border/50">
-                      <h3 className="text-[12px] font-display font-bold text-foreground tracking-tight">REMINDERS</h3>
+                      <h3 className="text-[12px] font-display font-bold text-foreground tracking-tight">Reminders</h3>
                       <button aria-label="Close reminders" onClick={() => setShowReminderModal(false)} className="text-muted-foreground hover:text-foreground transition-colors">
                         <X size={14} strokeWidth={1.5} />
                       </button>
@@ -942,7 +942,7 @@ export function TaskEditPanel() {
                     setTitle(val);
                   }}
                   placeholder="Task name…"
-                  className="w-full bg-transparent font-display font-bold text-foreground text-lg leading-tight focus:outline-none placeholder:text-muted-foreground/20 mb-1"
+                  className="w-full bg-transparent text-foreground leading-tight focus:outline-none placeholder:text-muted-foreground/40 mb-1"
                 />
                 <TagAutocomplete
                   placement="inline"
@@ -1135,7 +1135,7 @@ export function TaskEditPanel() {
                       {recurrenceType !== 'none' && (
                         <div className="pt-2 space-y-2">
                           <div className="flex items-center justify-between">
-                            <span className="text-[9px] font-mono tracking-wider text-muted-foreground/50">ROUTINE</span>
+                            <span className="text-[9px] font-mono tracking-wider text-muted-foreground/50">Routine</span>
                             <button
                               onClick={() => setIsRoutine(!isRoutine)}
                               className={`relative w-7 h-4 rounded-full transition-colors ${isRoutine ? 'bg-primary/30' : 'bg-muted'}`}
@@ -1147,7 +1147,7 @@ export function TaskEditPanel() {
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-1.5">
                                 <Link size={10} className="text-primary/50" />
-                                <span className="text-[9px] font-mono tracking-wider text-muted-foreground/50">LINKED</span>
+                                <span className="text-[9px] font-mono tracking-wider text-muted-foreground/50">Linked</span>
                               </div>
                               <button
                                 onClick={() => {
@@ -1177,7 +1177,7 @@ export function TaskEditPanel() {
                           {!isLinked && task?.recurrenceParentId && (
                             <div className="flex items-center gap-1.5">
                               <Unlink size={10} className="text-muted-foreground/30" />
-                              <span className="text-[9px] font-mono tracking-wider text-muted-foreground/35">UNLINKED</span>
+                              <span className="text-[9px] font-mono tracking-wider text-muted-foreground/35">Unlinked</span>
                             </div>
                           )}
                         </div>
@@ -1189,7 +1189,7 @@ export function TaskEditPanel() {
 
               {/* ─── Subtasks ─── */}
               <div className="task-editor-subtasks mb-4" hidden={showSettings}>
-                <SubtaskList ref={subtaskListRef} subtasks={subtasks} onChange={setSubtasks} />
+                <SubtaskList ref={subtaskListRef} subtasks={subtasks} onChange={setSubtasks} inputPlaceholder="Add subtask" />
               </div>
 
               {/* ─── Attachments ─── */}
@@ -1246,7 +1246,7 @@ export function TaskEditPanel() {
               {/* Move info */}
               {task.moveCount > 0 && (
                 <div className="text-[8px] font-mono text-muted-foreground/35 tracking-widest mb-3">
-                  MOVED {task.moveCount}× · ORIGINALLY {PRIORITY_LABELS[task.originalPriority].toUpperCase()}
+                  Moved {task.moveCount}× · originally {PRIORITY_LABELS[task.originalPriority].toLowerCase()}
                 </div>
               )}
 
@@ -1269,7 +1269,7 @@ export function TaskEditPanel() {
                     className="flex items-center gap-1.5 px-3 py-2 rounded-sm text-[9px] font-mono tracking-wider text-muted-foreground/50 hover:text-foreground hover:bg-muted/30 transition-colors"
                     title="Move to Limbo">
                     <PauseCircle size={12} strokeWidth={1.5} />
-                    <span>LIMBO</span>
+                    <span>Limbo</span>
                   </button>
                   <button type="button"
                     onClick={(e) => {
@@ -1302,7 +1302,7 @@ export function TaskEditPanel() {
                     className="flex items-center gap-1.5 px-3 py-2 rounded-sm text-[9px] font-mono tracking-wider text-muted-foreground/50 hover:text-foreground hover:bg-muted/30 transition-colors"
                     aria-label="Send to Library" title="Send to Library">
                     <Archive size={12} strokeWidth={1.5} />
-                    <span>LIBRARY</span>
+                    <span>Library</span>
                   </button>
                   {/* Convert to Group — allowed for normal scheduled tasks not already in a Group.
                       Recurring tasks are disallowed unless explicitly unlinked from their series. */}
@@ -1318,7 +1318,7 @@ export function TaskEditPanel() {
                       className="flex items-center gap-1.5 px-3 py-2 rounded-sm text-[9px] font-mono tracking-wider text-muted-foreground/50 hover:text-foreground hover:bg-muted/30 transition-colors"
                       title="Convert this task into a Group container">
                       <Layers size={12} strokeWidth={1.5} />
-                      <span>GROUP</span>
+                      <span>Group</span>
                     </button>
                   )}
                   <div className="flex-1" />

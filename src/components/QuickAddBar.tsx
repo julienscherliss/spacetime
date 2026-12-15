@@ -1,7 +1,7 @@
 import { libraryTitleFields, finishLibraryCapture } from '@/lib/titleCapture';
 import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, Tag, CalendarDays, X } from 'lucide-react';
+import { Tag, CalendarDays, X } from 'lucide-react';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useQuickAddStore } from '@/store/quickAddStore';
 import { TagAutocomplete } from '@/components/TagAutocomplete';
@@ -103,7 +103,7 @@ export function QuickAddBar() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.15 }}
-            className="fixed inset-0 z-[90] bg-background/60 backdrop-blur-[2px] flex items-start justify-center pt-[18vh] px-4"
+            className="paper-sheet-overlay fixed inset-0 z-[90] flex items-start justify-center pt-[18vh] px-4"
             onMouseDown={() => close()}
           >
             <motion.div
@@ -112,19 +112,16 @@ export function QuickAddBar() {
               exit={{ opacity: 0, y: -12, scale: 0.98 }}
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
               onMouseDown={(e) => e.stopPropagation()}
-              className="w-full max-w-lg max-h-[calc(82dvh-1rem)] overflow-y-auto overscroll-contain rounded-xl border border-border/50 bg-card shadow-2xl"
+              className="paper-sheet w-full max-w-[560px] max-h-[calc(82dvh-1rem)] overflow-y-auto overscroll-contain"
             >
-              <div className="flex items-center gap-2 px-4 py-2 border-b border-border/30">
-                <span className="text-[9px] font-mono tracking-[0.18em] text-muted-foreground/50">QUICK ADD TO LIBRARY</span>
-                <button onClick={() => close()} className="ml-auto p-1 text-muted-foreground/40 hover:text-foreground transition-colors">
-                  <X size={13} />
+              <div className="flex items-center gap-2 px-8 pt-4">
+                <span className="paper-sheet-destination">Add to Library</span>
+                <button onClick={() => close()} aria-label="Close quick add" className="ml-auto grid place-items-center w-11 h-11 -mr-3 text-muted-foreground hover:text-foreground transition-colors">
+                  <X size={16} strokeWidth={1.5} />
                 </button>
               </div>
-              <div className="px-4 py-3">
+              <div className="px-8 pb-6">
                 <div className="relative flex items-center gap-2.5">
-                  <button onClick={() => handleAdd()} className="p-1 text-muted-foreground/40 hover:text-foreground transition-colors shrink-0">
-                    <Plus size={16} />
-                  </button>
                   <div className="relative flex-1">
                     <input
                       ref={inputRef}
@@ -135,7 +132,7 @@ export function QuickAddBar() {
                         if (e.key === 'Escape') close();
                       }}
                       placeholder="Add to library…"
-                      className="w-full bg-transparent font-mono text-foreground placeholder:text-muted-foreground/40 focus:outline-none min-h-[40px] text-[14px] placeholder:text-[12px]"
+                      className="paper-sheet-title-input w-full bg-transparent text-foreground placeholder:text-muted-foreground/50 focus:outline-none min-h-[44px]"
                     />
                     <TagAutocomplete
                       inputValue={input}
@@ -174,6 +171,12 @@ export function QuickAddBar() {
                       <CalendarDays size={8} />
                       {getRelativeQuickDueLabel(quickDueDate)}
                       <X size={8} />
+                    </button>
+                  )}
+                  {!details.expanded && (
+                    <button type="button" onClick={() => handleAdd()} disabled={!cleanTitle(input)} aria-label="Add to Library"
+                      className="paper-sheet-add shrink-0 min-h-11 px-2 disabled:opacity-40 disabled:cursor-default">
+                      Add
                     </button>
                   )}
                   <LibraryExpandButton details={details} />

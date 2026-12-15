@@ -43,7 +43,7 @@ const current = () => useTaskStore.getState().tasks.find(t => t.id === sample.id
 it('shows only applied attributes, with app-timezone due days and a visible missing tag', () => {
   render(<TaskEditPanel />);
   expect(screen.getByLabelText('Edit due date')).toHaveTextContent('3d left');
-  expect(screen.getByLabelText('Edit tag')).toHaveTextContent('no tag');
+  expect(screen.getByLabelText('Edit tag')).toHaveTextContent('Add tag');
   expect(screen.getByLabelText('Edit tag')).toHaveClass('missing-tag');
   expect(screen.getByLabelText('Edit reminders')).toBeVisible();
   expect(quick()).not.toBeVisible();
@@ -147,7 +147,7 @@ it('allows a suggestion list touch to scroll before selecting a tag on click', (
   fireEvent.change(screen.getByLabelText('Task name'), { target: { value: 'Draft #' } });
   const suggestion = screen.getByRole('button', { name: '#Work' });
   fireEvent.pointerDown(suggestion, { pointerType: 'touch' });
-  expect(screen.getByLabelText('Edit tag')).toHaveTextContent('no tag');
+  expect(screen.getByLabelText('Edit tag')).toHaveTextContent('Add tag');
   fireEvent.click(suggestion);
   expect(screen.getByLabelText('Task name')).toHaveValue('Draft');
   expect(screen.getByLabelText('Edit tag')).toHaveTextContent('Work');
