@@ -14,6 +14,9 @@ import { initColorScheme } from '@/store/colorSchemeStore';
 import { LibraryDueDatePrompt } from '@/components/LibraryDueDatePrompt';
 import Index from '@/pages/Index';
 import { clearHistory } from '@/lib/undoHistory';
+import { useGoalsStore } from '@/store/goalsStore';
+import { useReflectionStore } from '@/store/reflectionStore';
+import { buildSampleHistory, completedAt, sampleCategories, sampleGoals, sampleLibraryHistory, sampleReflection } from './sampleHistory';
 
 const plan: [number, number, number, string, string][] = [
   [7, 10, 60, 'Film studies', 'school'], [7, 14, 120, 'Edit selects', 'film'],
@@ -28,17 +31,23 @@ const tasks = plan.map(([day, hour, duration, title, category], i): Task => ({
   description: i === 3 ? 'Finish the first cut of the opening scene.' : '',
   subtasks: [],
 }));
-useTaskStore.setState({ tasks, viewMode:'week', currentDate:'2026-12-09', dayStartHour:8, dayEndHour:19 });
+// Completed work carries the archive record the app writes on completion, so it
+// appears in Archive; earlier weeks give Insights and Archive real history.
+const history = buildSampleHistory();
+const allTasks = [...tasks.map(completedAt), ...history];
+useTaskStore.setState({ tasks: allTasks, viewMode:'week', currentDate:'2026-12-09', dayStartHour:8, dayEndHour:19 });
 useTimezoneStore.setState({ soundEnabled:false, notificationLevel:'off' });
 useBillingStore.setState({ loaded:true });
 const inbox: [string,number][] = [['Update profile',30],['Order mini split',15],['Send invoice',15],['Call Grant',15]];
 useLibraryStore.setState({
-  categories: ['film','school','studio','travel','exercise','writing'].map(value => ({value, label:value[0].toUpperCase()+value.slice(1)})),
-  items: inbox.map(([title,defaultDuration],i) => ({
+  categories: sampleCategories,
+  items: [...inbox.map(([title,defaultDuration],i) => ({
     id:crypto.randomUUID(), title, defaultDuration, note:'', category:'', isUrgent:false, isImportant:false,
     dueDate: null, subtasks:[], createdAt: new Date(Date.now() - i * 1000).toISOString(),
-  })),
+  })), ...sampleLibraryHistory()],
 });
+useGoalsStore.setState({ goals: sampleGoals, lastCelebrated: {} });
+useReflectionStore.setState(sampleReflection(allTasks));
 // The sample's starting week is not an undoable change.
 clearHistory();
 initColorScheme();
