@@ -4,20 +4,12 @@ import { useTaskStore, Task } from '@/store/taskStore';
 import { useCarryStore } from '@/store/carryStore';
 import { useDragHandoffStore } from '@/store/dragHandoffStore';
 
-import { PriorityBadge } from '@/components/PriorityBadge';
+import { formatMinutes } from '@/lib/analytics';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { getLocalDateKeyFromIso } from '@/utils/taskVisibility';
 import { useCurrentTime, formatTime12h } from '@/hooks/useCurrentTime';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 
-/** Bracketed duration suffix shown next to task titles.
- *  < 2h → "[45]"   ≥ 2h → "[2h 45]" or "[3h]" with no remainder. */
-function formatDurationBracket(mins: number): string {
-  if (mins < 120) return `[${mins}]`;
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  return m > 0 ? `[${h}h ${m}]` : `[${h}h]`;
-}
 
 export function CalendarView() {
   const {
@@ -212,40 +204,33 @@ export function CalendarView() {
     setViewMode('day');
   };
 
-  const getHeatBg = (count: number): string => {
-    if (count === 0) return '';
-    const intensity = count / maxTasks;
-    if (intensity < 0.33) return 'bg-muted/60';
-    if (intensity < 0.66) return 'bg-[hsl(var(--priority-2)/0.08)]';
-    return 'bg-[hsl(var(--primary)/0.1)]';
-  };
 
   return (
     <div
       ref={containerRef}
-      className={`max-w-2xl mx-auto px-3 sm:px-4 py-4 ${isMobile ? 'flex flex-col justify-center min-h-[calc(100vh-8rem)]' : ''}`}
+      className={`paper-month mx-auto px-3 sm:px-4 py-4 ${isMobile ? 'min-h-[calc(100vh-8rem)]' : ''}`}
     >
+      <div className="paper-month-cal">
       {/* Header */}
-      <div className="flex items-center justify-between mb-5">
-        <h2 className="text-base sm:text-lg font-display font-bold text-foreground tracking-tight">
+      <div className="paper-list-head flex items-center justify-between mb-4">
+        <h2 className="paper-list-range">
           {currentMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
         </h2>
-        <div className="flex items-center gap-1">
+        <div className="paper-list-nav flex items-center">
           <button
             onClick={() => setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 1))}
-            className="p-2 rounded-sm border border-border text-muted-foreground hover:text-foreground transition-colors"
+            aria-label="Previous month"
           >
             <ChevronLeft size={14} strokeWidth={1.5} />
           </button>
           <button
-            onClick={() => setCurrentMonth(new Date())}
-            className="px-2.5 py-1.5 rounded-sm border border-border text-muted-foreground hover:text-foreground text-[10px] font-mono tracking-widest transition-colors"
+            onClick={() => { setCurrentMonth(new Date()); setSelectedDate(today); }}
           >
-            TODAY
+            Today
           </button>
           <button
             onClick={() => setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1))}
-            className="p-2 rounded-sm border border-border text-muted-foreground hover:text-foreground transition-colors"
+            aria-label="Next month"
           >
             <ChevronRight size={14} strokeWidth={1.5} />
           </button>
@@ -253,16 +238,16 @@ export function CalendarView() {
       </div>
 
       {/* Day headers */}
-      <div className="grid grid-cols-7 mb-1">
-        {['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'].map((d) => (
-          <div key={d} className="text-center text-[9px] font-mono tracking-[0.15em] text-muted-foreground/40 py-1.5">
+      <div className="paper-month-weekdays grid grid-cols-7">
+        {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
+          <div key={d}>
             {d}
           </div>
         ))}
       </div>
 
       {/* Calendar grid */}
-      <div className="grid grid-cols-7 gap-px bg-border/30 rounded-sm overflow-hidden">
+      <div className="paper-month-grid grid grid-cols-7">
         {calendarData.map((day, i) => {
           const count = taskCountByDate[day.date] || 0;
           const isToday = day.date === today;
@@ -281,51 +266,46 @@ export function CalendarView() {
                   setSelectedDate(day.date);
                 }
               }}
-              className={`aspect-square flex flex-col items-center justify-center bg-card transition-all ${
-                !day.inMonth ? 'opacity-20' : ''
-              } ${isSelected ? 'ring-1 ring-inset ring-primary/30' : ''} hover:bg-muted/30`}
+              className="paper-month-day"
+              data-outside={!day.inMonth || undefined}
+              aria-current={isToday ? 'date' : undefined}
+              aria-pressed={isSelected}
+              aria-label={`${new Date(day.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}${count ? `, ${count} task${count === 1 ? '' : 's'}` : ''}`}
             >
-              <span className={`text-sm font-mono ${
-                isToday ? 'text-primary font-bold' : day.inMonth ? 'text-foreground/60' : 'text-muted-foreground'
-              }`}>
-                {day.day}
-              </span>
-              {count > 0 && (
-                <span className="text-[9px] font-mono text-muted-foreground/40 mt-px">
-                  {count}
-                </span>
-              )}
+              <span className="paper-month-num">{day.day}</span>
+              {count > 0 && <span className="paper-month-count" aria-hidden="true">{count}</span>}
             </button>
           );
         })}
       </div>
 
-      {/* Selected day */}
+      </div>
+
+      {/* Selected day: the left column on desktop, below the calendar on phones */}
       <AnimatePresence>
         {selectedDate && (
           <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            className="mt-4 overflow-hidden"
+            key={selectedDate}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="paper-month-agenda"
           >
-            <div className="bg-card border border-border rounded-sm p-3">
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="font-display font-semibold text-foreground text-sm">
-                  {new Date(selectedDate + 'T12:00:00').toLocaleDateString('en-US', {
-                    weekday: 'long',
-                    month: 'short',
-                    day: 'numeric',
-                  })}
+            <div>
+              <div className="paper-month-agenda-head">
+                <h3>
+                  <span>{new Date(selectedDate + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long' })}</span>
+                  {new Date(selectedDate + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}
                 </h3>
-                <button onClick={() => setSelectedDate(null)} className="text-muted-foreground hover:text-foreground transition-colors">
-                  <X size={14} strokeWidth={1.5} />
+                <button onClick={() => setSelectedDate(null)} className="paper-month-close" aria-label="Close day">
+                  <X size={16} strokeWidth={1.5} />
                 </button>
               </div>
               {selectedTasks.length === 0 ? (
-                <p className="text-[11px] font-mono text-muted-foreground/30 tracking-wider">NO TASKS</p>
+                <p className="paper-list-empty">Nothing scheduled</p>
               ) : (
-                <div className="space-y-1">
+                <div className="paper-list-rows">
                   {selectedTasks.map((task) => (
                     <div
                       key={task.id}
@@ -377,22 +357,15 @@ export function CalendarView() {
                         window.addEventListener('pointercancel', onUp);
                       }}
                       onClick={() => handleTaskTap(task.id)}
-                      className={`flex items-center gap-2 py-1.5 px-2 rounded-sm cursor-pointer transition-colors select-none touch-none ${
-                        task.completed ? 'opacity-20' : 'hover:bg-muted/40'
-                      }`}
+                      className="paper-list-row cursor-pointer select-none touch-none"
+                      data-completed={!!task.completed}
                     >
-                      {task.time && (
-                        <span className="text-[10px] font-mono text-muted-foreground/40 w-16">{formatTime12h(task.time)}</span>
-                      )}
-                      <span className={`flex-1 text-[12px] font-mono ${task.completed ? 'line-through text-muted-foreground' : 'text-foreground/70'}`}>
+                      <span className="paper-list-time">{task.time ? formatTime12h(task.time).replace(':00', '').toLowerCase() : ''}</span>
+                      <span className="paper-list-title">
                         {task.title}
-                        {task.duration ? (
-                          <span className="ml-1.5 text-[10px] text-muted-foreground/50 tabular-nums">
-                            {formatDurationBracket(task.duration)}
-                          </span>
-                        ) : null}
+                        {task.completed && <span className="paper-list-check" aria-label="Completed" />}
                       </span>
-                      <PriorityBadge priority={task.priority} />
+                      <span className="paper-list-duration">{task.duration ? formatMinutes(task.duration) : ''}</span>
                     </div>
                   ))}
                 </div>
