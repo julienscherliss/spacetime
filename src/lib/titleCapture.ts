@@ -18,7 +18,9 @@ async function onDevice(text: string) {
       ios ??= registerPlugin<NativeTitles>('TaskTitles');
       return (await ios.shorten({ text })).title;
     }
-    if (isElectron()) return await window.shortenTaskTitle?.(text);
+    if (Capacitor.getPlatform() === 'electron' || isElectron()) {
+      return await window.shortenTaskTitle?.(text);
+    }
   } catch {
     // Older clients and unavailable models simply keep the original title.
     return undefined;
