@@ -49,13 +49,11 @@ it.each([
   ['Please send Zoë an email regarding the design changes', 'Email Zoë'],
   ['phone michael chen about the new website design', 'Call Michael Chen'],
   ['send a text message to Ana about the school meeting', 'Text Ana'],
-  ['Follow up with Tess before the team meeting', 'Follow up with Tess'],
   ['Review the brief before the next client meeting', 'Review the brief'],
   ['Pickup my car at lot C', 'Pick up car'],
   ['Drop off the film at the lab', 'Drop off film'],
   ['open up a case the the DOJ', 'Open DOJ case'],
   ['File a claim with the DMV.', 'File DMV claim'],
-  ['Please start a ticket with Apple Support', 'Start Apple Support ticket'],
 ])('shortens %s while retaining the full input', (input, title) => {
   expect(captureTitle(input)).toEqual({ title, details: input });
   expect(captureTitle(input, notes)).toEqual({ title, details: notes + '\n\n' + input });
@@ -71,6 +69,8 @@ it.each([
   'go to the market with evan and jo', 'go to the market with my brother',
   'Pickup truck at lot C', 'Pick up my car and buy milk at the grocery store',
   'Open a case with someone at the office', 'Open a case with the person at the front desk',
+  // Rule results longer than three words are left for the model.
+  'Follow up with Tess before the team meeting', 'Please start a ticket with Apple Support',
 ])('leaves short or ambiguous title unchanged: %s', async input => {
   const model = vi.fn();
   expect(captureTitle(input, notes)).toEqual({ title: input, details: notes });
@@ -98,13 +98,17 @@ it('asks the local model to shorten a medium-length title the rules cannot short
 
 it.each([
   ['work on spacetime app', 'Work on Spacetime'],
-  ['Make some lasagna for ari', 'Make lasagna for Ari'],
+  ['Make some lasagna for ari', 'Lasagna for Ari'],
 ])('can clean up shorter conversational phrases in the sample: %s', async (input, title) => {
   const model = vi.fn(async () => title);
   expect(await suggestTitle(input, '', model, true)).toEqual({ title, details: input });
 });
 
-it.each(['Prepare software', 'Budget project', 'Prepare the', 'Prepare\nproject budget', ''])(
+it('keeps a short phrase when the only cut would drop an article', async () => {
+  expect(await suggestTitle('make a friend at school', '', async () => 'Make friend', true)).toBeUndefined();
+});
+
+it.each(['Prepare software', 'Budget project', 'Prepare the', 'Prepare\nproject budget', '', 'Prepare', 'Prepare project budget now'])(
   'discards ungrounded or malformed native suggestion "%s"', async result => {
     expect(await suggestTitle(long, notes, async () => result)).toBeUndefined();
   });

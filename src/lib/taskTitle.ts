@@ -77,15 +77,16 @@ function withOriginal(original: string, details: string, title: string) {
 export function captureTitle(title: string, details = '') {
   if (useTitlePreference.getState().enabled) {
     const short = ruleTitle(actionText(title));
-    if (short && short.length <= 40 && short.length <= title.length * 0.75) {
+    // Titles stay at three words or fewer; longer rule results fall through to the model.
+    if (short && short.split(' ').length <= 3 && short.length <= 40 && short.length <= title.length * 0.75) {
       return withOriginal(title, details, short);
     }
   }
   return { title, details };
 }
 
-// The native model can only select words from one clear action, in order.
-// Reject invented names, a different verb, explanations and partial clauses.
+// The model may only select one to three words from one clear action, in order.
+// Reject invented words, reordering, a bare verb, explanations and partial clauses.
 export async function suggestTitle(title: string, details: string, suggest: (text: string) => Promise<string | undefined>, tryShortPhrases = false) {
   if (!useTitlePreference.getState().enabled || title.length < (tryShortPhrases ? 20 : 32)) return;
   const text = actionText(title);
@@ -93,15 +94,18 @@ export async function suggestTitle(title: string, details: string, suggest: (tex
       /\b(?:him|her|them|it|someone|somebody)\b/i.test(text)) return;
   const result = (await suggest(text))?.trim();
   if (!result || result.length > 40 || result.length > title.length * (tryShortPhrases ? 0.85 : 0.7) ||
-      !/^[\p{L}\d’'-]+(?: [\p{L}\d’'-]+){1,4}$/u.test(result) ||
+      !/^[\p{L}\d’'-]+(?: [\p{L}\d’'-]+){0,2}$/u.test(result) ||
       /\b(?:the|a|an|to|for|it|this|that|them|and|with|on|of|before|after|by)$/i.test(result)) return;
   const source = text.toLowerCase().replace(/[,.]/g, '').split(' ');
   const words = result.toLowerCase().split(' ');
-  if (source[0] !== words[0]) return;
+  if (words.length === 1 && words[0] === source[0]) return;
   let index = -1;
   for (const word of words) {
+    const previous = index;
     index = source.indexOf(word, index + 1);
     if (index < 0) return;
+    // "Make friend" from "make a friend" reads as broken English; keep the original.
+    if (previous >= 0 && index === previous + 2 && /^(?:a|an)$/.test(source[previous + 1])) return;
   }
   return withOriginal(title, details, capitalize(result));
 }
