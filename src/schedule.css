@@ -620,3 +620,33 @@ button.paper-meta[data-active=true] { text-decoration: underline; text-decoratio
 .paper-focus-action:hover { color: var(--paper-ink); }
 .paper-focus-next { border-top: 1px solid var(--paper-line); font: 400 15px var(--paper-font); color: var(--paper-dim); }
 .paper-focus-next-title { color: var(--paper-ink); }
+
+/* ── Navigation on phones and the More menu ────────────────────────────────
+   Readable sentence-case labels, one active indicator (ink and a dot), neutral
+   counts, a checked Routines state and a quiet Sign out. */
+.paper-bottom-nav { background: hsl(var(--background)); border-top: 1px solid var(--paper-line); font-family: var(--paper-font); }
+.paper-tabbar { gap: 2px; }
+.paper-tab {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  min-width: 56px; height: 52px; color: var(--paper-dim); font: 400 11px/1 var(--paper-font); letter-spacing: -.005em; background: none;
+}
+.paper-tab[aria-current=page] { color: var(--paper-ink); }
+.paper-tab[aria-current=page]::after { content: ''; position: absolute; bottom: 1px; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.paper-tab-more { min-width: 44px; }
+.paper-count {
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
+  font: 400 11px 'JetBrains Mono', monospace; color: var(--paper-ink); background: color-mix(in srgb, var(--paper-ink) 9%, transparent);
+}
+.paper-tab .paper-count { position: absolute; top: 3px; right: 6px; height: 16px; min-width: 16px; font-size: 10px; }
+.paper-menu-item {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 14px; text-align: left;
+  font: 400 15px var(--paper-font); letter-spacing: -.012em; color: var(--paper-ink); background: none;
+}
+.paper-menu-item:hover { background: color-mix(in srgb, var(--paper-ink) 4%, transparent); }
+.paper-menu-item .paper-menu-icon { color: var(--paper-dim); display: inline-flex; }
+.paper-menu-item.is-quiet { color: var(--paper-dim); }
+.paper-menu-item[aria-checked=true] svg:last-child { color: var(--paper-ink); }
+.paper-menu .border-border\/40 { border-color: var(--paper-line); }
+.paper-nav-note { font: 400 13px var(--paper-font); letter-spacing: -.005em; color: var(--paper-dim); padding: 0 6px; }
+.paper-nav-note:hover { color: var(--paper-ink); }
+.paper-menu .paper-menu-item { font-size: 15px; padding: 0 14px; border-radius: 4px; }

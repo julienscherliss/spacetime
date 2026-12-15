@@ -354,7 +354,7 @@ export function DayView() {
                 isToday ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              TODAY
+              Today
             </button>
             <button
               onClick={() => setSelectedDate(d => addDaysToDate(d, 1))}

@@ -13,15 +13,15 @@ import {
   Archive, Clock, LogOut, Settings, MoreHorizontal, X, ArchiveRestore, BarChart3, Scan, Maximize, PauseCircle, MessageSquarePlus, Receipt, HelpCircle
 } from 'lucide-react';
 import { useQuickAddStore } from '@/store/quickAddStore';
-import { Plus } from 'lucide-react';
+import { Plus, Check } from 'lucide-react';
 import { useBillingStore } from '@/store/billingStore';
 import { SampleTitleAI } from '@/sample/SampleTitleAI';
 
 const views: { mode: ViewMode; icon: typeof Focus; label: string }[] = [
-  { mode: 'focus', icon: Focus, label: 'FOCUS' },
-  { mode: 'day', icon: List, label: 'DAY' },
-  { mode: 'week', icon: CalendarDays, label: 'WEEK' },
-  { mode: 'calendar', icon: Grid3X3, label: 'MONTH' },
+  { mode: 'focus', icon: Focus, label: 'Focus' },
+  { mode: 'day', icon: List, label: 'Day' },
+  { mode: 'week', icon: CalendarDays, label: 'Week' },
+  { mode: 'calendar', icon: Grid3X3, label: 'Month' },
 ];
 
 export function AppNav() {
@@ -178,6 +178,7 @@ export function AppNav() {
         label={`Settings · ${getTzAbbr(useTimezoneStore.getState().timezone)}`}
         onClick={() => { window.dispatchEvent(new CustomEvent('toggle-settings')); setMoreOpen(false); }}
       />
+      <div className="border-t border-border/40 my-1" />
       <OverflowItem
         icon={<LogOut size={18} strokeWidth={1.5} />}
         label="Sign out"
@@ -199,7 +200,7 @@ export function AppNav() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 16, scale: 0.95 }}
               transition={{ duration: 0.15 }}
-              className="fixed right-2 bottom-[68px] w-56 bg-card border border-border/60 rounded-lg shadow-lg overflow-hidden z-[51]"
+              className="paper-sheet paper-menu fixed right-2 bottom-[76px] w-64 overflow-hidden z-[51]"
             >
               {menu}
             </motion.div>
@@ -208,7 +209,7 @@ export function AppNav() {
 
         {/* Fixed bottom nav bar */}
         <nav
-          className="fixed bottom-0 left-0 right-0 z-40 bg-background/95 backdrop-blur-sm border-t border-border/60"
+          className="paper-bottom-nav fixed bottom-0 left-0 right-0 z-40"
           style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
           ref={moreRef}
         >
@@ -220,7 +221,7 @@ export function AppNav() {
               ? <ScanButton /> : <div className="w-[40px]" />}
 
             {/* View tabs — primary action */}
-            <div className="flex items-center bg-muted/50 rounded-md p-0.5 gap-0.5">
+            <div className="paper-tabbar flex items-center">
               {views.map(({ mode, icon: Icon, label }) => (
                 <button
                   key={mode}
@@ -235,21 +236,11 @@ export function AppNav() {
                     }
                     setViewMode(mode);
                   }}
-                  className={`relative flex flex-col items-center justify-center min-w-[44px] h-[44px] rounded-md transition-colors ${
-                    viewMode === mode ? 'text-foreground' : 'text-muted-foreground'
-                  }`}
+                  aria-current={viewMode === mode ? 'page' : undefined}
+                  className="paper-tab"
                 >
-                  {viewMode === mode && (
-                    <motion.div
-                      layoutId="activeView"
-                      className="absolute inset-0 bg-card rounded-md border border-border/50 shadow-sm"
-                      transition={{ type: 'spring', bounce: 0.08, duration: 0.4 }}
-                    />
-                  )}
-                  <span className="relative z-10 flex flex-col items-center gap-0.5">
-                    <Icon size={18} strokeWidth={viewMode === mode ? 2 : 1.5} />
-                    <span className="text-[8px] font-mono tracking-[0.08em] leading-none">{label}</span>
-                  </span>
+                  <Icon size={19} strokeWidth={1.5} />
+                  <span>{label}</span>
                 </button>
               ))}
               {/* Library tab — sits alongside view tabs */}
@@ -257,26 +248,13 @@ export function AppNav() {
                 data-library-nav-btn
                 data-tutorial="library-button"
                 onClick={() => setLibPanelOpen(!libPanelOpen)}
-                className={`relative flex flex-col items-center justify-center min-w-[44px] h-[44px] rounded-md transition-colors ${
-                  libPanelOpen ? 'text-foreground' : 'text-muted-foreground'
-                }`}
+                aria-current={libPanelOpen ? 'page' : undefined}
+                aria-label={libUrgentCount > 0 ? `Library, ${libUrgentCount} due soon` : 'Library'}
+                className="paper-tab"
               >
-                {libPanelOpen && (
-                  <motion.div
-                    layoutId="activeView"
-                    className="absolute inset-0 bg-card rounded-md border border-border/50 shadow-sm"
-                    transition={{ type: 'spring', bounce: 0.08, duration: 0.4 }}
-                  />
-                )}
-                <span className="relative z-10 flex flex-col items-center gap-0.5">
-                  <Archive size={18} strokeWidth={libPanelOpen ? 2 : 1.5} />
-                  <span className="text-[8px] font-mono tracking-[0.08em] leading-none">LIBRARY</span>
-                </span>
-                {libUrgentCount > 0 && (
-                  <span className="absolute top-0.5 right-0.5 min-w-[14px] h-[14px] rounded-full bg-primary text-primary-foreground text-[8px] font-mono flex items-center justify-center z-10">
-                    {libUrgentCount}
-                  </span>
-                )}
+                <Archive size={19} strokeWidth={1.5} />
+                <span>Library</span>
+                {libUrgentCount > 0 && <span className="paper-count" aria-hidden="true">{libUrgentCount}</span>}
               </button>
             </div>
 
@@ -286,16 +264,10 @@ export function AppNav() {
               aria-expanded={moreOpen}
               data-tutorial="archive-trigger"
               onClick={() => setMoreOpen((o) => !o)}
-              className={`relative flex items-center justify-center w-[44px] h-[44px] rounded-md transition-colors ${
-                moreOpen ? 'bg-muted text-foreground' : 'text-muted-foreground'
-              }`}
+              className="paper-tab paper-tab-more"
             >
               {moreOpen ? <X size={20} strokeWidth={1.5} /> : <MoreHorizontal size={20} strokeWidth={1.5} />}
-              {waitingCount > 0 && !moreOpen && (
-                <span className="absolute top-1.5 right-1.5 min-w-[16px] h-[16px] rounded-full bg-primary text-primary-foreground text-[9px] font-mono flex items-center justify-center">
-                  {waitingCount}
-                </span>
-              )}
+              {waitingCount > 0 && !moreOpen && <span className="paper-count" aria-hidden="true">{waitingCount}</span>}
             </button>
           </div>
         </nav>
@@ -325,7 +297,7 @@ export function AppNav() {
               if (mode === 'day' && viewMode === mode) setDaySubMode(daySubMode === 'timeline' ? dayToggleTarget : 'timeline');
               else if (mode === 'week' && viewMode === mode) setWeekSubMode(weekSubMode === 'timeline' ? 'list' : 'timeline');
               else setViewMode(mode);
-            }}>{label[0] + label.slice(1).toLowerCase()}</button>
+            }}>{label}</button>
         ))}
       </div>
       <div className="paper-tools">
@@ -333,9 +305,9 @@ export function AppNav() {
           {subscription?.status === 'trialing' && trialDaysLeft > 0 && (
             <button
               onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
-              className="text-[8px] font-mono text-primary/70 tracking-wider px-1.5 hover:text-primary hover:bg-primary/5 rounded-md py-1 transition-colors"
+              className="paper-nav-note"
             >
-              {trialDaysLeft}D TRIAL
+              Trial · {trialDaysLeft} {trialDaysLeft === 1 ? 'day' : 'days'} left
             </button>
           )}
 
@@ -348,9 +320,9 @@ export function AppNav() {
             return (
               <button
                 onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
-                className="text-[8px] font-mono text-primary/70 tracking-wider px-1.5 hover:text-primary hover:bg-primary/5 rounded-md py-1 transition-colors"
+                className="paper-nav-note"
               >
-                {daysLeft}D LEFT
+                Renews in {daysLeft} {daysLeft === 1 ? 'day' : 'days'}
               </button>
             );
           })()}
@@ -359,9 +331,9 @@ export function AppNav() {
           {subscription?.status === 'cancelling' && cancellingDaysLeft > 0 && cancellingDaysLeft <= 7 && (
             <button
               onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
-              className="text-[8px] font-mono text-destructive/70 tracking-wider px-1.5 hover:text-destructive hover:bg-destructive/5 rounded-md py-1 transition-colors"
+              className="paper-nav-note"
             >
-              {cancellingDaysLeft}D LEFT
+              Ends in {cancellingDaysLeft} {cancellingDaysLeft === 1 ? 'day' : 'days'}
             </button>
           )}
 
@@ -514,26 +486,14 @@ function OverflowItem({
     <button
       data-tutorial={dataTutorial}
       onClick={onClick}
-      className={`flex items-center gap-3 w-full px-4 py-3 text-sm font-mono tracking-wide transition-colors text-left ${
-        destructive
-          ? 'text-destructive hover:bg-destructive/5'
-          : active
-            ? 'text-primary bg-primary/5'
-            : 'text-foreground hover:bg-muted/60'
-      }`}
+      role={active === undefined ? undefined : 'menuitemcheckbox'}
+      aria-checked={active === undefined ? undefined : active}
+      className={`paper-menu-item ${destructive ? 'is-quiet' : ''}`}
     >
-      <span className={active ? 'text-primary' : destructive ? 'text-destructive' : 'text-muted-foreground'}>
-        {icon}
-      </span>
+      <span className="paper-menu-icon">{icon}</span>
       <span className="flex-1">{label}</span>
-      {badge && (
-        <span className="min-w-[20px] h-[20px] rounded-full bg-primary text-primary-foreground text-[10px] font-mono flex items-center justify-center">
-          {badge}
-        </span>
-      )}
-      {active && !badge && (
-        <span className="w-1.5 h-1.5 rounded-full bg-primary" />
-      )}
+      {badge && <span className="paper-count">{badge}</span>}
+      {active && !badge && <Check size={16} strokeWidth={1.75} aria-hidden="true" />}
     </button>
   );
 }

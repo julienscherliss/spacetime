@@ -258,7 +258,7 @@ export function WeekView() {
                 isCurrentWeek ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              TODAY
+              Today
             </button>
             {!isMobile && (
               <button

@@ -943,7 +943,7 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                TODAY
+                Today
               </button>
               <button
                 type="button"
