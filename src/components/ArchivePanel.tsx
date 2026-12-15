@@ -245,9 +245,7 @@ export function ArchivePanel({ open, onClose }: ArchivePanelProps) {
           <div className="sticky top-0 z-10 bg-background border-b border-border/40">
             <div className="flex items-center justify-between px-4 py-3">
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-mono font-semibold tracking-wide uppercase text-foreground">
-                  Archive
-                </h2>
+                <h2 className="paper-library-heading">Archive</h2>
                 {archived.length > 0 && (
                   <span className="text-[10px] font-mono text-muted-foreground/50">
                     {archived.length}
@@ -255,7 +253,7 @@ export function ArchivePanel({ open, onClose }: ArchivePanelProps) {
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <button
+                {archived.length > 0 && <button
                   onClick={() => setExpandAll((v) => !v)}
                   title={expandAll ? 'Collapse all details' : 'Expand all details'}
                   className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wider transition-colors border min-h-[32px] ${
@@ -266,7 +264,7 @@ export function ArchivePanel({ open, onClose }: ArchivePanelProps) {
                 >
                   <ChevronsUpDown size={10} strokeWidth={1.5} />
                   <span>{expandAll ? 'Collapse' : 'Expand'}</span>
-                </button>
+                </button>}
                 <button
                   onClick={onClose}
                   className="p-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
@@ -282,11 +280,8 @@ export function ArchivePanel({ open, onClose }: ArchivePanelProps) {
                 <button
                   key={f.key}
                   onClick={() => setFilter(f.key)}
-                  className={`px-3 py-1.5 rounded-md text-[10px] font-mono tracking-wide transition-colors ${
-                    filter === f.key
-                      ? 'bg-foreground/8 text-foreground border border-border/50'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
+                  aria-pressed={filter === f.key}
+                  className="paper-tabtext"
                 >
                   {f.label}
                 </button>
@@ -438,12 +433,6 @@ export function ArchivePanel({ open, onClose }: ArchivePanelProps) {
                   const yest = isYesterday(d);
                   const daysAgo = differenceInCalendarDays(new Date(), d);
                   const isOld = daysAgo > 7;
-                  const weekdayColor = today
-                    ? 'text-accent'
-                    : 'text-foreground/80';
-                  const dateNumColor = today
-                    ? 'text-accent'
-                    : 'text-foreground/70';
                   const weekdayLabel = today
                     ? 'Today'
                     : yest
@@ -453,33 +442,11 @@ export function ArchivePanel({ open, onClose }: ArchivePanelProps) {
                     : d.toLocaleDateString('en-US', { weekday: 'long' });
                   return (
                     <section key={group.key}>
-                      <div className="w-full flex items-start justify-between gap-4 px-1 mb-3">
-                        <span
-                          className={`text-4xl sm:text-5xl font-display font-bold uppercase leading-none tracking-tight ${weekdayColor}`}
-                        >
-                          {weekdayLabel}
+                      <div className="paper-list-day" aria-current={today ? 'date' : undefined}>
+                        <span>{weekdayLabel}</span>
+                        <span className="paper-list-empty">
+                          {isOld ? `${daysAgo} days ago` : today || yest ? d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                         </span>
-                        <div className="flex flex-col items-end leading-tight pt-1">
-                          {isOld ? (
-                            <>
-                              <span className={`text-lg sm:text-xl font-display font-bold tabular-nums ${dateNumColor}`}>
-                                {daysAgo}
-                              </span>
-                              <span className="text-xs font-display text-muted-foreground">
-                                days ago
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <span className={`text-lg sm:text-xl font-display font-bold tabular-nums ${dateNumColor}`}>
-                                {d.getDate()}
-                              </span>
-                              <span className="text-xs font-display text-muted-foreground">
-                                {d.toLocaleDateString('en-US', { month: 'long' })}
-                              </span>
-                            </>
-                          )}
-                        </div>
                       </div>
                       <div className="divide-y divide-border/20 pl-1">
                         {group.tasks.map((task) => (
@@ -580,7 +547,7 @@ function ArchiveRow({ task, onRevive, onEdit, expandAll, invoiced = false }: { t
           <button
             onClick={() => onEdit(task.id)}
             style={{ textDecoration: 'none' }}
-            className={`text-sm sm:text-base font-mono truncate text-left hover:!underline cursor-pointer no-underline ${isCompleted ? 'text-muted-foreground' : 'text-foreground/80'}`}
+            className={`paper-archive-title text-left hover:!underline cursor-pointer no-underline ${isCompleted ? 'text-muted-foreground' : 'text-foreground/80'}`}
           >
             {task.title}
           </button>
