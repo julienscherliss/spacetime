@@ -48,6 +48,15 @@ function UrgencyIcons({ item }: { item: LibraryTask }) {
   );
 }
 
+/** Week sidebar emphasis: overdue, due within three days, or later/no date. */
+function railDueState(dueDate?: string | null): 'overdue' | 'soon' | undefined {
+  if (!dueDate) return undefined;
+  const days = getLocalDayDiff(dueDate);
+  if (days < 0) return 'overdue';
+  if (days <= 3) return 'soon';
+  return undefined;
+}
+
 function getDueBadge(dueDate?: string | null): { text: string; urgent: boolean } | null {
   if (!dueDate) return null;
   const diffDays = getLocalDayDiff(dueDate);
@@ -253,6 +262,7 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
     <>
     {compact ? (
       <button type="button" className="rail-item" onPointerDown={handlePointerDown}
+        data-due={railDueState(item.dueDate)}
         onClick={e => { if (e.detail === 0) onEdit(); }}
         title={[item.title, item.dueDate && 'Due ' + item.dueDate, item.note].filter(Boolean).join('\n')}>
         <span>{item.title}</span>

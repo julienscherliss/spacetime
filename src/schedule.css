@@ -124,6 +124,9 @@
   .rail-item {display:flex; width:100%; text-align:left; align-items:center; justify-content:space-between; gap:12px; font-size:clamp(14px,1.11vw,18px); min-height:34px; letter-spacing:-.02em; cursor:grab; user-select:none; touch-action:none}
   .rail-item:hover span:first-child {text-decoration:underline; text-underline-offset:4px}
   .rail-item span+span,.rail-rest {color:var(--paper-dim); font:400 clamp(11px,.86vw,14px)/1.4 'JetBrains Mono',monospace}
+  /* Duration doubles as the due signal: orange when overdue, ink when due within three days. */
+  .rail-item[data-due=soon] span+span {color:var(--paper-ink)}
+  .rail-item[data-due=overdue] span+span {color:var(--paper-now)}
   .rail-rest {padding:9px 0}
   .paper-schedule .paper-date, .paper-fit>div:has(>button[title^="Fit tasks"]) {display:none}
   .paper-fit {position:absolute; right:0; top:-26px}
