@@ -1,12 +1,7 @@
 import { motion } from 'framer-motion';
 import type { DayBreakdown } from '@/hooks/useAnalyticsData';
 
-function formatTime(minutes: number): string {
-  if (minutes < 60) return `${minutes}m`;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return m > 0 ? `${h}h${m}m` : `${h}h`;
-}
+import { formatMinutes, progressPercent } from '@/lib/analytics';
 
 interface Props {
   data: DayBreakdown[];
@@ -24,17 +19,23 @@ export function TimeOverTimeChart({ data, prevData, dataType, compareMode }: Pro
     );
   }
 
+  const showPrevPeriod = compareMode === 'previous-period' && prevData.length > 0;
+  const showPlannedVsCompleted = compareMode === 'planned-vs-completed';
+  const metric = showPlannedVsCompleted ? 'scheduled-time' : dataType;
+  const formatValue = (value: number) => {
+    if (metric === 'task-count') return `${value} tasks`;
+    if (metric === 'completion-rate') return `${value}%`;
+    return formatMinutes(value);
+  };
+
   const getValue = (d: DayBreakdown) => {
-    switch (dataType) {
+    switch (metric) {
       case 'completed-time': return d.completedMinutes;
       case 'task-count': return d.taskCount;
-      case 'completion-rate': return d.taskCount > 0 ? Math.round((d.completedCount / d.taskCount) * 100) : 0;
+      case 'completion-rate': return progressPercent(d.completedCount, d.taskCount);
       default: return d.scheduledMinutes;
     }
   };
-
-  const showPrevPeriod = compareMode === 'previous-period' && prevData.length > 0;
-  const showPlannedVsCompleted = compareMode === 'planned-vs-completed';
 
   // For previous-period, align by index (day 1 vs day 1)
   const prevValues = showPrevPeriod ? prevData.map(getValue) : [];
@@ -42,7 +43,7 @@ export function TimeOverTimeChart({ data, prevData, dataType, compareMode }: Pro
   const allValues = [...data.map(getValue)];
   if (showPrevPeriod) allValues.push(...prevValues);
 
-  const maxVal = Math.max(...allValues, 1);
+  const maxVal = metric === 'completion-rate' ? 100 : Math.max(...allValues, 1);
   const barWidth = Math.max(Math.min(100 / data.length - 1, 28), 4);
 
   return (
@@ -62,7 +63,7 @@ export function TimeOverTimeChart({ data, prevData, dataType, compareMode }: Pro
           if (showPlannedVsCompleted) {
             const completedPct = (d.completedMinutes / maxVal) * 100;
             return (
-              <div key={d.date} className="flex flex-col items-center flex-1 min-w-0" title={`${d.label}: ${formatTime(val)}`}>
+              <div key={d.date} className="flex flex-col items-center flex-1 min-w-0" title={`${d.label}: ${formatValue(val)} planned · ${formatMinutes(d.completedMinutes)} completed`}>
                 <div className="w-full flex items-end justify-center gap-px" style={{ height: '128px' }}>
                   <motion.div
                     initial={{ height: 0 }}
@@ -92,7 +93,7 @@ export function TimeOverTimeChart({ data, prevData, dataType, compareMode }: Pro
             const prevVal = prevValues[i] ?? 0;
             const prevPct = (prevVal / maxVal) * 100;
             return (
-              <div key={d.date} className="flex flex-col items-center flex-1 min-w-0" title={`${d.label}: ${formatTime(val)}`}>
+              <div key={d.date} className="flex flex-col items-center flex-1 min-w-0" title={`${d.label}: ${formatValue(val)} · Previously ${formatValue(prevVal)}`}>
                 <div className="w-full flex items-end justify-center gap-px" style={{ height: '128px' }}>
                   <motion.div
                     initial={{ height: 0 }}
@@ -120,7 +121,7 @@ export function TimeOverTimeChart({ data, prevData, dataType, compareMode }: Pro
 
           // Default single bar
           return (
-            <div key={d.date} className="flex flex-col items-center flex-1 min-w-0" title={`${d.label}: ${formatTime(val)}`}>
+            <div key={d.date} className="flex flex-col items-center flex-1 min-w-0" title={`${d.label}: ${formatValue(val)}`}>
               <div className="w-full flex items-end justify-center" style={{ height: '128px' }}>
                 <motion.div
                   initial={{ height: 0 }}

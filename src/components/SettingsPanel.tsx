@@ -1,3 +1,4 @@
+import { useTitlePreference } from '@/lib/taskTitle';
 import { useState, useMemo, useEffect } from 'react';
 import { useTimezoneStore, getTzAbbr, TIMEZONES } from '@/store/timezoneStore';
 import type { MobilityMode } from '@/store/timezoneStore';
@@ -36,6 +37,7 @@ interface SettingsPanelProps {
 
 export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
   const { timezone, setTimezone, routinesFixedTime, setRoutinesFixedTime, autoDetect, setAutoDetect, darkMode, setDarkMode, mobilityMode, setMobilityMode, notificationLevel, setNotificationLevel, persistentOverdue, setPersistentOverdue, showCompletedTasks, setShowCompletedTasks, comfortMode, setComfortMode, soundEnabled, setSoundEnabled, showBilling, setShowBilling } = useTimezoneStore();
+  const { enabled: shortenTitles, setEnabled: setShortenTitles } = useTitlePreference();
   const billingSettings = useBillingStore(s => s.settings);
   const loadBilling = useBillingStore(s => s.load);
   const billingLoaded = useBillingStore(s => s.loaded);
@@ -473,6 +475,24 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
             )}
           </div>
           )}
+
+          <button type="button" role="switch" aria-checked={shortenTitles}
+            aria-label="Shorten long task titles"
+            onClick={() => setShortenTitles(!shortenTitles)}
+            className="w-full flex items-center justify-between gap-3 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] mb-3"
+          >
+            <span className="text-left font-mono">
+              <span className="block text-[12px] text-foreground">Shorten long task titles</span>
+              <span className="block text-[11px] text-muted-foreground mt-1">
+                Keep the full wording in details. Titles are shortened on this device{iosNative || window.CapacitorCustomPlatform?.name === 'electron' ? ', using Apple Intelligence when available' : ''}.
+              </span>
+            </span>
+            <span className={`shrink-0 w-9 h-5 rounded-full transition-colors flex items-center px-0.5 ${
+              shortenTitles ? 'bg-primary justify-end' : 'bg-border justify-start'
+            }`}>
+              <span className="w-4 h-4 rounded-full bg-white shadow-sm" />
+            </span>
+          </button>
 
           {/* Task Mobility — advanced */}
           {showAdvanced && (

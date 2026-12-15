@@ -1,4 +1,5 @@
 import React from 'react';
+import { Capacitor } from '@capacitor/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { TaskEditPanel } from '@/components/TaskEditPanel';
@@ -182,4 +183,32 @@ it('retains the selected tag when saving an existing scheduled task', () => {
   act(() => vi.advanceTimersByTime(400));
   fireEvent.click(screen.getByLabelText('Done editing task'));
   expect(current()).toMatchObject({ title: 'Morning review', category: 'work' });
+});
+
+it.each([true, false])('only shortens the first saved title (new task = %s)', isNew => {
+  const text = 'send an email to dave about new video project';
+  if (isNew) useTaskStore.setState({ tasks: [{ ...sample, title: '' }] });
+  render(<TaskEditPanel />);
+  fireEvent.change(screen.getByLabelText('Task name'), { target: { value: text } });
+  fireEvent.click(screen.getByLabelText('Done editing task'));
+  expect(current().title).toBe(isNew ? 'Email Dave' : text);
+  expect(current().description).toBe(isNew ? sample.description + '\n\n' + text : sample.description);
+});
+
+it('accepts a fast on-device suggestion after dismissal without delaying save', async () => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('electron');
+  const text = 'Prepare a detailed project budget for the upcoming marketing campaign';
+  window.shortenTaskTitle = async () => 'Prepare project budget';
+  try {
+    useTaskStore.setState({ tasks: [{ ...sample, title: '' }] });
+    render(<TaskEditPanel />);
+    fireEvent.change(screen.getByLabelText('Task name'), { target: { value: text } });
+    fireEvent.click(screen.getByLabelText('Done editing task'));
+    expect(current().title).toBe(text);
+    await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+    expect(current().title).toBe('Prepare project budget');
+    expect(current().description).toBe(sample.description + '\n\n' + text);
+  } finally {
+    delete window.shortenTaskTitle;
+  }
 });

@@ -1,3 +1,4 @@
+import { taskTitleFields, finishTaskCapture, finishLibraryCapture } from '@/lib/titleCapture';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTaskStore, Priority, RecurrencePattern, CustomUnit, NthWeekday, NthWeek } from '@/store/taskStore';
@@ -9,7 +10,8 @@ import { AttachmentThumb } from '@/components/AttachmentThumb';
 import { removeAttachmentFile } from '@/lib/attachmentUrl';
 import { useTimezoneStore } from '@/store/timezoneStore';
 import { supabase } from '@/integrations/supabase/client';
-import { useLibraryStore } from '@/store/libraryStore';
+import { libraryFieldsFromTask, useLibraryStore } from '@/store/libraryStore';
+import { useLibraryDuePrompt } from '@/components/LibraryDueDatePrompt';
 import { IconPicker } from '@/components/IconPicker';
 import { getIconByName, suggestIcons } from '@/lib/iconLibrary';
 import { resolveCategoryIcon } from '@/lib/resolveTaskIcon';
@@ -230,7 +232,7 @@ export function TaskEditPanel() {
   const [showDurationPicker, setShowDurationPicker] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [attachments, setAttachments] = useState<{ name: string; url: string; type: string }[]>(
-    (task?.attachments || []).filter((a: any) => a.type !== 'link')
+    task?.attachments || []
   );
   const [isUploading, setIsUploading] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -291,7 +293,7 @@ export function TaskEditPanel() {
       setShowDuePicker(false);
       setShowCatPicker(false);
       setSaveStatus('idle');
-      setAttachments((task.attachments || []).filter((a: any) => a.type !== 'link'));
+      setAttachments(task.attachments || []);
       setIsUploading(false);
       setReminders(task.reminders || []);
       setShowReminderModal(false);
@@ -363,8 +365,7 @@ export function TaskEditPanel() {
     const seriesId = task?.seriesId || parentId;
     const finalSubtasks = overrideSubtasks ?? subtasks;
     return {
-      title,
-      description: description || undefined,
+      ...(!task?.title.trim() ? taskTitleFields(title, description) : { title, description: description || undefined }),
       // Always send the array (even empty) so a stale `undefined` can never wipe persisted subtasks.
       subtasks: finalSubtasks,
       priority,
@@ -435,6 +436,11 @@ export function TaskEditPanel() {
       }
     } else {
       updateTask(task.id, updates);
+      if (updates.title !== title) {
+        // A second save during the close animation must keep the same result.
+        setTitle(updates.title);
+        setDescription(updates.description ?? '');
+      }
     }
 
     if (!hasRecurrence && hadRecurrence) {
@@ -454,7 +460,16 @@ export function TaskEditPanel() {
     if (!explicit && Date.now() - openedAtRef.current < 350) return;
     handleSave();
     showSaveConfirmation();
-    setTimeout(() => setEditingTask(null), 400);
+    // Start optional native generation after dismissal so even a fast response
+    // cannot race this editor. Discard it if another save replaced the draft.
+    const saved = task && !task.title.trim()
+      ? useTaskStore.getState().tasks.find(t => t.id === task.id) : undefined;
+    setTimeout(() => {
+      const state = useTaskStore.getState();
+      if (state.editingTaskId !== task?.id) return;
+      setEditingTask(null);
+      if (saved && state.tasks.includes(saved)) void finishTaskCapture(saved.id);
+    }, 400);
   };
 
   const closeRef = useRef(handleClose);
@@ -1249,6 +1264,7 @@ export function TaskEditPanel() {
                       handleSave();
                       updateTask(task.id, { inWaitingRoom: true, time: undefined });
                       setEditingTask(null);
+                      if (!task.title.trim()) void finishTaskCapture(task.id);
                     }}
                     className="flex items-center gap-1.5 px-3 py-2 rounded-sm text-[9px] font-mono tracking-wider text-muted-foreground/50 hover:text-foreground hover:bg-muted/30 transition-colors"
                     title="Move to Limbo">
@@ -1260,24 +1276,28 @@ export function TaskEditPanel() {
                       e.stopPropagation();
                       e.preventDefault();
                       if (!task) return;
-                      const draft = getUpdates(subtaskListRef.current?.flushPendingInput());
-                      const taskTitle = draft.title;
-                      const libNavBtn = document.querySelector('[data-library-nav-btn]') as HTMLElement | null;
-                      import('@/components/LibraryDueDatePrompt').then(({ useLibraryDuePrompt }) => {
-                        useLibraryDuePrompt.getState().request({
-                          title: draft.title,
-                          duration: task.duration || 30,
-                          category: draft.category,
-                          note: draft.description,
-                          dueDate: draft.dueDate ?? null,
-                          anchor: libNavBtn,
-                          side: 'bottom',
-                          align: 'end',
-                        });
-                      });
-                      deleteTask(task.id);
+                      // Save the draft (including pending checklist text) even if
+                      // the user dismisses the subsequent date picker.
+                      handleSave();
+                      const saved = useTaskStore.getState().tasks.find(t => t.id === task.id);
+                      if (!saved) return;
                       setEditingTask(null);
-                      toast.success(`"${taskTitle}" sent to library`);
+                      useLibraryDuePrompt.getState().request({
+                        ...libraryFieldsFromTask(saved),
+                        sourceTaskId: saved.id,
+                        anchor: document.querySelector<HTMLElement>('[data-library-nav-btn]'),
+                        side: 'bottom',
+                        align: 'end',
+                        onCommit: (id) => {
+                          if (!task.title.trim()) {
+                            const item = useLibraryStore.getState().items.find(i => i.id === id);
+                            if (item?.title === saved.title && item.note === (saved.description ?? '')) {
+                              void finishLibraryCapture(id);
+                            }
+                          }
+                          toast.success(`"${saved.title}" sent to library`);
+                        },
+                      });
                     }}
                     className="flex items-center gap-1.5 px-3 py-2 rounded-sm text-[9px] font-mono tracking-wider text-muted-foreground/50 hover:text-foreground hover:bg-muted/30 transition-colors"
                     aria-label="Send to Library" title="Send to Library">

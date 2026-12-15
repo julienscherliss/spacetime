@@ -9,6 +9,8 @@ export interface Goal {
   id: string;
   /** Tag value, e.g. "work" or "work/email". Empty string = all-untagged. */
   tag: string;
+  /** Existing goals are targets. Limits apply to weekly scheduled minutes. */
+  mode?: 'target' | 'limit';
   metric: GoalMetric;
   period: GoalPeriod;
   /** Target threshold. For minute-based metrics this is in minutes. */

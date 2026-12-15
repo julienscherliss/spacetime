@@ -13,6 +13,7 @@
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
 		A10000000000000000000001 /* LiveActivitiesPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* LiveActivitiesPlugin.swift */; };
+		BA0000000000000000000001 /* TaskTitles.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000011 /* TaskTitles.swift */; };
 		A10000000000000000000002 /* SpacetimeLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* SpacetimeLiveActivityAttributes.swift */; };
 		A10000000000000000000003 /* SpacetimeLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* SpacetimeLiveActivityAttributes.swift */; };
 		A10000000000000000000004 /* SpacetimeLiveActivityBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* SpacetimeLiveActivityBundle.swift */; };
@@ -56,6 +57,7 @@
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		504EC3071FED79650016851F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		A10000000000000000000011 /* LiveActivitiesPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivitiesPlugin.swift; sourceTree = "<group>"; };
+		BA0000000000000000000011 /* TaskTitles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskTitles.swift; sourceTree = "<group>"; };
 		A10000000000000000000012 /* SpacetimeLiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpacetimeLiveActivityAttributes.swift; sourceTree = "<group>"; };
 		A10000000000000000000013 /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		A10000000000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -116,6 +118,7 @@
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				A10000000000000000000013 /* MainViewController.swift */,
 				A10000000000000000000011 /* LiveActivitiesPlugin.swift */,
+				BA0000000000000000000011 /* TaskTitles.swift */,
 				B62000000000000000000002 /* LiveActivityTokenObserver.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
@@ -262,6 +265,7 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				A10000000000000000000007 /* MainViewController.swift in Sources */,
 				A10000000000000000000001 /* LiveActivitiesPlugin.swift in Sources */,
+				BA0000000000000000000001 /* TaskTitles.swift in Sources */,
 				B62000000000000000000001 /* LiveActivityTokenObserver.swift in Sources */,
 				A10000000000000000000002 /* SpacetimeLiveActivityAttributes.swift in Sources */,
 			);

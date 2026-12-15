@@ -84,29 +84,22 @@ export function AllDayEventStrip({ dates, compact = false }: AllDayEventStripPro
     );
   }
 
+  // Each multi-day event occupies one continuous, clipped span. Auto-place
+  // overlaps in separate rows while preserving the original event identity.
+  const spans = new Map<string, { event: (typeof events)[number]; start: number; end: number }>();
+  dates.forEach((date, index) => eventsByDate.get(date)?.forEach(event => {
+    const key = calendarEventKey(event);
+    const span = spans.get(key);
+    if (span) span.end = index;
+    else spans.set(key, { event, start:index, end:index });
+  }));
   return (
-    <div className="mt-2 mb-3 overflow-hidden rounded-sm border border-border/30 bg-card/70">
-      <div
-        className="grid gap-px bg-border/20"
-        style={{ gridTemplateColumns: `repeat(${dates.length}, minmax(0, 1fr))` }}
-      >
-        {dates.map((date) => {
-          const dayEvents = eventsByDate.get(date) || [];
-
-          return (
-            <div key={date} className="min-w-0 bg-background/80 p-2">
-              <div className="mb-1.5 text-[8px] font-mono tracking-[0.16em] text-muted-foreground/40">
-                {new Date(`${date}T12:00:00`).toLocaleDateString('en-US', {
-                  weekday: compact ? 'narrow' : 'short',
-                })}
-              </div>
-              <div className="space-y-1">
-                {dayEvents.map(e => renderEvent(e, date))}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+    <div className="paper-all-day" style={{gridTemplateColumns: `repeat(${dates.length}, minmax(0, 1fr))`}}>
+      {Array.from(spans, ([key, {event, start, end}]) => (
+        <div key={key} title={event.title} style={{gridColumn: `${start + 1} / ${end + 2}`, minWidth:0}}>
+          {renderEvent(event, dates[start])}
+        </div>
+      ))}
     </div>
   );
 }

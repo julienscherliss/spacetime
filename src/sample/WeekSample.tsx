@@ -1,0 +1,46 @@
+import '@fontsource/space-grotesk/400.css';
+import '@fontsource/jetbrains-mono/400.css';
+import '@/index.css';
+import { createRoot } from 'react-dom/client';
+import { BrowserRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { Toaster } from '@/components/ui/sonner';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { useTaskStore, type Task } from '@/store/taskStore';
+import { useLibraryStore } from '@/store/libraryStore';
+import { useTimezoneStore } from '@/store/timezoneStore';
+import { useBillingStore } from '@/store/billingStore';
+import { initColorScheme } from '@/store/colorSchemeStore';
+import { LibraryDueDatePrompt } from '@/components/LibraryDueDatePrompt';
+import Index from '@/pages/Index';
+
+const plan: [number, number, number, string, string][] = [
+  [7, 10, 60, 'Film studies', 'school'], [7, 14, 120, 'Edit selects', 'film'],
+  [8, 9, 180, 'Insulation', 'studio'], [9, 10, 180, 'Rough cut', 'film'],
+  [9, 15, 60, 'Write', 'writing'], [10, 12, 300, 'Flight to NYC', 'travel'],
+  [11, 9, 120, 'Color grade', 'film'], [12, 8, 60, 'Run', 'exercise'], [13, 16, 60, 'Plan week', ''],
+];
+const tasks = plan.map(([day, hour, duration, title, category], i): Task => ({
+  id: crypto.randomUUID(), title, category, duration, type:'one-time', priority:0, originalPriority:0,
+  date: '2026-12-' + String(day).padStart(2,'0'), time: String(hour).padStart(2,'0') + ':00',
+  completed: day < 9, createdAt: new Date().toISOString(), moveCount:0,
+  description: i === 3 ? 'Finish the first cut of the opening scene.' : '',
+  subtasks: [],
+}));
+useTaskStore.setState({ tasks, viewMode:'week', currentDate:'2026-12-09', dayStartHour:8, dayEndHour:19 });
+useTimezoneStore.setState({ soundEnabled:false, notificationLevel:'off' });
+useBillingStore.setState({ loaded:true });
+const inbox: [string,number][] = [['Update profile',30],['Order mini split',15],['Send invoice',15],['Call Grant',15]];
+useLibraryStore.setState({
+  categories: ['film','school','studio','travel','exercise','writing'].map(value => ({value, label:value[0].toUpperCase()+value.slice(1)})),
+  items: inbox.map(([title,defaultDuration],i) => ({
+    id:crypto.randomUUID(), title, defaultDuration, note:'', category:'', isUrgent:false, isImportant:false,
+    dueDate: null, subtasks:[], createdAt: new Date(Date.now() - i * 1000).toISOString(),
+  })),
+});
+initColorScheme();
+createRoot(document.getElementById('root')!).render(
+  <QueryClientProvider client={new QueryClient()}><BrowserRouter><TooltipProvider>
+    <Index /><LibraryDueDatePrompt /><Toaster />
+  </TooltipProvider></BrowserRouter></QueryClientProvider>
+);

@@ -546,6 +546,11 @@ export function TimelineTaskBlock({
     <div
       ref={elRef}
       data-task-block
+      data-paper-task={dotMode ? 'minimal' : 'color'}
+      data-current={isActive && !task.completed}
+      data-completed={!!task.completed}
+      data-priority={task.priority}
+      title={[task.title, task.description, task.time && formatTime12h(task.time), ['Flexible','Semi-flexible','Fixed','Locked'][task.priority]].filter(Boolean).join(' · ')}
       onPointerDown={handlePointerDown}
       onTouchStart={handleTouchStartMulti}
       
@@ -598,7 +603,7 @@ export function TimelineTaskBlock({
       })()}
     >
       <div
-        className={`h-full rounded-[2px] transition-all duration-200 ${
+        className={`paper-block h-full rounded-[2px] transition-all duration-200 ${
           task.completed
             ? ''
             : dotMode
@@ -694,7 +699,7 @@ export function TimelineTaskBlock({
                 <div className="flex-1 min-w-0">
                   {canShowTitle && (
                       <div
-                        className={`font-mono leading-tight truncate flex items-center gap-1.5 ${
+                        className={`paper-title font-mono leading-tight truncate flex items-center gap-1.5 ${
                           task.completed
                             ? 'line-through text-muted-foreground/70'
                             : dotMode
@@ -722,7 +727,7 @@ export function TimelineTaskBlock({
                       {dotMode && (
                         <span
                           aria-hidden
-                          className="shrink-0 rounded-full"
+                          className="paper-priority shrink-0 rounded-full"
                           style={{
                             width: 8,
                             height: 8,
@@ -735,7 +740,7 @@ export function TimelineTaskBlock({
                     </div>
                   )}
                   {canShowActiveMeta && isActive && (
-                    <div className="flex items-center gap-1.5 mt-0.5">
+                    <div className="paper-remaining flex items-center gap-1.5 mt-0.5">
                       <span
                         className={`font-mono ${dotMode ? 'text-foreground/70' : 'text-white'}`}
                         style={{ fontSize: 'var(--ui-task-meta)' }}

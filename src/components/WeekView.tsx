@@ -1,3 +1,5 @@
+import { ScheduleRail } from './ScheduleRail';
+import { useWeekPosition } from '@/hooks/useWeekPosition';
 import { getScheduleTopOffset, getScheduleViewportHeight } from '@/lib/scheduleViewport';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useTrackpadSwipe } from '@/hooks/useTrackpadSwipe';
@@ -26,15 +28,8 @@ export function WeekView() {
   useTaskStore((s) => s.dayEndHour);
   const { minutes: nowMinutes, dateStr: today } = useCurrentTime(15000);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [weekOffset, setWeekOffset] = useState(0);
-  // Default shift to "second half" view (Thu→Wed) when today is Thu/Fri/Sat/Sun,
-  // so the user lands on the most relevant slice of the week.
-  const [dayShift, setDayShift] = useState(() => {
-    const d = new Date(); // local today
-    const dow = d.getDay(); // 0=Sun .. 6=Sat
-    return dow === 0 || dow >= 4 ? 3 : 0;
-  });
   const isMobile = useIsMobile();
+  const {weekOffset, setWeekOffset, dayShift, setDayShift} = useWeekPosition(isMobile);
   const showCompletedTasks = useTimezoneStore((s) => s.showCompletedTasks);
 
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -208,7 +203,7 @@ export function WeekView() {
     resetSwipeGesture();
   }, [isNavigationGestureBlocked, resetSwipeGesture, swipeOffset]);
 
-  const goToCurrentWeek = () => setWeekOffset(0);
+  const goToCurrentWeek = () => { setWeekOffset(0); setDayShift(0); };
   const isCurrentWeek = weekOffset === 0;
 
   // Week range label, e.g. "Jun 16 – Jun 22"
@@ -235,14 +230,18 @@ export function WeekView() {
   return (
     <div
       ref={weekContainerRef}
-      className="w-full px-2 sm:px-3 lg:px-4"
+      className="paper-schedule paper-week w-full px-2 sm:px-3 lg:px-4"
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
     >
+      {!isMobile && <ScheduleRail start={week[0].date} end={week[week.length-1].date}
+        previous={() => setWeekOffset(o => o - 1)} next={() => setWeekOffset(o => o + 1)}
+        today={goToCurrentWeek} shift={() => setDayShift(s => s === 0 ? 3 : 0)} shifted={dayShift !== 0}/>}
+      <div className="paper-grid">
       {/* Sticky header: title row + weekday headers pinned together */}
       <div data-schedule-header className="sticky top-[env(safe-area-inset-top)] sm:top-12 z-30 bg-background border-b border-border/30">
-        <div className="py-3 flex items-center justify-between gap-2">
+        <div className="paper-date py-3 flex items-center justify-between gap-2">
           <h2 className="text-base sm:text-lg font-display font-bold text-foreground tracking-tight truncate">
             {weekRangeLabel}
           </h2>
@@ -292,7 +291,7 @@ export function WeekView() {
               controls={null}
             />
           </div>
-          <div className="flex items-center gap-1 pr-1 shrink-0 self-center">
+          <div className="paper-fit flex items-center gap-1 pr-1 shrink-0 self-center">
             {clusterZoomed && (
               <button
                 onClick={handleExitClusterZoom}
@@ -344,6 +343,7 @@ export function WeekView() {
         />
       </div>
 
+      </div>
       <BlockedModal taskId="" open={false} onClose={() => {}} />
     </div>
   );

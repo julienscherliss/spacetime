@@ -3,6 +3,9 @@ require('./rt/electron-rt');
 // User Defined Preload scripts below
 console.log('User Preload!');
 
+import { execFile } from 'child_process';
+import { release } from 'os';
+import { dirname, join } from 'path';
 import { contextBridge, ipcRenderer } from 'electron';
 
 // Expose only a boolean activity subscription, never the IPC event or raw IPC API.
@@ -43,3 +46,17 @@ contextBridge.exposeInMainWorld('spacetimeUpdates', {
   dismiss: () => ipcRenderer.invoke('spacetime:update:dismiss'),
   restart: () => ipcRenderer.invoke('spacetime:update:restart'),
 });
+
+if (process.platform === 'darwin' && process.arch === 'arm64' &&
+    Number(release().split('.')[0]) >= 25 && location.protocol === 'capacitor-electron:') {
+  const helper = join(dirname(process.execPath), 'TaskTitles');
+  contextBridge.exposeInMainWorld('shortenTaskTitle', (text: string) =>
+    new Promise<string | undefined>((resolve) => {
+      if (typeof text !== 'string' || text.length > 500) return resolve(undefined);
+      // Keep task text out of command line arguments, files and logs.
+      const child = execFile(helper, [], { timeout: 8000, maxBuffer: 1024, encoding: 'utf8' },
+        (error, stdout) => resolve(error ? undefined : stdout));
+      child.stdin.on('error', () => resolve(undefined));
+      child.stdin.end(text);
+    }));
+}

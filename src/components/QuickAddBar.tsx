@@ -1,3 +1,4 @@
+import { libraryTitleFields, finishLibraryCapture } from '@/lib/titleCapture';
 import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Plus, Tag, CalendarDays, X } from 'lucide-react';
@@ -49,6 +50,7 @@ export function QuickAddBar() {
       awaitingPromptRef.current = false;
       // Focus and move caret to the end after the bar mounts.
       requestAnimationFrame(() => {
+        if (awaitingPromptRef.current) return;
         const el = inputRef.current;
         if (el) {
           el.focus();
@@ -71,16 +73,19 @@ export function QuickAddBar() {
     const dueDate = overrides?.dueDate ?? quickDueDate;
 
     const fields = details.fields();
+    const captured = libraryTitleFields(titleText, fields.note);
     if (dueDate || details.expanded) {
-      addFromSchedule({ title: titleText, category: autoCategory || undefined, dueDate: dueDate || null, ...fields });
+      const id = addFromSchedule({ ...fields, ...captured, category: autoCategory || undefined, dueDate: dueDate || null });
+      void finishLibraryCapture(id);
       incrementEntryCount();
       close();
     } else {
       awaitingPromptRef.current = true;
       useLibraryDuePrompt.getState().request({
-        title: titleText,
-        category: autoCategory || undefined,
         ...fields,
+        ...captured,
+        category: autoCategory || undefined,
+        onCommit: finishLibraryCapture,
         anchor: inputRef.current,
         side: 'bottom',
         align: 'start',

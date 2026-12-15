@@ -1,3 +1,4 @@
+import '@/schedule.css';
 import { useState, useEffect } from 'react';
 import { useAppEntryNavigation } from '@/hooks/useAppEntryNavigation';
 import { useTaskStore } from '@/store/taskStore';
@@ -173,7 +174,9 @@ const Index = () => {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key.length !== 1) return; // printable single characters only
+      if (e.key.length !== 1 || e.defaultPrevented || e.isComposing) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (e.key === ' ' && (e.target as HTMLElement)?.closest?.('button,a')) return; // printable single characters only
       const ae = document.activeElement as HTMLElement | null;
       if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) return;
       if (useQuickAddStore.getState().open) return;
@@ -190,7 +193,8 @@ const Index = () => {
   // Tab toggles the full-screen library view against the current main view.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab') return;
+      if (e.key !== 'Tab' || e.shiftKey) return;
+      if (document.activeElement !== document.body) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const ae = document.activeElement as HTMLElement | null;
       if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) return;

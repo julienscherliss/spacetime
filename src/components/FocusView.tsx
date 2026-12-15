@@ -1,8 +1,10 @@
 import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useTaskStore } from '@/store/taskStore';
+import { useTaskStore, type Task } from '@/store/taskStore';
+import { toast } from 'sonner';
+import { canAdjustFocusTask, continueLater, extendFocusTask, FOCUS_GRACE_MINUTES } from '@/lib/focusActions';
 import { useCurrentTime, timeToMinutes, formatTime12h } from '@/hooks/useCurrentTime';
-import { ChevronUp, ChevronDown, ChevronRight, Paperclip, ExternalLink, Check, Calendar as CalendarIcon, Tag, Pencil } from 'lucide-react';
+import { ChevronUp, ChevronDown, Paperclip, ExternalLink, Check, Calendar as CalendarIcon, Tag, Pencil } from 'lucide-react';
 import { AttachmentLightbox } from '@/components/AttachmentLightbox';
 import { TagAutocomplete } from '@/components/TagAutocomplete';
 import { TagPickerMenu } from '@/components/TagPickerMenu';
@@ -49,7 +51,7 @@ function linkify(text: string) {
 const PRIORITY_LABELS = ['FLEX', 'SEMI', 'FIXED', 'LOCK'] as const;
 
 export function FocusView() {
-  const { tasks, routinesEnabled, getNextTask, updateTask, completeTask, completeChild, setEditingTask, setViewMode, setDaySubMode, setListReturnZoom, setShowListReturn } = useTaskStore();
+  const { tasks, routinesEnabled, updateTask, completeTask, completeChild, setEditingTask } = useTaskStore();
   const { minutes: nowMinutes, dateStr: today } = useCurrentTime(1000);
   const entryPanel = useTaskStore(s => s.focusEntryPanel);
   const [activePanel, setActivePanel] = useState<FocusPanel>(() => useTaskStore.getState().focusEntryPanel || 'main');
@@ -58,11 +60,9 @@ export function FocusView() {
     setActivePanel(entryPanel);
     useTaskStore.setState({ focusEntryPanel: null });
   }, [entryPanel]);
-  const [completedExpanded, setCompletedExpanded] = useState(false);
 
   // Hold-to-complete state
   const [holdProgress, setHoldProgress] = useState(0);
-  const [isHolding, setIsHolding] = useState(false);
   const holdTimerRef = useRef<number | null>(null);
   const holdStartRef = useRef<number>(0);
   const HOLD_DURATION = 800;
@@ -84,16 +84,9 @@ export function FocusView() {
   const schedule = getFocusSchedule(tasks, today, nowMinutes, routinesEnabled);
   const todayTasks = schedule.roots;
 
-  const upcomingTasks = todayTasks.filter((t) => {
-    if (!t.time) return false;
-    const start = timeToMinutes(t.time);
-    return start > nowMinutes;
-  });
-
   const completedToday = allTodayTasks.filter(t => t.completed);
 
   // Grace period: keep overdue task in focus for 5 minutes
-  const GRACE_MINUTES = 5;
   const overdueGraceRef = useRef<{ taskId: string; expiredAt: number } | null>(null);
   const [hasExpiredOverdue, setHasExpiredOverdue] = useState(false);
 
@@ -108,7 +101,7 @@ export function FocusView() {
       .filter((t) => {
         if (!t.time) return false;
         const end = timeToMinutes(t.time) + (t.duration || 30);
-        return nowMinutes >= end && nowMinutes < end + GRACE_MINUTES;
+        return nowMinutes >= end && nowMinutes < end + FOCUS_GRACE_MINUTES;
       })
       .sort((a, b) => {
         const endA = timeToMinutes(a.time!) + (a.duration || 30);
@@ -127,10 +120,11 @@ export function FocusView() {
       }
       setHasExpiredOverdue(false);
     } else if (overdueGraceRef.current) {
-      // Grace just expired — mark red arrow
-      setHasExpiredOverdue(true);
+      // Extending or completing during grace should clear the alert.
+      setHasExpiredOverdue(nowMinutes >= overdueGraceRef.current.expiredAt + FOCUS_GRACE_MINUTES);
+      overdueGraceRef.current = null;
     }
-  }, [graceTask?.id]);
+  }, [graceTask, nowMinutes]);
 
   // Clear expired overdue flag when user navigates to completed panel
   useEffect(() => {
@@ -145,13 +139,16 @@ export function FocusView() {
 
   const elapsed = activeTask?.time ? nowMinutes - timeToMinutes(activeTask.time) : 0;
   const remaining = activeTask ? (activeTask.duration || 30) - elapsed : 0;
-  const nextTask = activeTask ? getNextTask(activeTask.id) : todayTasks[0];
+  // During grace the new block may already be running. Otherwise only
+  // scheduled, upcoming roots belong in the preview, never an overdue task.
+  const nextTask = (isGracePeriod && naturalActiveTask) ||
+    todayTasks.find(t => timeToMinutes(t.time!) > nowMinutes);
 
   // Overdue tasks: ended but not completed, not the active task, past grace
   const overdueTasks = todayTasks.filter((t) => {
     if (!t.time || t.id === activeTask?.id) return false;
     const end = timeToMinutes(t.time) + (t.duration || 30);
-    return nowMinutes >= end + GRACE_MINUTES;
+    return nowMinutes >= end + FOCUS_GRACE_MINUTES;
   });
 
   const completedCount = completedToday.length;
@@ -166,7 +163,6 @@ export function FocusView() {
       return (nowMinutes - endA) > (nowMinutes - endB) ? a : b;
     }, null);
     if (!targetTask) return;
-    setIsHolding(true);
     holdStartRef.current = Date.now();
     if (navigator.vibrate) navigator.vibrate(10);
     const tick = () => {
@@ -184,7 +180,6 @@ export function FocusView() {
         // Track hold completions for hint
         const count = parseInt(localStorage.getItem('focus-hold-completions') || '0', 10);
         localStorage.setItem('focus-hold-completions', String(count + 1));
-        setIsHolding(false);
         setHoldProgress(0);
         if (navigator.vibrate) navigator.vibrate(30);
         return;
@@ -199,7 +194,6 @@ export function FocusView() {
       cancelAnimationFrame(holdTimerRef.current);
       holdTimerRef.current = null;
     }
-    setIsHolding(false);
     const startVal = holdProgress;
     const startTime = Date.now();
     const reverseDuration = 300;
@@ -283,7 +277,7 @@ export function FocusView() {
   return (
     <div
       ref={focusContainerRef}
-      className="relative overflow-hidden"
+      className="relative overflow-hidden bg-background font-display text-foreground"
       style={{
         height: 'calc(100svh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 64px)',
         maxHeight: 'calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 64px)',
@@ -298,14 +292,15 @@ export function FocusView() {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.5, delay: 0.4 }}
+          aria-label="Today’s schedule"
           onClick={() => setActivePanel('completed')}
           className={`absolute left-1/2 -translate-x-1/2 top-2 z-20 p-2 transition-colors ${
             hasExpiredOverdue
               ? 'text-destructive/70 hover:text-destructive'
-              : 'text-muted-foreground/30 hover:text-muted-foreground/50'
+              : 'text-muted-foreground hover:text-foreground'
           }`}
         >
-          <ChevronUp size={40} strokeWidth={1.5} />
+          <ChevronUp size={28} strokeWidth={1.5} />
         </motion.button>
       )}
       {showDownArrow && (
@@ -313,10 +308,11 @@ export function FocusView() {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.5, delay: 0.4 }}
+          aria-label="Task details"
           onClick={() => setActivePanel('detail')}
-          className={`absolute left-1/2 -translate-x-1/2 bottom-2 z-20 p-2 transition-colors text-muted-foreground/30 hover:text-muted-foreground/50`}
+          className={`absolute left-1/2 -translate-x-1/2 bottom-2 z-20 p-2 transition-colors text-muted-foreground hover:text-foreground`}
         >
-          <ChevronDown size={40} strokeWidth={1.5} className={activeTask?.subtasks && activeTask.subtasks.length > 0 ? 'animate-[subtask-pulse_30s_ease-in-out_infinite]' : ''} />
+          <ChevronDown size={28} strokeWidth={1.5} className={activeTask?.subtasks && activeTask.subtasks.length > 0 ? 'animate-[subtask-pulse_30s_ease-in-out_infinite]' : ''} />
         </motion.button>
       )}
 
@@ -345,14 +341,11 @@ export function FocusView() {
               activeTask={activeTask}
               parentGroup={parentGroup}
               nextTask={nextTask}
-              elapsed={elapsed}
               remaining={remaining}
               nowMinutes={nowMinutes}
               holdProgress={holdProgress}
-              isHolding={isHolding}
               onHoldStart={startHold}
               onHoldEnd={cancelHold}
-              onUpdateTask={updateTask}
               overdueTasks={overdueTasks}
               isGracePeriod={isGracePeriod}
             />
@@ -369,13 +362,16 @@ export function FocusView() {
             className="absolute inset-0 flex flex-col pt-6 pb-16 px-6 overflow-y-auto"
           >
             <button
+              aria-label="Back to focus"
               onClick={() => setActivePanel('main')}
-              className="self-center mb-4 p-2 text-muted-foreground/30 hover:text-muted-foreground/50 transition-colors"
+              className="self-center mb-4 p-2 text-muted-foreground hover:text-foreground transition-colors"
             >
-              <ChevronUp size={40} strokeWidth={1.5} />
+              <ChevronUp size={28} strokeWidth={1.5} />
             </button>
 
             <TaskDetailPanel
+              key={activeTask?.id}
+              onContinued={() => setActivePanel('main')}
               task={activeTask}
               onUpdateTask={updateTask}
               onCompleteTask={completeTask}
@@ -426,7 +422,7 @@ function FocusDayListPanel({ allTodayTasks, completedCount, nowMinutes, activeTa
       >
         {/* Header */}
         <div className="max-w-sm sm:max-w-2xl mx-auto w-full mb-2">
-          <p className="text-[10px] font-mono text-muted-foreground/50 tracking-widest">
+          <p className="text-[10px] font-mono text-muted-foreground tracking-widest">
             {completedCount}/{allTodayTasks.length} COMPLETED
           </p>
         </div>
@@ -464,10 +460,11 @@ function FocusDayListPanel({ allTodayTasks, completedCount, nowMinutes, activeTa
         </div>
 
         <button
+          aria-label="Back to focus"
           onClick={onBack}
-          className="self-center mt-8 p-2 text-muted-foreground/30 hover:text-muted-foreground/50 transition-colors"
+          className="self-center mt-8 p-2 text-muted-foreground hover:text-foreground transition-colors"
         >
-          <ChevronDown size={40} strokeWidth={1.5} />
+          <ChevronDown size={28} strokeWidth={1.5} />
         </button>
       </motion.div>
 
@@ -482,12 +479,12 @@ function FocusDayListPanel({ allTodayTasks, completedCount, nowMinutes, activeTa
     </div>
   );
 
-  function renderFocusRow(task: any, isCurrent: boolean, isChild: boolean) {
+  function renderFocusRow(task: Task, isCurrent: boolean, isChild: boolean) {
     const isOverdue = !task.completed && task.time &&
       nowMinutes >= timeToMinutes(task.time) + (task.duration || 30);
     return (
       <div
-        className={`w-full text-left px-3 py-${isChild ? '2' : '4'} ${isChild ? 'border-b border-border/10' : 'border-b border-border/20'} transition-colors ${
+        className={`w-full text-left px-3 border-b border-border/50 ${isChild ? 'py-2' : 'py-4'} transition-colors ${
           task.completed ? 'opacity-50' : ''
         }`}
       >
@@ -497,13 +494,13 @@ function FocusDayListPanel({ allTodayTasks, completedCount, nowMinutes, activeTa
             {task.time ? (
               <div>
                 <p className={`text-[11px] font-mono leading-tight ${
-                  isOverdue ? 'text-red-500/80' : 'text-foreground/80'
+                  isOverdue ? 'text-destructive' : 'text-foreground/80'
                 }`}>
                   {formatTime12h(task.time)}
                 </p>
                 {task.duration && !isChild && (
                   <p className={`text-[9px] font-mono mt-0.5 ${
-                    isOverdue ? 'text-red-500/40' : 'text-muted-foreground/40'
+                    isOverdue ? 'text-destructive' : 'text-muted-foreground/40'
                   }`}>
                     {Math.floor(task.duration / 60) > 0 ? `${Math.floor(task.duration / 60)}h ` : ''}{task.duration % 60 > 0 ? `${task.duration % 60}m` : ''}
                   </p>
@@ -523,21 +520,21 @@ function FocusDayListPanel({ allTodayTasks, completedCount, nowMinutes, activeTa
               task.completed
                 ? 'line-through text-muted-foreground/50'
                 : isOverdue
-                  ? 'text-red-500'
+                  ? 'text-destructive'
                   : 'text-foreground'
             }`}>
               {task.title}
             </p>
             {task.description && !isChild && (
               <p className={`text-[11px] mt-0.5 line-clamp-1 ${
-                isOverdue ? 'text-red-500/40' : 'text-muted-foreground/50'
+                isOverdue ? 'text-destructive' : 'text-muted-foreground/50'
               }`}>
                 {task.description}
               </p>
             )}
             {task.subtasks && task.subtasks.length > 0 && (
-              <p className="text-[9px] font-mono text-muted-foreground/40 mt-1 tracking-wider">
-                {task.subtasks.filter((s: any) => s.completed).length}/{task.subtasks.length} SUBTASKS
+              <p className="text-[10px] font-mono text-muted-foreground mt-1 tracking-wider">
+                {task.subtasks.filter(s => s.completed).length}/{task.subtasks.length} SUBTASKS
               </p>
             )}
           </button>
@@ -559,15 +556,16 @@ function FocusDayListPanel({ allTodayTasks, completedCount, nowMinutes, activeTa
 
 interface TaskDetailPanelProps {
   task: ReturnType<typeof useTaskStore.getState>['tasks'][0] | undefined;
-  onUpdateTask: (id: string, updates: any) => void;
+  onUpdateTask: (id: string, updates: Partial<Task>) => void;
   onCompleteTask: (id: string) => void;
+  onContinued: () => void;
 }
 
-function TaskDetailPanel({ task, onUpdateTask, onCompleteTask }: TaskDetailPanelProps) {
+function TaskDetailPanel({ task, onUpdateTask, onCompleteTask, onContinued }: TaskDetailPanelProps) {
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
   const [editingNote, setEditingNote] = useState(false);
-  const [noteDraft, setNoteDraft] = useState('');
+  const initialNote = useRef('');
   const noteEditorRef = useRef<HTMLDivElement | null>(null);
   const [editingSubtaskId, setEditingSubtaskId] = useState<string | null>(null);
   const [subtaskDraft, setSubtaskDraft] = useState('');
@@ -582,7 +580,7 @@ function TaskDetailPanel({ task, onUpdateTask, onCompleteTask }: TaskDetailPanel
   useEffect(() => {
     if (!editingNote || !noteEditorRef.current) return;
     const editor = noteEditorRef.current;
-    editor.textContent = noteDraft;
+    editor.textContent = initialNote.current;
     requestAnimationFrame(() => {
       editor.focus();
       const selection = window.getSelection();
@@ -617,12 +615,10 @@ function TaskDetailPanel({ task, onUpdateTask, onCompleteTask }: TaskDetailPanel
     );
   }
 
-  const hasSubtasks = task.subtasks && task.subtasks.length > 0;
   const hasDescription = task.description && task.description.trim().length > 0;
   const hasAttachments = task.attachments && task.attachments.length > 0;
   const completedSubtasks = task.subtasks?.filter(s => s.completed).length ?? 0;
   const totalSubtasks = task.subtasks?.length ?? 0;
-  const priorityLabel = PRIORITY_LABELS[task.priority] || 'FLEX';
 
   // Lightweight countdown with seconds — use minute-level remaining + current seconds offset
   const taskEndMinutes = task.time ? timeToMinutes(task.time) + (task.duration || 30) : 0;
@@ -710,7 +706,7 @@ function TaskDetailPanel({ task, onUpdateTask, onCompleteTask }: TaskDetailPanel
               if (e.key === 'Enter' && !titleDraft.match(/#\S+$/)) (e.target as HTMLInputElement).blur();
               if (e.key === 'Escape') setEditingTitle(false);
             }}
-            className="text-xl font-display font-bold text-foreground leading-tight bg-transparent border-b border-foreground/10 focus:border-foreground/30 outline-none pb-1 w-full"
+            className="text-2xl font-display font-medium tracking-tight text-foreground leading-tight bg-transparent border-b border-foreground/10 focus:border-foreground/30 outline-none pb-1 w-full"
           />
           <TagAutocomplete
             inputValue={titleDraft}
@@ -723,7 +719,7 @@ function TaskDetailPanel({ task, onUpdateTask, onCompleteTask }: TaskDetailPanel
       ) : (
         <button
           onClick={() => { setTitleDraft(task.title); setEditingTitle(true); }}
-          className="text-xl font-display font-bold text-foreground leading-tight text-left w-full"
+          className="text-2xl font-display font-medium tracking-tight text-foreground leading-tight text-left w-full"
         >
           {task.title}
         </button>
@@ -731,7 +727,7 @@ function TaskDetailPanel({ task, onUpdateTask, onCompleteTask }: TaskDetailPanel
 
       {/* ── Subtasks (editable) ── */}
       <div className="flex flex-col gap-0.5">
-        <div className="text-[9px] font-mono tracking-[0.2em] text-muted-foreground/30 uppercase mb-2">
+        <div className="text-[10px] font-mono tracking-[0.12em] text-muted-foreground uppercase mb-2">
           Subtasks · {completedSubtasks}/{totalSubtasks}
         </div>
         <div className="space-y-1">
@@ -792,10 +788,10 @@ function TaskDetailPanel({ task, onUpdateTask, onCompleteTask }: TaskDetailPanel
                     }
                     if (e.key === 'Escape') setEditingSubtaskId(null);
                   }}
-                  className="block flex-1 min-w-0 w-full text-[13px] font-mono leading-snug whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground/85 bg-transparent outline-none caret-foreground/50 resize-none overflow-hidden"
+                  className="block flex-1 min-w-0 w-full text-sm font-display leading-snug whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground/85 bg-transparent outline-none caret-foreground/50 resize-none overflow-hidden"
                 />
               ) : splitInlineLinks(s.title).some(part => part.href) ? (
-                <div className={`flex-1 min-w-0 flex items-start gap-2 text-[13px] font-mono leading-snug whitespace-pre-wrap [overflow-wrap:anywhere] ${
+                <div className={`flex-1 min-w-0 flex items-start gap-2 text-sm font-display leading-snug whitespace-pre-wrap [overflow-wrap:anywhere] ${
                   s.completed ? 'line-through text-muted-foreground/35' : 'text-foreground/85'
                 }`}>
                   <span className="flex-1 min-w-0"><TextWithLinks text={s.title} /></span>
@@ -812,7 +808,7 @@ function TaskDetailPanel({ task, onUpdateTask, onCompleteTask }: TaskDetailPanel
                     setEditingSubtaskId(s.id);
                     setSubtaskDraft(s.title);
                   }}
-                  className={`flex-1 min-w-0 w-full text-left text-[13px] font-mono leading-snug whitespace-pre-wrap [overflow-wrap:anywhere] ${
+                  className={`flex-1 min-w-0 w-full text-left text-sm font-display leading-snug whitespace-pre-wrap [overflow-wrap:anywhere] ${
                     s.completed ? 'line-through text-muted-foreground/35' : 'text-foreground/85'
                   }`}
                 >
@@ -881,13 +877,13 @@ function TaskDetailPanel({ task, onUpdateTask, onCompleteTask }: TaskDetailPanel
                     setAddingSubtask(false);
                   }
                 }}
-                className="block flex-1 min-w-0 w-full text-[13px] font-mono leading-snug whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground/85 bg-transparent border-b border-foreground/10 focus:border-foreground/30 outline-none placeholder:text-muted-foreground/20 resize-none overflow-hidden"
+                className="block flex-1 min-w-0 w-full text-sm font-display leading-snug whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground/85 bg-transparent border-b border-foreground/10 focus:border-foreground/30 outline-none placeholder:text-muted-foreground/20 resize-none overflow-hidden"
               />
             </div>
           ) : (
             <button
               onClick={() => setAddingSubtask(true)}
-              className="flex items-center gap-3 w-full py-2.5 px-3 rounded-md text-muted-foreground/30 hover:text-muted-foreground/50 transition-colors"
+              className="flex items-center gap-3 w-full py-2.5 px-3 rounded-md text-muted-foreground hover:text-foreground transition-colors"
             >
               <div className="w-4 h-4 rounded-sm border-2 border-dashed border-current flex items-center justify-center shrink-0">
                 <span className="text-[10px] leading-none">+</span>
@@ -899,7 +895,7 @@ function TaskDetailPanel({ task, onUpdateTask, onCompleteTask }: TaskDetailPanel
 
       {/* ── Description / Notes ── */}
       <div className="flex flex-col gap-1">
-        <div className="text-[9px] font-mono tracking-[0.2em] text-muted-foreground/30 uppercase">
+        <div className="text-[10px] font-mono tracking-[0.12em] text-muted-foreground uppercase">
           Notes
         </div>
         {editingNote ? (
@@ -907,26 +903,24 @@ function TaskDetailPanel({ task, onUpdateTask, onCompleteTask }: TaskDetailPanel
             ref={noteEditorRef}
             contentEditable
             suppressContentEditableWarning
-            onInput={(e) => setNoteDraft(e.currentTarget.innerText)}
             onBlur={() => {
               const value = noteEditorRef.current?.innerText ?? '';
               onUpdateTask(task.id, { description: value.trim() || undefined });
-              setNoteDraft(value);
               setEditingNote(false);
             }}
-            className="min-h-[40px] px-3 py-2 text-[12px] font-mono text-foreground/50 leading-relaxed whitespace-pre-wrap break-words outline-none"
+            className="min-h-[40px] px-3 py-2 text-sm font-display text-foreground/80 leading-relaxed whitespace-pre-wrap break-words outline-none"
           />
         ) : (
           <button
-            onClick={() => { setNoteDraft(task.description || ''); setEditingNote(true); }}
+            onClick={() => { initialNote.current = task.description || ''; setEditingNote(true); }}
             className="text-left min-h-[40px] px-3 py-2 w-full"
           >
             {hasDescription ? (
-              <div className="text-[12px] font-mono text-foreground/50 leading-relaxed whitespace-pre-wrap break-words">
+              <div className="text-sm font-display text-foreground/80 leading-relaxed whitespace-pre-wrap break-words">
                 {linkify(task.description!)}
               </div>
             ) : (
-              <span className="text-[12px] font-mono text-muted-foreground/25 italic">Tap to add notes…</span>
+              <span className="text-sm font-display text-muted-foreground">Tap to add notes…</span>
             )}
           </button>
         )}
@@ -954,7 +948,7 @@ function TaskDetailPanel({ task, onUpdateTask, onCompleteTask }: TaskDetailPanel
           <PopoverTrigger asChild>
             <button className="flex items-center gap-2 group text-left">
               <Tag size={10} className="text-muted-foreground/25" />
-              <span className="text-[10px] font-mono text-muted-foreground/35 tracking-wider uppercase group-hover:text-foreground/50 transition-colors">
+              <span className="text-[10px] font-mono text-muted-foreground tracking-wider uppercase group-hover:text-foreground/50 transition-colors">
                 {task.category || 'Add tag'}
               </span>
             </button>
@@ -980,6 +974,8 @@ function TaskDetailPanel({ task, onUpdateTask, onCompleteTask }: TaskDetailPanel
         )}
       </div>
 
+      <FocusActions task={task} remaining={remainingWholeMinutes} onContinued={onContinued} />
+
       {/* ── Complete button ── */}
       <button
         onClick={() => onCompleteTask(task.id)}
@@ -1000,267 +996,164 @@ function TaskDetailPanel({ task, onUpdateTask, onCompleteTask }: TaskDetailPanel
   );
 }
 
-// ── Main Focus Panel ──
+function FocusActions({ task, remaining, onContinued }: {
+  task: Task;
+  remaining: number;
+  onContinued?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [checking, setChecking] = useState(false);
+  if (!canAdjustFocusTask(task)) return null;
+  const elapsed = (task.duration || 30) - remaining;
+  const canSplit = elapsed > 0 && remaining > 0;
+  const button = 'min-h-11 rounded-md border border-foreground/20 px-4 text-sm font-display font-medium hover:border-foreground/50 hover:bg-foreground/5 transition-colors disabled:opacity-50';
+
+  async function extend() {
+    setChecking(true);
+    try {
+      const error = await extendFocusTask(task);
+      if (error) toast.error(error);
+      else toast.success('Extended by 15 minutes');
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  function save() {
+    const error = continueLater(task, remaining);
+    setOpen(false);
+    if (error) return toast.error(error);
+    toast.success(`${remaining} min saved to Library`);
+    onContinued?.();
+  }
+
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-2" onPointerDown={event => event.stopPropagation()}>
+      {canSplit && (
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            <button disabled={checking} className={button}>Continue later</button>
+          </PopoverTrigger>
+          <PopoverContent side="top" sideOffset={10} collisionPadding={12} className="font-display">
+            <p className="font-medium break-words line-clamp-2">{task.title}</p>
+            <p className="my-3 text-sm text-muted-foreground">
+              Mark {elapsed} min complete and save the remaining {remaining} min to your Library.
+            </p>
+            <div className="flex items-center justify-between">
+              <button className="min-h-11 px-2 text-sm" onClick={() => setOpen(false)}>Cancel</button>
+              <button onClick={save} className="min-h-11 rounded-md bg-foreground px-4 text-sm text-background">
+                Save {remaining} min
+              </button>
+            </div>
+          </PopoverContent>
+        </Popover>
+      )}
+      <button className={button} disabled={checking} onClick={extend}>
+        {checking ? 'Checking…' : 'Extend 15m'}
+      </button>
+    </div>
+  );
+}
+
+function timerLabel(minutes: number) {
+  return [Math.floor(minutes / 60), minutes % 60].map(value => String(value).padStart(2, '0')).join(':');
+}
+
 interface MainFocusPanelProps {
-  activeTask: ReturnType<typeof useTaskStore.getState>['tasks'][0] | undefined;
-  parentGroup?: ReturnType<typeof useTaskStore.getState>['tasks'][0] | undefined;
-  nextTask: ReturnType<typeof useTaskStore.getState>['tasks'][0] | undefined;
-  elapsed: number;
+  activeTask?: Task;
+  parentGroup?: Task;
+  nextTask?: Task;
   remaining: number;
   nowMinutes: number;
   holdProgress: number;
-  isHolding: boolean;
   onHoldStart: () => void;
   onHoldEnd: () => void;
-  onUpdateTask: (id: string, updates: any) => void;
-  overdueTasks: ReturnType<typeof useTaskStore.getState>['tasks'];
+  overdueTasks: Task[];
   isGracePeriod: boolean;
 }
 
 function MainFocusPanel({
   activeTask, parentGroup, nextTask, remaining, nowMinutes,
-  holdProgress, isHolding, onHoldStart, onHoldEnd, onUpdateTask, overdueTasks, isGracePeriod,
+  holdProgress, onHoldStart, onHoldEnd, overdueTasks, isGracePeriod,
 }: MainFocusPanelProps) {
-  const [completing, setCompleting] = useState(false);
-  const { completeTask } = useTaskStore();
-
-  // Group context: how many siblings are done, total siblings.
-  const allTasks = useTaskStore((s) => s.tasks);
-  const groupSiblings = parentGroup
-    ? allTasks.filter((t) => t.groupId === parentGroup.id && !t.archivedAt)
-    : [];
-  const groupDone = groupSiblings.filter((t) => t.completed).length;
-  const groupTotal = groupSiblings.length;
-
-  useEffect(() => {
-    setCompleting(false);
-  }, [activeTask?.id]);
-
-  if (!activeTask) {
-    const hasOverdue = overdueTasks.length > 0;
-
-    // Most overdue task = earliest end time
-    const mostOverdueMinutes = hasOverdue
-      ? Math.max(...overdueTasks.map(t => nowMinutes - (timeToMinutes(t.time!) + (t.duration || 30))))
-      : 0;
-    const overdueH = String(Math.floor(mostOverdueMinutes / 60)).padStart(2, '0');
-    const overdueM = String(mostOverdueMinutes % 60).padStart(2, '0');
-
-    // Time until next task
-    const minsToNext = nextTask?.time ? timeToMinutes(nextTask.time) - nowMinutes : 0;
-    const nextH = String(Math.floor(Math.max(0, minsToNext) / 60)).padStart(2, '0');
-    const nextM = String(Math.max(0, minsToNext) % 60).padStart(2, '0');
-
-    // Pick the most overdue task for ring display
-    const mostOverdueTask = hasOverdue ? overdueTasks.reduce((a, b) => {
-      const endA = timeToMinutes(a.time!) + (a.duration || 30);
-      const endB = timeToMinutes(b.time!) + (b.duration || 30);
-      return (nowMinutes - endA) > (nowMinutes - endB) ? a : b;
-    }) : null;
-
-    // Compute progress for the overdue ring (full = 100% since task ended)
-    const overdueRingProgress = 1; // task is fully elapsed
-
-    return (
-      <div
-        className="flex flex-col h-full"
-        onPointerDown={hasOverdue ? onHoldStart : undefined}
-        onPointerUp={hasOverdue ? onHoldEnd : undefined}
-        onPointerLeave={hasOverdue ? onHoldEnd : undefined}
-        onPointerCancel={hasOverdue ? onHoldEnd : undefined}
-      >
-        {/* ── Top status strip ── */}
-        <div className="flex items-center justify-between px-5 py-3">
-          <span className="text-[9px] font-mono tracking-[0.2em] text-muted-foreground/30 uppercase">
-            {hasOverdue ? 'OVERDUE' : 'Focus'}
-          </span>
-          <span className="text-[9px] font-mono text-muted-foreground/20 tabular-nums tracking-wider">
-            {hasOverdue && mostOverdueTask?.time
-              ? `${formatTime12h(mostOverdueTask.time)} – ${formatTime12h(timeToMinutes(mostOverdueTask.time) + (mostOverdueTask.duration || 30))}`
-              : '—'}
-          </span>
-        </div>
-
-        {/* ── Center ── */}
-        <div className="flex-1 flex flex-col items-center justify-center px-6">
-          {hasOverdue ? (
-            <div className="relative" style={{ width: 280, height: 280 }}>
-              <SegmentedProgressRing
-                progress={overdueRingProgress}
-                size={280}
-                segments={60}
-                barWidth={4}
-                barLength={14}
-                holdProgress={holdProgress}
-                color="destructive"
-              />
-              <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <div className="font-display text-[64px] sm:text-[80px] font-bold text-red-500/70 leading-none tabular-nums tracking-tight select-none">
-                  {overdueH}:{overdueM}
-                </div>
-                <h1 className="mt-3 text-sm font-display font-medium text-red-500/60 leading-tight text-center uppercase max-w-[220px]">
-                  {overdueTasks.length === 1 ? overdueTasks[0].title : `${overdueTasks.length} tasks`}
-                </h1>
-                <span className="mt-1 text-[10px] font-mono text-red-500/40 tracking-[0.15em] uppercase">
-                  Overdue
-                </span>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="font-display text-[64px] sm:text-[80px] font-bold text-foreground/8 leading-none tabular-nums tracking-tight select-none">
-                {nextTask?.time ? `${nextH}:${nextM}` : '--:--'}
-              </div>
-              <h1 className="mt-4 text-lg font-display font-medium text-foreground/40 leading-tight text-center">
-                Free Time
-              </h1>
-              {nextTask && (
-                <span className="mt-2 text-[10px] font-mono text-muted-foreground/25 tracking-[0.1em]">
-                  until {nextTask.title}
-                </span>
-              )}
-            </>
-          )}
-        </div>
-
-        {/* ── Bottom ── */}
-        <div className="px-5 py-4">
-          {nextTask ? (
-            <div className="flex items-center gap-2 text-[10px] font-mono text-muted-foreground/25 tracking-[0.12em] uppercase">
-              <ChevronRight size={10} strokeWidth={1.5} className="opacity-50" />
-              <span className="truncate">{nextTask.title}</span>
-              <span className="tabular-nums ml-auto shrink-0">{formatTime12h(nextTask.time!)}</span>
-            </div>
-          ) : (
-            <div className="text-[10px] font-mono text-muted-foreground/15 tracking-[0.12em] uppercase">
-              Nothing scheduled
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  const clampedRemaining = Math.max(0, remaining);
-  // In grace period, show how long overdue
-  const overdueMinutes = isGracePeriod ? Math.abs(remaining) : 0;
-  const displayH = isGracePeriod
-    ? String(Math.floor(overdueMinutes / 60)).padStart(2, '0')
-    : String(Math.floor(clampedRemaining / 60)).padStart(2, '0');
-  const displayM = isGracePeriod
-    ? String(overdueMinutes % 60).padStart(2, '0')
-    : String(clampedRemaining % 60).padStart(2, '0');
-  const priorityLabel = PRIORITY_LABELS[activeTask.priority] || 'FLEX';
-  const timeStart = formatTime12h(activeTask.time!);
-  const timeEnd = formatTime12h(timeToMinutes(activeTask.time!) + (activeTask.duration || 30));
-
+  const tasks = useTaskStore(s => s.tasks);
+  const siblings = parentGroup ? tasks.filter(t => t.groupId === parentGroup.id && !t.archivedAt) : [];
+  const overdue = !activeTask || isGracePeriod;
+  const end = (task: Task) => timeToMinutes(task.time!) + (task.duration || 30);
+  const task = activeTask ?? overdueTasks.reduce<Task | undefined>((oldest, candidate) =>
+    !oldest || end(candidate) < end(oldest) ? candidate : oldest, undefined);
+  const nextStart = nextTask?.time ? timeToMinutes(nextTask.time) : undefined;
+  const timer = activeTask ? Math.abs(remaining) : task ? nowMinutes - end(task)
+    : nextStart !== undefined ? Math.max(0, nextStart - nowMinutes) : undefined;
+  const progress = activeTask ? Math.min(1, Math.max(0, 1 - remaining / (activeTask.duration || 30))) : 1;
+  const showHint = task && parseInt(localStorage.getItem('focus-hold-completions') || '0', 10) < 10;
 
   return (
     <div
-      className="flex flex-col h-full select-none"
-      onPointerDown={(e) => {
-        const target = e.target as HTMLElement;
-        if (target.closest('button') || target.closest('a')) return;
-        e.preventDefault();
+      className="absolute inset-x-0 inset-y-12 flex select-none flex-col items-center overflow-y-auto px-4"
+      onPointerDown={event => {
+        if (!task || event.button !== 0 || event.isPrimary === false ||
+            (event.target as Element).closest('button, a')) return;
+        event.preventDefault();
         onHoldStart();
       }}
       onPointerUp={onHoldEnd}
       onPointerLeave={onHoldEnd}
       onPointerCancel={onHoldEnd}
     >
-      {/* Background grid removed for cleaner focus view */}
-
-      {/* ═══ ZONE 1: TOP STATUS STRIP ═══ */}
-      <div className="relative z-10 flex items-center justify-between px-5 py-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="text-[9px] font-mono tracking-[0.2em] text-muted-foreground/40 uppercase">
-            {priorityLabel}
-          </span>
-          {parentGroup && (
+      <div className="my-auto flex w-full max-w-xl flex-col items-center gap-5 py-2 text-center sm:gap-7 [@media(max-height:740px)]:gap-3">
+        {task && (
+          <div className="flex max-w-full items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+            <span>{PRIORITY_LABELS[task.priority]}</span>
+            {task.time && <span className="whitespace-nowrap">· {formatTime12h(task.time)} – {formatTime12h(end(task) % 1440)}</span>}
+          </div>
+        )}
+        <div className="relative flex h-[280px] w-[280px] shrink-0 flex-col items-center justify-center [@media(max-height:740px)]:-my-8 [@media(max-height:740px)]:scale-75">
+          {task && (
             <>
-              <span className="text-[9px] font-mono text-muted-foreground/20">·</span>
-              <span
-                className="text-[9px] font-mono tracking-[0.2em] text-foreground/55 uppercase truncate max-w-[180px]"
-                title={`Group · ${parentGroup.title}`}
-              >
-                GROUP · {parentGroup.title}
+              <SegmentedProgressRing progress={progress} size={280} segments={60} barWidth={2}
+                barLength={11} holdProgress={holdProgress} />
+              <span aria-hidden="true" className="absolute inset-0" style={{ transform: `rotate(${progress * 360}deg)` }}>
+                <span className="absolute left-1/2 top-0 h-3 w-1 -translate-x-1/2 bg-primary" />
               </span>
             </>
           )}
-        </div>
-        <span className="text-[9px] font-mono text-muted-foreground/25 tabular-nums tracking-wider">
-          {timeStart} – {timeEnd}
-        </span>
-      </div>
-
-      {/* ═══ ZONE 2: CENTER FOCUS (ring + timer + title) ═══ */}
-      <div className="relative z-10 flex-1 flex items-center justify-center px-6 min-h-0">
-        <div className="relative" style={{ width: 280, height: 280 }}>
-          <SegmentedProgressRing
-            progress={activeTask.duration ? (activeTask.duration - clampedRemaining) / activeTask.duration : 0}
-            size={280}
-            segments={60}
-            barWidth={4}
-            barLength={14}
-            holdProgress={holdProgress}
-            color={isGracePeriod ? 'destructive' : 'default'}
-          />
-
-          <div className="absolute inset-0 flex flex-col items-center justify-center">
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={activeTask.id}
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -12 }}
-                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                className="flex flex-col items-center"
-              >
-                <motion.div
-                  className={`font-display text-[64px] sm:text-[80px] font-bold leading-none tabular-nums tracking-tight select-none ${
-                    isGracePeriod ? 'text-red-500/70' : 'text-foreground'
-                  }`}
-                  animate={completing ? { scale: 0.95, opacity: 0.3 } : { scale: 1, opacity: 1 }}
-                  transition={{ duration: 0.25, ease: 'easeOut' }}
-                >
-                  {displayH}:{displayM}
-                </motion.div>
-
-                <h1 className={`mt-2 text-sm sm:text-base font-display font-medium leading-snug text-center max-w-[220px] uppercase ${
-                  isGracePeriod ? 'text-red-500/60' : 'text-foreground/80'
-                }`}>
-                  {activeTask.title}
-                </h1>
-                {parentGroup && groupTotal > 0 && (
-                  <span className="mt-1 text-[10px] font-mono text-muted-foreground/45 tracking-[0.15em] tabular-nums uppercase">
-                    {groupDone + (activeTask.completed ? 0 : 1)} / {groupTotal} · {parentGroup.title}
-                  </span>
-                )}
-                {isGracePeriod && (
-                  <span className="mt-1 text-[10px] font-mono text-red-500/40 tracking-[0.15em] uppercase">
-                    Overdue
-                  </span>
-                )}
-              </motion.div>
-            </AnimatePresence>
+          <div className="font-display text-[68px] font-normal leading-none tracking-[-0.055em] tabular-nums">
+            {timer !== undefined ? timerLabel(timer) : 'Free time'}
           </div>
-          {parseInt(localStorage.getItem('focus-hold-completions') || '0', 10) < 10 && (
-            <p className="absolute left-1/2 -translate-x-1/2 text-[9px] font-mono text-muted-foreground/35 tracking-[0.12em] uppercase animate-pulse whitespace-nowrap" style={{ top: 'calc(50% + 160px)' }}>
-              press and hold to complete
-            </p>
+          {timer !== undefined && (
+            <span className={cn('mt-3 font-mono text-[11px] uppercase tracking-[0.12em]',
+              task && overdue ? 'text-destructive' : 'text-muted-foreground')}>
+              {task ? (overdue ? 'Overdue' : 'Remaining') : 'Free time'}
+            </span>
           )}
         </div>
-      </div>
-
-      {/* ═══ ZONE 3: BOTTOM — next task hint only ═══ */}
-      <div className="relative z-10 px-5 pb-5">
-        <div className="max-w-[320px] mx-auto">
-          {nextTask && (
-            <div className="flex items-center gap-2 text-[9px] font-mono text-muted-foreground/20 tracking-[0.12em] uppercase pt-1">
-              <ChevronRight size={9} strokeWidth={1.5} className="opacity-40" />
-              <span className="truncate">{nextTask.title}</span>
-              <span className="tabular-nums ml-auto shrink-0">{formatTime12h(nextTask.time!)}</span>
-            </div>
+        {task && (
+          <div className="max-w-full">
+            <h1 className="line-clamp-3 break-words font-display text-2xl font-medium leading-tight tracking-tight sm:text-3xl" title={task.title}>
+              {task.title}
+            </h1>
+            {parentGroup && siblings.length > 0 && (
+              <p className="mt-1 truncate text-sm text-muted-foreground">
+                {siblings.filter(t => t.completed).length + 1} / {siblings.length} · {parentGroup.title}
+              </p>
+            )}
+            {!activeTask && overdueTasks.length > 1 && (
+              <p className="mt-1 text-sm text-muted-foreground">{overdueTasks.length} overdue tasks</p>
+            )}
+            {showHint && <p className="mt-2 text-xs text-muted-foreground">Press and hold to complete</p>}
+          </div>
+        )}
+        {activeTask && <FocusActions key={activeTask.id} task={activeTask} remaining={remaining} />}
+        <div className="flex w-full max-w-sm items-baseline gap-3 border-t border-foreground/15 pt-4 text-sm text-muted-foreground">
+          {nextTask && nextStart !== undefined ? (
+            <>
+              <span className="font-mono text-[11px] uppercase tracking-wider">{nextStart <= nowMinutes ? 'Now' : 'Next'}</span>
+              <span className="truncate text-foreground">{nextTask.title}</span>
+              <span className="ml-auto shrink-0 font-mono text-[11px]">{formatTime12h(nextStart)}</span>
+            </>
+          ) : (
+            <span className="mx-auto">{task ? 'Nothing scheduled after this' : 'Nothing else scheduled today'}</span>
           )}
         </div>
       </div>

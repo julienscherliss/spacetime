@@ -2,7 +2,8 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
 import { useTaskStore } from '@/store/taskStore';
-import { useLibraryStore } from '@/store/libraryStore';
+import { libraryFieldsFromTask } from '@/store/libraryStore';
+import { useLibraryDuePrompt } from '@/components/LibraryDueDatePrompt';
 import { HoldToConfirmRing } from '@/components/HoldToConfirmRing';
 import { playUISound } from '@/utils/soundEngine';
 import { Archive, Clock } from 'lucide-react';
@@ -101,19 +102,13 @@ export function InventoryDropZones() {
       const task = useTaskStore.getState().tasks.find(t => t.id === state.taskId);
       if (task) {
         const libNavBtn = document.querySelector('[data-library-nav-btn]') as HTMLElement | null;
-        import('@/components/LibraryDueDatePrompt').then(({ useLibraryDuePrompt }) => {
-          useLibraryDuePrompt.getState().request({
-            title: task.title,
-            duration: task.duration || 30,
-            category: task.category,
-            note: task.description,
-            dueDate: task.dueDate ?? null,
-            anchor: libNavBtn,
-            side: 'bottom',
-            align: 'end',
-          });
+        useLibraryDuePrompt.getState().request({
+          ...libraryFieldsFromTask(task),
+          sourceTaskId: task.id,
+          anchor: libNavBtn,
+          side: 'bottom',
+          align: 'end',
         });
-        useTaskStore.getState().deleteTask(task.id);
       }
     } else if (zone === 'waitingRoom') {
       // Send task to waiting room
@@ -158,7 +153,7 @@ export function InventoryDropZones() {
               hoveredZone === 'library' ? 'text-primary/70' : 'text-muted-foreground/40'
             }`}>
               {hoveredZone === 'library' 
-                ? (holdProgress >= 1 ? 'SENT TO LIBRARY' : 'HOLD TO SEND TO LIBRARY')
+                ? (holdProgress >= 1 ? 'LIBRARY' : 'HOLD TO SEND TO LIBRARY')
                 : 'LIBRARY'}
             </span>
           </motion.div>

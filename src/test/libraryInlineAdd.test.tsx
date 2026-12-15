@@ -190,3 +190,14 @@ it('saves a tag selected in the library detail pane even when immediately closed
   fireEvent.click(screen.getByRole('button', { name: 'Close library details' }));
   expect(useLibraryStore.getState().items[0]).toMatchObject({ title: 'Buy groceries', category: 'personal' });
 });
+
+it.each(['quick', 'sidebar'])('preserves the full task when shortening a %s title with a tag', async surface => {
+  useLibraryStore.setState({ categories: tags });
+  render(<>{surface === 'quick' ? <QuickAddBar /> : <LibraryPanel />}<LibraryDueDatePrompt /></>);
+  const title = screen.getByPlaceholderText(/^Add to library/);
+  const text = 'send an email to dave about new video project';
+  fireEvent.change(title, { target: { value: text + ' #pers' } });
+  await act(async () => { fireEvent.keyDown(title, { key: 'Enter' }); });
+  fireEvent.click(screen.getByRole('button', { name: 'None' }));
+  expect(useLibraryStore.getState().items[0]).toMatchObject({ title: 'Email Dave', note: text, category: 'personal' });
+});

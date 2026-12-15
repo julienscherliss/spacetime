@@ -2,17 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Popover, PopoverContent, PopoverAnchor } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
-import { useLibraryStore, LibrarySubtask, LibraryCategory } from '@/store/libraryStore';
+import { libraryFieldsFromTask, useLibraryStore, type LibraryDraft } from '@/store/libraryStore';
+import { useTaskStore } from '@/store/taskStore';
+import { getTodayInTz, useTimezoneStore } from '@/store/timezoneStore';
 
-export interface PendingLibraryItem {
-  title: string;
-  duration?: number;
-  category?: LibraryCategory;
-  note?: string;
-  isUrgent?: boolean;
-  isImportant?: boolean;
-  subtasks?: LibrarySubtask[];
-  dueDate?: string | null;
+export interface PendingLibraryItem extends LibraryDraft {
+  /** Leave the source active until the library has accepted the transfer. */
+  sourceTaskId?: string;
+  onCommit?: (id: string) => void;
   /** DOM element to anchor the popover to (e.g. the "Send to library" button or quick-add input). */
   anchor?: HTMLElement | null;
   /** Popover side relative to anchor. */
@@ -27,28 +24,27 @@ interface PromptState {
   clear: () => void;
 }
 
+function saveItem(item: PendingLibraryItem, dueDate: string | null) {
+  const source = item.sourceTaskId
+    ? useTaskStore.getState().tasks.find(t => t.id === item.sourceTaskId)
+    : undefined;
+  // The source can change or disappear while the date picker is open.
+  if (item.sourceTaskId && (!source || source.archiveReason === 'deleted')) return;
+  const fields = source ? libraryFieldsFromTask(source) : item;
+  const id = useLibraryStore.getState().addFromSchedule({ ...fields, dueDate });
+  if (source) useTaskStore.getState().deleteTask(source.id);
+  item.onCommit?.(id);
+}
+
 export const useLibraryDuePrompt = create<PromptState>((set) => ({
   pending: null,
   request: (item) => {
-    // If the source already has a due date, skip the prompt entirely.
     if (item.dueDate) {
-      useLibraryStore.getState().addFromSchedule({
-        title: item.title,
-        duration: item.duration,
-        category: item.category,
-        note: item.note,
-        isUrgent: item.isUrgent,
-        isImportant: item.isImportant,
-        dueDate: item.dueDate,
-        subtasks: item.subtasks,
-      });
-      return;
+      set({ pending: null });
+      saveItem(item, item.dueDate);
+    } else {
+      set({ pending: item });
     }
-    // Close any in-flight prompt first so a stale window-level Enter handler
-    // can't commit the new item with the previous task's selected date. The
-    // null → item transition forces the prompt to remount with fresh state.
-    set({ pending: null });
-    queueMicrotask(() => set({ pending: item }));
   },
   clear: () => set({ pending: null }),
 }));
@@ -88,19 +84,11 @@ export function LibraryDueDatePrompt() {
     enterCountRef.current = 0;
   }, [pending]);
 
+  const timezone = useTimezoneStore(s => s.timezone);
   const commit = (dueDate: string | null) => {
-    if (!pending) return;
-    useLibraryStore.getState().addFromSchedule({
-      title: pending.title,
-      duration: pending.duration,
-      category: pending.category,
-      note: pending.note,
-      isUrgent: pending.isUrgent,
-      isImportant: pending.isImportant,
-      dueDate,
-      subtasks: pending.subtasks,
-    });
+    if (!pending || useLibraryDuePrompt.getState().pending !== pending) return;
     clear();
+    saveItem(pending, dueDate);
   };
 
   useEffect(() => {
@@ -149,6 +137,7 @@ export function LibraryDueDatePrompt() {
       >
         <Calendar
           mode="single"
+          today={new Date(getTodayInTz(timezone) + 'T12:00:00')}
           selected={date ? new Date(date + 'T12:00:00') : undefined}
           onSelect={(d) => { if (d) commit(formatYMD(d)); }}
           className="p-3 pointer-events-auto"
@@ -163,7 +152,7 @@ export function LibraryDueDatePrompt() {
             <button
               key={opt.label}
               onClick={() => {
-                const d = new Date();
+                const d = new Date(getTodayInTz(timezone) + 'T12:00:00');
                 d.setDate(d.getDate() + opt.days);
                 commit(formatYMD(d));
               }}

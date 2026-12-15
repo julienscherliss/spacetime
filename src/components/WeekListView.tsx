@@ -1,3 +1,4 @@
+import { useWeekPosition } from '@/hooks/useWeekPosition';
 /**
  * WeekListView — read/scan list view for the week.
  * Stacks 7 day sections, each a sticky header + task rows. Tap row to edit;
@@ -57,15 +58,8 @@ export function WeekListView() {
   const showCompletedTasks = useTimezoneStore((s) => s.showCompletedTasks);
 
   // Week navigation: anchor on a date, derive the Mon→Sun bounds.
-  const [anchor, setAnchor] = useState(today);
-  const { start: weekStart, end: weekEnd } = getWeekBounds(anchor);
-  // Shift the list by 3 days (Thu→Wed slice) when toggled. Defaults on
-  // for Thu/Fri/Sat/Sun so the user opens onto the relevant half of the week.
-  const [dayShift, setDayShift] = useState(() => {
-    const d = new Date();
-    const dow = d.getDay();
-    return dow === 0 || dow >= 4 ? 3 : 0;
-  });
+  const {weekOffset, setWeekOffset, dayShift, setDayShift} = useWeekPosition();
+  const { start: weekStart } = getWeekBounds(addDaysToDate(today, weekOffset * 7));
 
   // Build the array of 7 ISO date strings for this week, offset by dayShift.
   const weekDays: string[] = [];
@@ -300,13 +294,13 @@ export function WeekListView() {
           </h2>
           <div className="flex items-center gap-1 shrink-0">
             <button
-              onClick={() => setAnchor((a) => addDaysToDate(a, -7))}
+              onClick={() => setWeekOffset(o => o - 1)}
               className="p-2 rounded-sm border border-border text-muted-foreground hover:text-foreground transition-colors"
             >
               <ChevronLeft size={14} strokeWidth={1.5} />
             </button>
             <button
-              onClick={() => setAnchor(today)}
+              onClick={() => { setWeekOffset(0); setDayShift(0); }}
               className={`px-2.5 py-1.5 rounded-sm border border-border text-[10px] font-mono tracking-widest transition-colors ${
                 today >= rangeStart && today <= rangeEnd
                   ? 'text-primary'
@@ -326,7 +320,7 @@ export function WeekListView() {
               <ChevronsRight size={14} strokeWidth={1.5} />
             </button>
             <button
-              onClick={() => setAnchor((a) => addDaysToDate(a, 7))}
+              onClick={() => setWeekOffset(o => o + 1)}
               className="p-2 rounded-sm border border-border text-muted-foreground hover:text-foreground transition-colors"
             >
               <ChevronRight size={14} strokeWidth={1.5} />

@@ -1,3 +1,4 @@
+import { taskTitleFields, finishTaskCapture } from '@/lib/titleCapture';
 import { useState, useRef } from 'react';
 import { incrementEntryCount } from '@/hooks/useEntryHint';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -69,8 +70,8 @@ export function AddTaskModal() {
   const handleSubmit = () => {
     const cleanTitle = title.replace(/#\S*$/, '').replace(/@\S*$/, '').replace(/\/\/\S*$/, '').trim();
     if (!cleanTitle) return;
-    addTask({
-      title: cleanTitle,
+    const id = addTask({
+      ...taskTitleFields(cleanTitle),
       date,
       time,
       duration,
@@ -79,6 +80,7 @@ export function AddTaskModal() {
       category: category || undefined,
       icon: icon || undefined,
     });
+    void finishTaskCapture(id);
     incrementEntryCount();
     setTitle('');
     setDate(new Date().toISOString().split('T')[0]);

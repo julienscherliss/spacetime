@@ -1,3 +1,4 @@
+import { taskTitleFields, finishTaskCapture } from '@/lib/titleCapture';
 import { useRef, useState, useCallback, useEffect, Fragment, useMemo } from 'react';
 import { TagAutocomplete } from '@/components/TagAutocomplete';
 import { DateAutocomplete } from '@/components/DateAutocomplete';
@@ -7,6 +8,7 @@ import { useTaskStore, Task } from '@/store/taskStore';
 import { useCalendarStore, CalendarEvent, eventSpansDate } from '@/store/calendarStore';
 import { calendarEventKey, convertedCalendarEventKeys } from '@/lib/calendarConversion';
 import { useLibraryStore } from '@/store/libraryStore';
+import { scheduleLibraryItem } from '@/lib/scheduleLibraryItem';
 import { useTouchDragStore } from '@/store/touchDragStore';
 import { useLibraryDragStore } from '@/store/libraryDragStore';
 import { useTimezoneStore, getTodayInTz } from '@/store/timezoneStore';
@@ -523,23 +525,8 @@ export function TimelineColumn({
     if (dropGroupId && dropGroupId !== taskId) {
       const { addTaskToGroup } = useTaskStore.getState();
       if (libraryTaskId) {
-        const title = e.dataTransfer.getData('libraryTitle');
         const dur = parseInt(e.dataTransfer.getData('libraryDuration') || '30', 10);
-        const newId = addTask({
-          title,
-          date,
-          time: '09:00',
-          duration: dur,
-          priority: 0,
-          type: 'one-time',
-        });
-        const ok = addTaskToGroup(newId, dropGroupId);
-        if (!ok) {
-          // Revert by removing the just-created task
-          useTaskStore.getState().deleteTask(newId);
-        } else {
-          useLibraryStore.getState().removeItem(libraryTaskId);
-        }
+        scheduleLibraryItem(libraryTaskId, date, '09:00', dur, dropGroupId);
         setDragOverTime(null);
         return;
       }
@@ -577,17 +564,7 @@ export function TimelineColumn({
     const newTime = minutesToTime(startMin);
 
     if (libraryTaskId) {
-      const title = e.dataTransfer.getData('libraryTitle');
-      addTask({
-        title,
-        date,
-        time: newTime,
-        duration,
-        priority: 0,
-        type: 'one-time',
-      });
-      // Remove from library after scheduling
-      useLibraryStore.getState().removeItem(libraryTaskId);
+      scheduleLibraryItem(libraryTaskId, date, newTime, duration);
       setDragOverTime(null);
       return;
     }
@@ -610,7 +587,7 @@ export function TimelineColumn({
       reorderTask(taskId, newTime);
     }
     setDragOverTime(null);
-  }, [date, getMinutesFromY, canMoveTask, moveTask, reorderTask, addTask]);
+  }, [date, getMinutesFromY, canMoveTask, moveTask, reorderTask]);
 
   // Resize — completely silent, no dialogs.
   // LOCKED tasks are allowed to resize via the timing handles (duration only);
@@ -897,6 +874,7 @@ export function TimelineColumn({
     const allTasks = useTaskStore.getState().tasks;
     const occupiedSlots = getOccupiedSlots(allTasks, date, undefined, routinesEnabled);
     const startMin = timeToMinutes(newTaskInput.time);
+    let time = newTaskInput.time;
     if (wouldOverlap(startMin, newTaskInput.duration, occupiedSlots)) {
       const { startMin: validStart, blocked } = findValidPosition(startMin, newTaskInput.duration, occupiedSlots);
       if (blocked) {
@@ -907,28 +885,19 @@ export function TimelineColumn({
         setNewTaskDueDate(undefined);
         return;
       }
-      addTask({
-        title: cleanTitle,
-        date,
-        time: minutesToTime(validStart),
-        duration: newTaskInput.duration,
-        priority: 0,
-        type: 'one-time',
-        category,
-        dueDate,
-      });
-    } else {
-      addTask({
-        title: cleanTitle,
-        date,
-        time: newTaskInput.time,
-        duration: newTaskInput.duration,
-        priority: 0,
-        type: 'one-time',
-        category,
-        dueDate,
-      });
+      time = minutesToTime(validStart);
     }
+    const id = addTask({
+      ...taskTitleFields(cleanTitle),
+      date,
+      time,
+      duration: newTaskInput.duration,
+      priority: 0,
+      type: 'one-time',
+      category,
+      dueDate,
+    });
+    void finishTaskCapture(id);
     incrementEntryCount();
     setNewTaskInput(null);
     setNewTaskTitle('');
@@ -1010,25 +979,7 @@ export function TimelineColumn({
     if (!dropped) return;
 
     if (dropped.fromLibrary && dropped.libraryItemId) {
-      const libItem = useLibraryStore.getState().items.find(i => i.id === dropped.libraryItemId);
-      addTask({
-        title: dropped.title,
-        date,
-        time: newTime,
-        duration: dropDuration,
-        priority: 0,
-        type: 'one-time',
-        ...(libItem ? {
-          dueDate: libItem.dueDate ?? undefined,
-          description: libItem.note || undefined,
-          category: libItem.category || undefined,
-          icon: libItem.icon || undefined,
-          subtasks: libItem.subtasks,
-          attachments: libItem.attachments,
-        } : {}),
-      } as any);
-      // Remove from library after placing on schedule
-      useLibraryStore.getState().removeItem(dropped.libraryItemId);
+      if (!scheduleLibraryItem(dropped.libraryItemId, date, newTime, dropDuration)) return;
       window.dispatchEvent(new CustomEvent('tutorial:task-scheduled'));
     } else if (dropped.fromWaitingRoom) {
       const { updateTask } = useTaskStore.getState();
@@ -1052,7 +1003,7 @@ export function TimelineColumn({
         reorderTask(dropped.taskId, newTime, dropDuration);
       }
     }
-  }, [date, getMinutesFromY, addTask, canMoveTask, moveTask, reorderTask]);
+  }, [date, getMinutesFromY, canMoveTask, moveTask, reorderTask]);
 
   // Touch drop handler — listens for touchend globally when a touch drag is active
   useEffect(() => {
@@ -1078,20 +1029,7 @@ export function TimelineColumn({
         if (dropGroupId && (dragging.type !== 'task' || dropGroupId !== dragging.id)) {
           const { addTaskToGroup } = useTaskStore.getState();
           if (dragging.type === 'library') {
-            const newId = addTask({
-              title: dragging.title,
-              date,
-              time: '09:00',
-              duration: dragging.duration,
-              priority: 0,
-              type: 'one-time',
-            });
-            const ok = addTaskToGroup(newId, dropGroupId);
-            if (!ok) {
-              useTaskStore.getState().deleteTask(newId);
-            } else if (dragging.id) {
-              useLibraryStore.getState().removeItem(dragging.id);
-            }
+            scheduleLibraryItem(dragging.id, date, '09:00', dragging.duration, dropGroupId);
           } else if (dragging.type === 'waitingRoom') {
             const { updateTask } = useTaskStore.getState();
             updateTask(dragging.id, { inWaitingRoom: false, date, time: '09:00' } as any);
@@ -1134,16 +1072,7 @@ export function TimelineColumn({
         const newTime = minutesToTime(startMin);
 
         if (dragging.type === 'library') {
-          addTask({
-            title: dragging.title,
-            date,
-            time: newTime,
-            duration: dragging.duration,
-            priority: 0,
-            type: 'one-time',
-          });
-          // Remove from library after scheduling
-          if (dragging.id) useLibraryStore.getState().removeItem(dragging.id);
+          scheduleLibraryItem(dragging.id, date, newTime, duration);
         } else if (dragging.type === 'waitingRoom') {
           const { updateTask } = useTaskStore.getState();
           updateTask(dragging.id, {
@@ -1171,7 +1100,7 @@ export function TimelineColumn({
 
     window.addEventListener('touchend', handleGlobalTouchEnd);
     return () => window.removeEventListener('touchend', handleGlobalTouchEnd);
-  }, [date, HOUR_HEIGHT, addTask, canMoveTask, moveTask, reorderTask]);
+  }, [date, HOUR_HEIGHT, canMoveTask, moveTask, reorderTask]);
 
   // Track touch drag ghost position over this column for live drop preview
   const touchDragging = useTouchDragStore((s) => s.dragging);
@@ -1464,7 +1393,7 @@ export function TimelineColumn({
               {formatHour12h(hour)}
             </div>
           )}
-          <div className="flex-1 border-t border-border/50" />
+          <div className="paper-hourline flex-1 border-t border-border/50" />
         </div>
       ))}
 
@@ -1478,13 +1407,13 @@ export function TimelineColumn({
           <Fragment key={`h30-${hour}`}>
             {/* Full-width grid line */}
             <div
-              className="absolute right-0 border-t border-border"
+              className="paper-subline absolute right-0 border-t border-border"
               style={{ top: topPos, left: timeLabelsWidth, opacity: lineOpacity, transition: 'opacity 0.15s ease' }}
             />
             {/* Gutter marker — right-aligned to time label column */}
             {showTimeLabels && (
               <div
-                className="absolute border-t border-muted-foreground/70"
+                className="paper-subline absolute border-t border-muted-foreground/70"
                 style={{ top: topPos, left: 'calc(3.25rem - 16px)', width: 12, opacity: markerOpacity, transition: 'opacity 0.15s ease' }}
               />
             )}
@@ -1505,13 +1434,13 @@ export function TimelineColumn({
                 <Fragment key={q}>
                   {/* Full-width grid line */}
                   <div
-                    className="absolute right-0 border-t border-border"
+                    className="paper-subline absolute right-0 border-t border-border"
                     style={{ top: topPos, left: timeLabelsWidth, opacity: lineOpacity, transition: 'opacity 0.15s ease' }}
                   />
                   {/* Gutter marker */}
                   {showTimeLabels && (
                     <div
-                      className="absolute border-t border-muted-foreground/70"
+                      className="paper-subline absolute border-t border-muted-foreground/70"
                       style={{ top: topPos, left: 'calc(3.25rem - 12px)', width: 8, opacity: markerOpacity, transition: 'opacity 0.15s ease' }}
                     />
                   )}
@@ -1525,7 +1454,7 @@ export function TimelineColumn({
       {/* Now line */}
       {isToday && nowTop > 0 && nowTop < HOURS.length * HOUR_HEIGHT && (
         <div
-          className="absolute right-0 z-30 pointer-events-none"
+          className="paper-now absolute right-0 z-30 pointer-events-none"
           style={{ top: nowTop, left: timeLabelsWidth }}
         >
           <div className="h-[1.5px] bg-primary" />

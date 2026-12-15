@@ -2,6 +2,7 @@ import { useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { AppNav } from '@/components/AppNav';
 import { useTaskStore, type Task } from '@/store/taskStore';
 import { useLibraryStore } from '@/store/libraryStore';
+import { scheduleLibraryItem } from '@/lib/scheduleLibraryItem';
 import { resolveTaskIcon } from '@/lib/resolveTaskIcon';
 import { useCurrentTime, timeToMinutes, minutesToTime, snapTo15 } from '@/hooks/useCurrentTime';
 import {
@@ -747,26 +748,7 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
       const dropped = useCarryStore.getState().drop();
       if (!dropped) return;
       if (dropped.fromLibrary && dropped.libraryItemId) {
-        const libItem = useLibraryStore.getState().items.find((i) => i.id === dropped.libraryItemId);
-        addTask({
-          title: dropped.title,
-          date: dateStr,
-          time: newTime,
-          duration: dropDuration,
-          priority: 0,
-          type: 'one-time',
-          ...(libItem
-            ? {
-                dueDate: libItem.dueDate ?? undefined,
-                description: libItem.note || undefined,
-                category: libItem.category || undefined,
-                subtasks: libItem.subtasks,
-                attachments: libItem.attachments,
-                icon: libItem.icon || undefined,
-              }
-            : {}),
-        });
-        useLibraryStore.getState().removeItem(dropped.libraryItemId);
+        scheduleLibraryItem(dropped.libraryItemId, dateStr, newTime, dropDuration);
       } else {
         updateTask(dropped.taskId, {
           date: dateStr,

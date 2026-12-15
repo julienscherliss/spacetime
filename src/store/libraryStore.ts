@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { Task } from '@/store/taskStore';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { accountCacheStorage } from '@/lib/ownedDeviceCache';
 
@@ -48,18 +49,34 @@ export interface LibraryTask {
   urgency?: TaskUrgency;
 }
 
-type LibraryScheduleSource =
-  | string
-  | {
-      title: string;
-      duration?: number;
-      category?: LibraryCategory;
-      note?: string;
-      isUrgent?: boolean;
-      isImportant?: boolean;
-      dueDate?: string | null;
-      subtasks?: LibrarySubtask[];
-    };
+export type LibraryDraft = Pick<LibraryTask, 'title'> & Partial<Pick<LibraryTask,
+  'category' | 'note' | 'isUrgent' | 'isImportant' | 'dueDate' | 'subtasks' | 'attachments' | 'icon'
+>> & { duration?: number };
+
+export function libraryFieldsFromTask(task: Task): LibraryDraft {
+  return {
+    title: task.title,
+    duration: task.duration ?? 30,
+    category: task.category,
+    note: task.description,
+    dueDate: task.dueDate ?? null,
+    subtasks: task.subtasks,
+    attachments: task.attachments,
+    icon: task.icon,
+  };
+}
+
+export function taskFieldsFromLibrary(item: LibraryTask) {
+  return {
+    title: item.title,
+    description: item.note || undefined,
+    category: item.category || undefined,
+    dueDate: item.dueDate ?? undefined,
+    subtasks: item.subtasks,
+    attachments: item.attachments,
+    icon: item.icon,
+  };
+}
 
 type SortMode = 'recent' | 'alpha' | 'category' | 'due';
 type FilterCategory = string | 'all';
@@ -105,7 +122,7 @@ interface LibraryState {
   uncompleteItem: (id: string) => void;
   setItemCompletedAt: (id: string, iso: string) => void;
   removeItem: (id: string) => void;
-  addFromSchedule: (source: LibraryScheduleSource, duration?: number) => void;
+  addFromSchedule: (source: LibraryDraft | string, duration?: number) => string;
   getFilteredItems: () => LibraryTask[];
   addCategory: (name: string, customValue?: string) => void;
   removeCategory: (value: string) => void;
@@ -274,63 +291,27 @@ export const useLibraryStore = create<LibraryState>()(
         })),
 
       addFromSchedule: (source, duration = 30) => {
-        const payload = typeof source === 'string'
-          ? {
-              title: source,
-              duration,
-              category: '',
-              note: '',
-              isUrgent: false,
-              isImportant: false,
-              dueDate: null,
-              subtasks: [],
-            }
-          : {
-              title: source.title,
-              duration: source.duration ?? duration,
-              category: normalizeCategoryValue(source.category || ''),
-              note: source.note || '',
-              isUrgent: source.isUrgent ?? false,
-              isImportant: source.isImportant ?? false,
-              dueDate: source.dueDate ?? null,
-              subtasks: source.subtasks ?? [],
-            };
-
-        set((s) => ({
-          items: [
-            {
-              id: generateId(),
-              title: payload.title,
-              note: payload.note,
-              category: payload.category,
-              defaultDuration: payload.duration,
-              createdAt: new Date().toISOString(),
-              isUrgent: payload.isUrgent,
-              isImportant: payload.isImportant,
-              dueDate: payload.dueDate,
-              subtasks: payload.subtasks,
-            },
-            ...s.items,
-          ],
-          categories: mergeCategories(
-            [
-              {
-                id: 'new',
-                title: payload.title,
-                note: payload.note,
-                category: payload.category,
-                defaultDuration: payload.duration,
-                createdAt: new Date().toISOString(),
-                isUrgent: payload.isUrgent,
-                isImportant: payload.isImportant,
-                dueDate: payload.dueDate,
-                subtasks: payload.subtasks,
-              },
-              ...s.items,
-            ],
-            s.categories
-          ),
-        }));
+        const draft = typeof source === 'string' ? { title: source } : source;
+        // Whitelist persisted fields so prompt anchors and callbacks stay out of storage.
+        const item: LibraryTask = {
+          id: generateId(),
+          title: draft.title,
+          note: draft.note ?? '',
+          category: normalizeCategoryValue(draft.category || ''),
+          defaultDuration: draft.duration ?? duration,
+          createdAt: new Date().toISOString(),
+          isUrgent: draft.isUrgent ?? false,
+          isImportant: draft.isImportant ?? false,
+          dueDate: draft.dueDate ?? null,
+          subtasks: draft.subtasks ?? [],
+          attachments: draft.attachments,
+          icon: draft.icon,
+        };
+        set((s) => {
+          const items = [item, ...s.items];
+          return { items, categories: mergeCategories(items, s.categories) };
+        });
+        return item.id;
       },
 
       getFilteredItems: () => {

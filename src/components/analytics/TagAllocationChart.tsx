@@ -1,14 +1,9 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ChevronDown, ChevronRight, ArrowLeft } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { TagBreakdown } from '@/hooks/useAnalyticsData';
 
-function formatTime(minutes: number): string {
-  if (minutes < 60) return `${minutes}m`;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return m > 0 ? `${h}h ${m}m` : `${h}h`;
-}
+import { DIRECT_TAG_SUFFIX, formatMinutes as formatTime, progressPercent } from '@/lib/analytics';
 
 /** Aggregate subtags into their top-level parent */
 function aggregateToParent(data: TagBreakdown[]): TagBreakdown[] {
@@ -25,7 +20,7 @@ function aggregateToParent(data: TagBreakdown[]): TagBreakdown[] {
     } else {
       parentMap.set(rootTag, {
         tag: rootTag,
-        label: item.label.split('/')[0],
+        label: item.label.split('/')[0].trim(),
         scheduledMinutes: item.scheduledMinutes,
         completedMinutes: item.completedMinutes,
         taskCount: item.taskCount,
@@ -49,7 +44,7 @@ function getSubtags(data: TagBreakdown[], parent: string): TagBreakdown[] {
     if (!item.tag.startsWith(prefix) && item.tag !== parent) return;
     if (item.tag === parent) {
       // Tasks tagged directly on parent (not subtag)
-      const key = parent + '\u0000uncategorized';
+      const key = parent + DIRECT_TAG_SUFFIX;
       const existing = childMap.get(key);
       if (existing) {
         existing.scheduledMinutes += item.scheduledMinutes;
@@ -64,7 +59,7 @@ function getSubtags(data: TagBreakdown[], parent: string): TagBreakdown[] {
 
     const segments = item.tag.split('/');
     const childKey = segments.slice(0, depth).join('/');
-    const childLabel = segments[depth - 1];
+    const childLabel = item.label.split('/')[depth - 1]?.trim() || segments[depth - 1];
 
     const existing = childMap.get(childKey);
     if (existing) {
@@ -88,7 +83,7 @@ function getSubtags(data: TagBreakdown[], parent: string): TagBreakdown[] {
 }
 
 function hasSubtags(data: TagBreakdown[], parent: string): boolean {
-  if (parent.includes('\u0000')) return false;
+  if (parent.endsWith(DIRECT_TAG_SUFFIX)) return false;
   const prefix = parent + '/';
   return data.some(item => item.tag.startsWith(prefix));
 }
@@ -103,7 +98,7 @@ function getValue(item: TagBreakdown, dataType: string): number {
   switch (dataType) {
     case 'completed-time': return item.completedMinutes;
     case 'task-count': return item.taskCount;
-    case 'completion-rate': return item.taskCount > 0 ? Math.round((item.completedCount / item.taskCount) * 100) : 0;
+    case 'completion-rate': return progressPercent(item.completedCount, item.taskCount);
     default: return item.scheduledMinutes;
   }
 }
@@ -127,7 +122,7 @@ function BarRow({ item, dataType, maxValue, index, hasSubs, expanded, onToggle, 
   const value = getValue(item, dataType);
   const displayValue = formatValue(value, dataType);
   const pct = (value / maxValue) * 100;
-  const isDirect = item.tag.includes('\u0000uncategorized');
+  const isDirect = item.tag.endsWith(DIRECT_TAG_SUFFIX);
 
   return (
     <div className="w-full text-left group">
@@ -135,8 +130,10 @@ function BarRow({ item, dataType, maxValue, index, hasSubs, expanded, onToggle, 
         <div className="flex items-center gap-1 min-w-0 flex-1">
           {hasSubs && (
             <button
+              aria-label={`Subtags of ${item.label}`}
+              aria-expanded={expanded}
               onClick={(e) => { e.stopPropagation(); onToggle(); }}
-              className="p-0.5 rounded text-muted-foreground/40 hover:text-foreground transition-colors shrink-0"
+              className="p-1 rounded text-foreground/70 hover:text-foreground transition-colors shrink-0"
             >
               {expanded ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
             </button>
@@ -148,7 +145,7 @@ function BarRow({ item, dataType, maxValue, index, hasSubs, expanded, onToggle, 
             {item.label.toUpperCase()}
           </button>
         </div>
-        <span className="text-[10px] font-mono text-muted-foreground/60 tabular-nums ml-2 shrink-0">
+        <span className="text-[10px] font-mono text-foreground/75 tabular-nums ml-2 shrink-0">
           {displayValue}
         </span>
       </div>
@@ -177,7 +174,7 @@ export function TagAllocationChart({ data, dataType, onTagClick }: Props) {
 
   const parentData = aggregateToParent(data);
 
-  const maxValue = Math.max(...parentData.map(d => getValue(d, dataType)), 1);
+  const maxValue = dataType === 'completion-rate' ? 100 : Math.max(...parentData.map(d => getValue(d, dataType)), 1);
 
   const toggleExpand = (tag: string) => {
     setExpandedTags(prev => {
@@ -239,7 +236,7 @@ function SubtagBreakdown({ allData, parent, dataType, onTagClick }: {
 }) {
   const [expandedSubs, setExpandedSubs] = useState<Set<string>>(new Set());
   const subtags = getSubtags(allData, parent);
-  const maxValue = Math.max(...subtags.map(d => getValue(d, dataType)), 1);
+  const maxValue = dataType === 'completion-rate' ? 100 : Math.max(...subtags.map(d => getValue(d, dataType)), 1);
 
   const toggleExpand = (tag: string) => {
     setExpandedSubs(prev => {

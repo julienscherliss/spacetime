@@ -1,3 +1,4 @@
+import { libraryTitleFields, finishLibraryCapture, editingLibraryItem } from '@/lib/titleCapture';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useEntryHint, incrementEntryCount } from '@/hooks/useEntryHint';
@@ -73,7 +74,7 @@ export function incrementPlaceCount() {
   localStorage.setItem('spacetime-place-count', String(count));
 }
 
-function LibraryItem({ item, isMobile, showDetails, onEdit }: { item: LibraryTask; isMobile: boolean; showDetails: boolean; onEdit: () => void }) {
+export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { compact?: boolean; item: LibraryTask; isMobile: boolean; showDetails: boolean; onEdit: () => void }) {
   const { completeItem } = useLibraryStore();
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressFired = useRef(false);
@@ -99,9 +100,9 @@ function LibraryItem({ item, isMobile, showDetails, onEdit }: { item: LibraryTas
     // Always close the library on pickup; the panel will auto-reopen once
     // the carry is dropped (cancels do not trigger re-open).
     const libState = useLibraryStore.getState();
-    libState.setReopenAfterCarryDrop(true);
+    libState.setReopenAfterCarryDrop(!compact);
     libState.setPanelOpen(false);
-  }, [item]);
+  }, [item, compact]);
 
   // Silent pickup used by click-and-drag: does NOT close the library and is
   // immediately followed by a synthesized drop, so the user never sees the
@@ -267,6 +268,14 @@ function LibraryItem({ item, isMobile, showDetails, onEdit }: { item: LibraryTas
 
   return (
     <>
+    {compact ? (
+      <button type="button" className="rail-item" onPointerDown={handlePointerDown}
+        onClick={e => { if (e.detail === 0) onEdit(); }}
+        title={[item.title, item.dueDate && 'Due ' + item.dueDate, item.note].filter(Boolean).join('\n')}>
+        <span className="truncate">{item.title}</span>
+        <span>{item.defaultDuration}m</span>
+      </button>
+    ) : (
     <div
       
       onPointerDown={handlePointerDown}
@@ -338,6 +347,7 @@ function LibraryItem({ item, isMobile, showDetails, onEdit }: { item: LibraryTas
         <Check size={13} strokeWidth={2} />
       </button>
     </div>
+    )}
     {dragGhost && typeof document !== 'undefined' && createPortal(
       <div
         className="fixed z-[300] pointer-events-none px-3 py-2 rounded-md border border-primary/60 bg-card/95 shadow-lg backdrop-blur-sm"
@@ -631,7 +641,7 @@ export function LibraryPanel() {
       className={`flex shrink-0 items-center gap-1.5 min-h-11 px-2 rounded-md font-mono text-[11px] transition-colors ${hideFutureTasks ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:text-foreground'}`}
     >
       {hideFutureTasks ? <EyeOff size={16} strokeWidth={1.5} /> : <Eye size={16} strokeWidth={1.5} />}
-      &gt;10d
+      Next 10 days
     </button>
   );
 
@@ -764,14 +774,17 @@ export function LibraryPanel() {
     const dueDate = overrides?.dueDate ?? quickDueDate;
 
     const fields = addDetails.fields();
+    const captured = libraryTitleFields(titleText, fields.note);
     if (dueDate || addDetails.expanded) {
-      useLibraryStore.getState().addFromSchedule({ title: titleText, category: autoCategory || undefined, dueDate: dueDate || null, ...fields });
+      const id = useLibraryStore.getState().addFromSchedule({ ...fields, ...captured, category: autoCategory || undefined, dueDate: dueDate || null });
+      void finishLibraryCapture(id);
     } else {
       // Always prompt for due date on enter — anchored to the quick-add input.
       useLibraryDuePrompt.getState().request({
-        title: titleText,
-        category: autoCategory || undefined,
         ...fields,
+        ...captured,
+        category: autoCategory || undefined,
+        onCommit: finishLibraryCapture,
         anchor: inputRef.current,
         side: 'top',
         align: 'start',
@@ -1122,7 +1135,7 @@ export function LibraryPanel() {
                               item={item}
                               isMobile={false}
                               showDetails={showDetails}
-                              onEdit={() => setEditingItem(item)}
+                              onEdit={() => setEditingItem(editingLibraryItem(item))}
                             />
                           ))}
                         </div>
@@ -1453,7 +1466,7 @@ export function LibraryPanel() {
                   ) : (
                     <div data-tutorial="library-list" className="space-y-1.5">
                       {items.map((item) => (
-                        <LibraryItem key={item.id} item={item} isMobile={isMobile} showDetails={showDetails} onEdit={() => setEditingItem(item)} />
+                        <LibraryItem key={item.id} item={item} isMobile={isMobile} showDetails={showDetails} onEdit={() => setEditingItem(editingLibraryItem(item))} />
                       ))}
                     </div>
                   )}

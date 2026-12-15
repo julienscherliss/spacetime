@@ -9,7 +9,7 @@ export default defineConfig(({ mode }) => {
   const define: Record<string, string> = {};
   // Lovable injects its managed Cloud settings into preview processes. Explicit
   // owned settings keep auth, recovery and every function URL on one backend.
-  if (mode !== "test" && env.VITE_AUTH_BACKEND === "owned" && env.VITE_OWNED_SUPABASE_URL) {
+  if (mode !== "sample" && mode !== "test" && env.VITE_AUTH_BACKEND === "owned" && env.VITE_OWNED_SUPABASE_URL) {
     const names = ["URL", "PUBLISHABLE_KEY", "PROJECT_ID"];
     for (const name of names) {
       const value = env[`VITE_OWNED_SUPABASE_${name}`];
@@ -19,6 +19,12 @@ export default defineConfig(({ mode }) => {
     if (env.VITE_OWNED_SUPABASE_URL !== `https://${env.VITE_OWNED_SUPABASE_PROJECT_ID}.supabase.co`) {
       throw new Error("Owned backend URL and project do not match");
     }
+  }
+  if (mode === 'sample') {
+    // Prevent account access even if the normal development environment is configured.
+    define['import.meta.env.VITE_SUPABASE_URL'] = JSON.stringify('http://127.0.0.1:5176/offline');
+    define['import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY'] = JSON.stringify('sample');
+    define['import.meta.env.VITE_AUTH_BACKEND'] = JSON.stringify('sample');
   }
   return {
   define,

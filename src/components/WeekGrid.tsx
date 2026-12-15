@@ -2,13 +2,12 @@ import { useMemo } from 'react';
 import { useTaskStore } from '@/store/taskStore';
 import { useTimezoneStore } from '@/store/timezoneStore';
 import { TimelineColumn, HOURS } from '@/components/TimelineColumn';
-import { formatHour12h } from '@/hooks/useCurrentTime';
 import { TaskCluster } from '@/utils/taskClustering';
 import { shouldShowScheduledTask } from '@/utils/taskVisibility';
 
 
 function getWeekDays(offset: number, today: string, count: number = 7, dayShift: number = 0) {
-  const todayDate = new Date();
+  const todayDate = new Date(today + 'T12:00:00');
   if (count === 7) {
     // Full week starting Monday, with optional day-level shift
     const monday = new Date(todayDate);
@@ -101,12 +100,12 @@ export function WeekGrid({
           {HOURS.map((hour, i) => (
             <div
               key={hour}
-              className={`absolute left-0 right-0 font-mono tracking-[0.18em] text-muted-foreground/60 font-medium text-right pr-1 -mt-2 select-none ${
+              className={`paper-hours absolute left-0 right-0 font-mono tracking-[0.18em] text-muted-foreground/60 font-medium text-right pr-1 -mt-2 select-none ${
                 compact ? 'text-[8px]' : 'text-[9px]'
               }`}
               style={{ top: i * hourHeight }}
             >
-              {compact ? `${hour > 12 ? hour - 12 : hour || 12}` : formatHour12h(hour)}
+              {compact ? `${hour > 12 ? hour - 12 : hour || 12}` : String(hour).padStart(2, '0')}
             </div>
           ))}
         </div>
@@ -120,7 +119,7 @@ export function WeekGrid({
           return (
             <div
               key={day.date}
-              className={`flex-1 border-l border-border/25 ${day.isToday ? 'bg-primary/[0.015]' : ''}`}
+              className={`paper-column flex-1 min-w-0 border-l border-border/25 ${day.isToday ? 'bg-primary/[0.015]' : ''}`}
             >
               <TimelineColumn
                 date={day.date}
@@ -150,6 +149,13 @@ interface WeekDayHeadersProps {
 
 export function WeekDayHeaders({ weekOffset, today, compact = false, dayCount = 7, dayShift = 0, controls }: WeekDayHeadersProps) {
   const weekDays = useWeekDays(weekOffset, today, dayCount, dayShift);
+  const goToDay = (date: string) => {
+    const s = useTaskStore.getState();
+    s.setCurrentDate(date);
+    s.setNavigateToDate(date);
+    s.setDaySubMode('timeline');
+    s.setViewMode('day');
+  };
 
   return (
     <div className="flex bg-background items-end">
@@ -158,19 +164,10 @@ export function WeekDayHeaders({ weekOffset, today, compact = false, dayCount = 
         {controls}
       </div>
       {weekDays.map((day) => (
-        <div
-          key={day.date}
-          className={`flex-1 text-center py-1 border-b ${
-            day.isToday ? 'border-primary/20' : 'border-border/40'
-          }`}
-        >
-          <div className="text-[9px] font-mono tracking-[0.15em] text-muted-foreground/40">
-            {compact ? day.shortLabel : day.label}
-          </div>
-          <div className={`text-sm font-display font-bold leading-tight ${day.isToday ? 'text-primary' : 'text-foreground/50'}`}>
-            {day.day}
-          </div>
-        </div>
+        <button key={day.date} className="paper-weekday" aria-current={day.isToday ? 'date' : undefined}
+          aria-label={'Open ' + day.date} onClick={() => goToDay(day.date)}>
+          <span>{day.label.slice(0,1) + day.label.slice(1).toLowerCase()}</span> {day.day}
+        </button>
       ))}
     </div>
   );

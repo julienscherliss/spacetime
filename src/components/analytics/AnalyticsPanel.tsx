@@ -23,7 +23,7 @@ function ModuleCard({ title, children }: { title: string; children: React.ReactN
   return (
     <div className="border border-border/30 rounded-md bg-card/40 overflow-hidden">
       <div className="px-3 py-2 border-b border-border/20">
-        <span className="text-[9px] font-mono text-muted-foreground/50 tracking-[0.15em]">{title}</span>
+        <h2 className="text-[10px] font-mono text-foreground/75 tracking-wide">{title}</h2>
       </div>
       <div className="p-3">{children}</div>
     </div>
@@ -69,6 +69,7 @@ export function AnalyticsPanel({ open, onClose }: Props) {
                 </p>
               </div>
               <button
+                aria-label="Close analytics"
                 onClick={onClose}
                 className="p-2 rounded-md text-muted-foreground/50 hover:text-foreground hover:bg-muted/40 transition-colors"
               >
@@ -104,7 +105,7 @@ export function AnalyticsPanel({ open, onClose }: Props) {
                 />
               </ModuleCard>
 
-              <ModuleCard title="GOALS">
+              <ModuleCard title="GOALS & LIMITS">
                 <GoalsModule />
               </ModuleCard>
 
@@ -152,7 +153,7 @@ export function AnalyticsPanel({ open, onClose }: Props) {
           {/* Tag detail drill-down */}
           <AnimatePresence>
             {detailTag && (
-              <TagDetailPanel tag={detailTag} onClose={() => setDetailTag(null)} />
+              <TagDetailPanel tag={detailTag} tasks={data.tasks} rangeLabel={rangeLabel} onClose={() => setDetailTag(null)} />
             )}
           </AnimatePresence>
         </motion.div>

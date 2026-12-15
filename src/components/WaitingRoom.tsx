@@ -5,13 +5,14 @@ import { X, Clock, Archive, Check, PauseCircle } from 'lucide-react';
 import { PriorityBadge } from '@/components/PriorityBadge';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useCarryStore } from '@/store/carryStore';
-import { useLibraryStore } from '@/store/libraryStore';
+import { libraryFieldsFromTask } from '@/store/libraryStore';
+import { useLibraryDuePrompt } from '@/components/LibraryDueDatePrompt';
 import { incrementPlaceCount, getPlaceCount } from '@/components/LibraryPanel';
 
 
 
 function WaitingRoomItem({ task, isMobile, onClosePanel }: { task: Task; isMobile: boolean; onClosePanel: () => void }) {
-  const { completeTask, updateTask, deleteTask } = useTaskStore();
+  const { completeTask, deleteTask } = useTaskStore();
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressFired = useRef(false);
   const [isHovered, setIsHovered] = useState(false);
@@ -72,21 +73,14 @@ function WaitingRoomItem({ task, isMobile, onClosePanel }: { task: Task; isMobil
 
   const handleMoveToLibrary = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
-    const anchor = e.currentTarget as HTMLElement;
-    import('@/components/LibraryDueDatePrompt').then(({ useLibraryDuePrompt }) => {
-      useLibraryDuePrompt.getState().request({
-        title: task.title,
-        duration: task.duration || 30,
-        category: task.category,
-        note: task.description,
-        dueDate: task.dueDate ?? null,
-        anchor,
-        side: 'right',
-        align: 'start',
-      });
+    useLibraryDuePrompt.getState().request({
+      ...libraryFieldsFromTask(task),
+      sourceTaskId: task.id,
+      anchor: e.currentTarget as HTMLElement,
+      side: 'right',
+      align: 'start',
     });
-    deleteTask(task.id);
-  }, [task, deleteTask]);
+  }, [task]);
 
   return (
     <div

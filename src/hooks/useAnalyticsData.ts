@@ -1,4 +1,6 @@
 import { calendarEventKey, convertedCalendarEventKeys } from '@/lib/calendarConversion';
+import { tagMatches, taskTotals } from '@/lib/analytics';
+import { useCurrentTime } from './useCurrentTime';
 import { useMemo } from 'react';
 import { useTaskStore, Task } from '@/store/taskStore';
 import { useLibraryStore } from '@/store/libraryStore';
@@ -6,7 +8,7 @@ import { useCalendarStore } from '@/store/calendarStore';
 import {
   startOfWeek, endOfWeek, startOfMonth, endOfMonth,
   subDays, subWeeks, subMonths, format, parseISO, isWithinInterval,
-  eachDayOfInterval, differenceInDays, startOfDay,
+  eachDayOfInterval, differenceInDays,
 } from 'date-fns';
 
 export type TimeRange = 'today' | 'yesterday' | 'this-week' | 'last-week' | 'this-month' | 'last-month' | 'all-time' | 'custom';
@@ -36,8 +38,7 @@ export const defaultFilters: AnalyticsFilters = {
   compareMode: 'none',
 };
 
-function getDateRange(filters: AnalyticsFilters): { start: Date; end: Date } {
-  const today = startOfDay(new Date());
+function getDateRange(filters: AnalyticsFilters, today: Date): { start: Date; end: Date } {
   switch (filters.timeRange) {
     case 'today':
       return { start: today, end: today };
@@ -74,10 +75,9 @@ function getPreviousPeriodRange(start: Date, end: Date): { start: Date; end: Dat
 
 function filterTasks(tasks: Task[], filters: AnalyticsFilters, start: Date, end: Date): Task[] {
   return tasks.filter(t => {
-    if (t.archiveReason === 'deleted') return false;
     const d = parseISO(t.date);
     if (!isWithinInterval(d, { start, end })) return false;
-    if (filters.tags.length > 0 && !filters.tags.includes(t.category || '')) return false;
+    if (filters.tags.length > 0 && !filters.tags.some(tag => tagMatches(t.category, tag))) return false;
     if (filters.completedOnly && !t.completed) return false;
     if (filters.incompleteOnly && t.completed) return false;
     if (filters.routinesOnly && !t.isRoutine) return false;
@@ -145,61 +145,44 @@ function buildDayBreakdown(tasks: Task[], start: Date, end: Date): DayBreakdown[
     return {
       date: dateStr,
       label: format(d, 'EEE dd'),
-      scheduledMinutes: dayTasks.reduce((sum, t) => sum + (t.duration || 30), 0),
-      completedMinutes: dayTasks.filter(t => t.completed).reduce((sum, t) => sum + (t.duration || 30), 0),
-      taskCount: dayTasks.length,
-      completedCount: dayTasks.filter(t => t.completed).length,
+      ...taskTotals(dayTasks),
     };
   });
 }
 
-export function useAnalyticsData(filters: AnalyticsFilters): AnalyticsData {
+// Charts, drill-downs and goals use the same scheduled work. A converted
+// calendar event is represented by its task, even after moving or deleting it.
+export function useAnalyticsTasks(): Task[] {
   const allTasks = useTaskStore(s => s.tasks);
-  const categories = useLibraryStore(s => s.categories);
   const calendarEvents = useCalendarStore(s => s.events);
   const completedEventIds = useCalendarStore(s => s.completedEventIds);
+  const deletedEventIds = useCalendarStore(s => s.deletedEventIds);
   const eventCategories = useCalendarStore(s => s.eventCategories);
 
   return useMemo(() => {
-    // Convert completed+tagged calendar events into synthetic task entries
     const converted = convertedCalendarEventKeys(allTasks);
     const calendarAsTasks: Task[] = calendarEvents
-      .filter(e => !converted.has(calendarEventKey(e)) && completedEventIds.includes(e.id) && eventCategories[e.id])
+      .filter(e => !converted.has(calendarEventKey(e)) && completedEventIds.includes(e.id)
+        && !deletedEventIds.includes(e.id) && eventCategories[e.id])
       .map(e => ({
-        id: `cal-${e.id}`,
-        title: e.title,
-        date: e.date,
-        time: e.time || null,
-        duration: e.duration || 30,
-        completed: true,
-        category: eventCategories[e.id] || '',
-        priority: 0,
-        originalPriority: 0,
-        moveCount: 0,
-        type: 'one-time' as const,
-        subtasks: [],
-        description: null,
-        isRoutine: false,
-        isRecurrenceInstance: false,
-        recurrence: null,
-        recurrenceParentId: null,
-        seriesId: null,
-        linked: false,
-        linkedGroupId: null,
-        detachedFromSeries: false,
-        inWaitingRoom: false,
-        waitingRoomCount: 0,
-        dueDate: null,
-        archivedAt: null,
-        archiveReason: null,
-        attachments: [],
-        createdAt: e.date,
-        updatedAt: e.date,
-      } as Task));
+        id: `cal-${e.id}`, title: e.title, date: e.date, time: e.time,
+        duration: e.duration || 30, completed: true, category: eventCategories[e.id],
+        priority: 0, originalPriority: 0, moveCount: 0, type: 'one-time', createdAt: e.date,
+      }));
+    const tasks = allTasks.filter(t => !t.inWaitingRoom && t.archiveReason !== 'deleted');
+    // Group containers and their children occupy the same time slot.
+    const groupsWithChildren = new Set(tasks.map(t => t.groupId).filter(Boolean));
+    return [...tasks.filter(t => !groupsWithChildren.has(t.id)), ...calendarAsTasks];
+  }, [allTasks, calendarEvents, completedEventIds, deletedEventIds, eventCategories]);
+}
 
-    const combinedTasks = [...allTasks, ...calendarAsTasks];
+export function useAnalyticsData(filters: AnalyticsFilters): AnalyticsData {
+  const combinedTasks = useAnalyticsTasks();
+  const categories = useLibraryStore(s => s.categories);
+  const { dateStr } = useCurrentTime();
 
-    const range = getDateRange(filters);
+  return useMemo(() => {
+    const range = getDateRange(filters, parseISO(dateStr));
     const prevRange = getPreviousPeriodRange(range.start, range.end);
 
     const tasks = filterTasks(combinedTasks, filters, range.start, range.end);
@@ -209,11 +192,16 @@ export function useAnalyticsData(filters: AnalyticsFilters): AnalyticsData {
 
     // Tag breakdown
     const tagMap = new Map<string, TagBreakdown>();
+    const labels = new Map(categories.map(c => [c.value, c.label]));
+    const labelFor = (tag: string) => tag.split('/').map((part, i, path) => {
+      const label = labels.get(path.slice(0, i + 1).join('/'));
+      return label?.split('/').pop()?.trim() || part;
+    }).join(' / ');
     tasks.forEach(t => {
       const tag = t.category || 'untagged';
       const existing = tagMap.get(tag) || {
         tag,
-        label: categories.find(c => c.value === tag)?.label || tag,
+        label: labelFor(tag),
         scheduledMinutes: 0, completedMinutes: 0, taskCount: 0, completedCount: 0,
       };
       existing.scheduledMinutes += t.duration || 30;
@@ -231,35 +219,19 @@ export function useAnalyticsData(filters: AnalyticsFilters): AnalyticsData {
     const prevDayBreakdown = buildDayBreakdown(prevTasks, prevRange.start, prevRange.end);
 
     // Heatmap (last 12 weeks)
-    const heatmapStart = subDays(range.end, 83);
+    const heatmapStart = startOfWeek(subDays(range.end, 77), { weekStartsOn: 1 });
+    const heatmapTasks = filterTasks(combinedTasks, filters, heatmapStart, range.end);
     const heatmapDays = eachDayOfInterval({ start: heatmapStart, end: range.end });
-    const firstMonday = heatmapDays.find(d => d.getDay() === 1) || heatmapStart;
-    const heatmap: HeatmapCell[] = heatmapDays
-      .filter(d => d >= firstMonday)
-      .map(d => {
-        const dateStr = format(d, 'yyyy-MM-dd');
-        const dayTasks = combinedTasks.filter(t => t.date === dateStr && t.archiveReason !== 'deleted');
-        return {
-          date: dateStr,
-          value: dayTasks.reduce((sum, t) => sum + (t.duration || 30), 0),
-          dayOfWeek: d.getDay() === 0 ? 6 : d.getDay() - 1,
-          weekIndex: Math.floor(differenceInDays(d, firstMonday) / 7),
-        };
-      });
-
-    const calcTotals = (ts: Task[]) => {
-      const scheduledMinutes = ts.reduce((s, t) => s + (t.duration || 30), 0);
-      const completedMinutes = ts.filter(t => t.completed).reduce((s, t) => s + (t.duration || 30), 0);
-      const taskCount = ts.length;
-      const completedCount = ts.filter(t => t.completed).length;
+    const heatmap: HeatmapCell[] = heatmapDays.map(d => {
+      const dateStr = format(d, 'yyyy-MM-dd');
+      const dayTasks = heatmapTasks.filter(t => t.date === dateStr);
       return {
-        scheduledMinutes,
-        completedMinutes,
-        taskCount,
-        completedCount,
-        completionRate: taskCount > 0 ? Math.round((completedCount / taskCount) * 100) : 0,
+        date: dateStr,
+        value: dayTasks.reduce((sum, t) => sum + (t.duration || 30), 0),
+        dayOfWeek: d.getDay() === 0 ? 6 : d.getDay() - 1,
+        weekIndex: Math.floor(differenceInDays(d, heatmapStart) / 7),
       };
-    };
+    });
 
     return {
       range,
@@ -270,9 +242,9 @@ export function useAnalyticsData(filters: AnalyticsFilters): AnalyticsData {
       dayBreakdown,
       prevDayBreakdown,
       heatmap,
-      totals: calcTotals(tasks),
-      prevTotals: calcTotals(prevTasks),
+      totals: taskTotals(tasks),
+      prevTotals: taskTotals(prevTasks),
       allTags,
     };
-  }, [allTasks, categories, filters, calendarEvents, completedEventIds, eventCategories]);
+  }, [combinedTasks, categories, filters, dateStr]);
 }

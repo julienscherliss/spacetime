@@ -149,7 +149,11 @@ export function AnalyticsFilterBar({ filters, onChange }: Props) {
                 ].map(toggle => (
                   <button
                     key={toggle.key}
-                    onClick={() => onChange({ [toggle.key]: !filters[toggle.key] })}
+                    onClick={() => onChange({
+                      [toggle.key]: !filters[toggle.key],
+                      ...(toggle.key === 'completedOnly' && { incompleteOnly: false }),
+                      ...(toggle.key === 'incompleteOnly' && { completedOnly: false }),
+                    })}
                     className={`px-2 py-0.5 rounded text-[9px] font-mono tracking-wide transition-all border ${
                       filters[toggle.key]
                         ? 'bg-foreground text-background border-foreground'

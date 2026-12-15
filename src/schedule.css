@@ -1,0 +1,151 @@
+/* Quiet, warm scheduling surface. Keep custom priority palettes outside the
+   minimal theme; all dimensions below leave timeline hit-testing in minutes. */
+.app-workspace {
+  --paper-rail: clamp(212px, 20vw, 340px);
+  --paper-inset: clamp(22px, 3.05vw, 72px);
+  --paper-font: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --paper-line: color-mix(in srgb, currentColor 12%, transparent);
+  --paper-now: #e85823;
+  --paper-fill: #faf9f6;
+  --paper-ink: #191917;
+  --paper-dim: #696965;
+  --ui-nav-h: 80px;
+  --background: 40 10% 90%;
+  --foreground: 60 4% 10%;
+  --muted-foreground: 50 3% 36%;
+  --border: 45 4% 77%;
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+}
+.dark .app-workspace {
+  --background: 48 3% 13%;
+  --foreground: 45 12% 93%;
+  --muted-foreground: 40 3% 72%;
+  --border: 45 3% 31%;
+  --paper-fill: #363634;
+  --paper-ink: #f6f5f1;
+  --paper-dim: #bcbcb7;
+  --paper-now: #ff744b;
+}
+.paper-nav, .paper-schedule, .rail-options, .paper-menu button {
+  font-family: var(--paper-font, "Helvetica Neue", Helvetica, Arial, sans-serif);
+  font-weight: 400;
+  letter-spacing: -.022em;
+}
+.paper-nav {
+  position:sticky; top:0; z-index:40; background:hsl(var(--background));
+  height:var(--ui-nav-h); display:grid; grid-template-columns:calc(var(--paper-rail) + 3.25rem) 1fr auto;
+  align-items:center; padding:0 var(--paper-inset); font-size:clamp(15px,1.15vw,19px);
+}
+.paper-brand, .paper-views, .paper-tools, .rail-date, .paper-formats {display:flex; align-items:center}
+.paper-brand {gap:10px; font-size:clamp(19px,1.4vw,23px); letter-spacing:-.045em}
+.paper-brand svg {flex:none}
+.paper-views {gap:clamp(24px,3.25vw,60px); padding-left:5px}
+.paper-tools {gap:14px}
+.paper-tools .paper-library-link {display:none}
+.paper-nav:not(:has(+ *)) .paper-library-link {display:block}
+.app-workspace:not(:has(.schedule-rail)) .paper-library-link {display:block}
+.paper-nav button, .rail-date button {min-height:40px; min-width:32px; position:relative; display:inline-flex; align-items:center; justify-content:center; letter-spacing:inherit}
+.paper-nav button:hover,.rail-date button:hover,.rail-open:hover,.rail-rest:hover {color:var(--paper-dim)}
+.paper-views [aria-current]::after {
+  content:''; background:currentColor; border-radius:50%; width:5px; height:5px;
+  position:absolute; bottom:-1px; left:calc(50% - 2.5px);
+}
+.paper-nav .sample-reset {font:11px 'JetBrains Mono',monospace; color:var(--paper-dim); margin-left:4px}
+.is-electron .paper-brand {padding-left:44px}
+.is-electron .paper-nav {-webkit-app-region:drag}
+.paper-menu button {font-size:14px; padding:9px 12px; border-radius:5px}
+.paper-formats {margin:6px 8px 10px; background:hsl(var(--muted)); padding:2px; border-radius:6px}
+.paper-formats button {flex:1; padding:7px 8px; font-size:13px}
+.paper-formats button[aria-pressed=true] {background:hsl(var(--card))}
+.rail-options {width:190px; padding:5px}
+.rail-options button {width:100%; text-align:left; padding:8px 12px; border-radius:4px; font-size:14px}
+.rail-options button:hover {background:hsl(var(--muted))}
+.paper-grid {min-width:0}
+.paper-weekday {
+  font-size:clamp(14px,1.15vw,20px); white-space:nowrap; flex:1 1 0%; text-align:center; padding:10px 0 24px;
+  letter-spacing:-.025em; color:var(--paper-ink);
+}
+.paper-weekday:hover {color:var(--paper-dim)}
+.paper-weekday[aria-current] span:before {
+  content:''; width:.49em; height:.49em; margin:0 .36em .09em 0; display:inline-block;
+  background:var(--paper-now); border-radius:50%;
+}
+.paper-grid [data-schedule-header] {border:0}
+.paper-grid .paper-column {border:0; background:transparent}
+.paper-grid .paper-hourline {border-color:var(--paper-line)}
+.paper-grid .paper-subline {visibility:hidden}
+.paper-grid [data-timeline-column]:hover .paper-subline {visibility:visible}
+.paper-grid .paper-hours {font-size:12px; letter-spacing:0; font-weight:400; color:var(--paper-dim); padding-right:15px}
+.paper-grid .paper-now > div {background:var(--paper-now)}
+.paper-grid .paper-now {z-index:24}
+.paper-grid [data-paper-task] {--ui-task-title:clamp(14px,1.1vw,19px)}
+.comfort .paper-grid [data-paper-task] {--ui-task-title:clamp(16px,1.2vw,21px)}
+.paper-grid .paper-title {font-family:var(--paper-font); font-weight:400; letter-spacing:-.026em}
+.paper-grid [data-paper-task=minimal] .paper-block {
+  background:var(--paper-fill)!important; border:0!important; box-shadow:none!important;
+  border-radius:5px; border-block-end:2px solid hsl(var(--background))!important;
+  color:var(--paper-ink);
+}
+.paper-grid [data-paper-task=minimal] .paper-title {color:inherit!important}
+.paper-grid [data-paper-task=minimal][data-current=true] .paper-block {
+  background:var(--paper-ink)!important; color:var(--paper-fill)
+}
+.paper-grid [data-completed=true] .paper-title {text-decoration:none; opacity:.68}
+.paper-grid [data-completed=true] .paper-title::after {content:'✓'; font-size:.74em}
+.paper-grid [data-priority="0"] .paper-priority {display:none}
+.paper-grid .paper-remaining {display:none}
+.paper-grid .paper-block:hover {outline:1px solid color-mix(in srgb,var(--paper-ink) 30%,transparent)}
+.paper-grid [data-calendar-event] {opacity:1!important}
+.paper-grid [data-calendar-event] > div {background:transparent!important; box-shadow:none!important; border:1px solid var(--paper-dim)!important; border-radius:4px}
+.paper-grid [data-calendar-event] .font-mono,.paper-grid [data-calendar-event] svg {font-family:var(--paper-font);color:var(--paper-ink)!important}
+.paper-all-day {display:grid;grid-auto-flow:row dense; gap:3px; padding:0 4px 14px 2px}
+.paper-all-day button {border:0!important;background-color:var(--paper-fill)!important; opacity:1!important; border-radius:4px}
+.paper-all-day button span {font:13px var(--paper-font)}
+@media(min-width:768px) {
+  .paper-schedule {display:grid; grid-template-columns:var(--paper-rail) minmax(0,1fr); align-items:start; padding:clamp(26px,5.6vh,80px) var(--paper-inset) 0}
+  .schedule-rail {
+    position:sticky; top:var(--ui-nav-h); padding:5px clamp(18px,3.6vw,68px) 30px 0;
+    max-height:calc(100dvh - var(--ui-nav-h)); overflow-y:auto; scrollbar-width:thin;
+  }
+  .schedule-rail h2 {font:400 clamp(32px,3.0vw,54px)/1.06 var(--paper-font); letter-spacing:-.055em}
+  .schedule-rail h2 span {display:block; color:color-mix(in srgb,var(--paper-ink) 47%,transparent); font-variant-numeric:tabular-nums}
+  .rail-date {gap:clamp(6px,1.05vw,20px); margin:clamp(16px,3vh,36px) 0 clamp(42px,8.4vh,112px) -9px; font-size:clamp(15px,1.1vw,18px)}
+  .rail-date button:last-child {color:var(--paper-dim); margin-left:auto}
+  .rail-library {margin-bottom:clamp(32px,6vh,84px)}
+  .rail-open {display:flex; width:100%; justify-content:space-between; align-items:center; font-size:clamp(18px,1.36vw,23px); letter-spacing:-.038em; margin-bottom:14px}
+  .rail-open span {font-size:14px; color:var(--paper-dim)}
+  .rail-item {display:flex; width:100%; text-align:left; align-items:center; justify-content:space-between; gap:12px; font-size:clamp(14px,1.11vw,18px); min-height:34px; letter-spacing:-.02em; cursor:grab; user-select:none; touch-action:none}
+  .rail-item:hover span:first-child {text-decoration:underline; text-underline-offset:4px}
+  .rail-item span+span,.rail-rest {color:var(--paper-dim); font:400 clamp(11px,.86vw,14px)/1.4 'JetBrains Mono',monospace}
+  .rail-rest {padding:9px 0}
+  .paper-schedule .paper-date, .paper-fit>div:has(>button[title^="Fit tasks"]) {display:none}
+  .paper-fit {position:absolute; right:0; top:-26px}
+  .paper-grid [data-schedule-header] {top:calc(var(--ui-nav-h) - 1px)}
+  .paper-day .paper-grid {padding-top:11px}
+  .paper-day .paper-grid [data-schedule-header] {padding-bottom:8px}
+  .paper-day .paper-grid .paper-title {font-size:17px!important}
+  .app-workspace[data-library-sidebar-open=true] .schedule-rail {display:none}
+  .app-workspace[data-library-sidebar-open=true] .paper-schedule {grid-template-columns:1fr}
+  .app-workspace[data-library-sidebar-open=true] .paper-date {display:flex}
+  .app-workspace[data-library-sidebar-open=true] .paper-library-link {display:inline-flex}
+}
+@media (min-width:768px) and (max-width:1090px) {
+  .app-workspace {--paper-rail:180px; --paper-inset:18px}
+  .paper-views {gap:22px}
+  .schedule-rail {padding-right:12px}
+  .schedule-rail h2 {font-size:30px}
+  .paper-grid [data-paper-task] {--ui-task-title:12px; --ui-space-md:4px}
+  .paper-brand .sample-reset {display:none}
+  .is-electron .paper-brand {padding-left:12px}
+}
+@media(max-width:767px) {
+  .app-workspace {--ui-nav-h:48px}
+  .paper-grid [data-schedule-header] {top:env(safe-area-inset-top)}
+  .paper-weekday {padding:7px 0 16px; font-size:14px}
+  .paper-grid .paper-hours {font-size:10px; padding-right:4px}
+  .paper-grid [data-paper-task] {--ui-task-title:12px; --ui-space-md:5px}
+  .paper-date h2 {font:400 19px/1.1 var(--paper-font); letter-spacing:-.04em}
+  .paper-date button {border:0; color:var(--paper-ink); font:13px var(--paper-font); letter-spacing:0; min-height:38px}
+  .schedule-rail {display:none}
+}

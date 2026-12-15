@@ -1,10 +1,10 @@
 import { create } from 'zustand';
-import type { FocusEntryPanel } from '@/lib/appEntryDestination';
+import { eligibleTodayTasks, getAppClock, type FocusEntryPanel } from '@/lib/appEntryDestination';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { accountCacheStorage } from '@/lib/ownedDeviceCache';
 import { getWeekBounds } from '@/hooks/useCurrentTime';
 import type { Subtask } from '@/components/SubtaskList';
-import { useTimezoneStore } from '@/store/timezoneStore';
+import { getTodayInTz, useTimezoneStore } from '@/store/timezoneStore';
 import { cancelNotificationsForTask } from '@/utils/notificationService';
 import { cancelWebNotificationsForTask } from '@/utils/webNotificationService';
 import { playUISound } from '@/utils/soundEngine';
@@ -145,7 +145,7 @@ interface TaskState {
   updateTask: (id: string, updates: Partial<Task>) => void;
   updateFutureInstances: (taskId: string, fromDate: string, updates: Partial<Task>) => void;
   updateLinkedSeries: (taskId: string, updates: Partial<Task>) => void;
-  completeTask: (id: string) => void;
+  completeTask: (id: string, elapsedMinutes?: number) => void;
   uncompleteTask: (id: string) => void;
   deleteTask: (id: string) => void;
   archiveTask: (id: string, reason: 'completed' | 'deleted') => void;
@@ -273,6 +273,30 @@ function sortTasksBySeriesOrder(tasks: Task[]): Task[] {
   });
 }
 
+function todayInApp() {
+  return getTodayInTz(useTimezoneStore.getState().timezone);
+}
+
+function focusQueue(state: TaskState) {
+  return eligibleTodayTasks(state.tasks, todayInApp(), state.routinesEnabled)
+    .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+}
+
+/** Convert a scheduled wall time to an instant before adding elapsed grace hours. */
+function scheduledStartMs(date: string, time: string, timezone: string) {
+  const wall = Date.parse(date) + timeToMinutes(time) * 60_000;
+  if (!Number.isFinite(wall)) return NaN;
+  const offsetAt = (ms: number) => {
+    const clock = getAppClock(new Date(ms), timezone);
+    return Date.parse(clock.date) + clock.minutes * 60_000 - ms;
+  };
+  // Start from the pre-transition offset. Prefer the first repeated hour
+  // in autumn and advance skipped times through the spring gap.
+  const first = wall - offsetAt(wall - 86_400_000);
+  const corrected = wall - offsetAt(first);
+  return corrected === first || corrected + offsetAt(corrected) !== wall ? first : corrected;
+}
+
 function computeEffectivePriority(task: Task, today: string): Priority {
   const mobilityMode = useTimezoneStore.getState().mobilityMode;
   // Only Elite mode auto-escalates priority based on due dates.
@@ -370,26 +394,23 @@ function normalizeAllTasks(tasks: Task[]): Task[] {
 }
 
 function addDays(dateStr: string, n: number): string {
-  const d = new Date(dateStr + 'T12:00:00');
-  d.setDate(d.getDate() + n);
+  const d = new Date(dateStr);
+  d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().split('T')[0];
 }
 
 function addMonths(dateStr: string, n: number, dayOfMonth: number): string {
-  const d = new Date(dateStr + 'T12:00:00');
-  d.setMonth(d.getMonth() + n);
-  const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-  d.setDate(Math.min(dayOfMonth, lastDay));
-  return d.toISOString().split('T')[0];
+  const d = new Date(dateStr);
+  d.setUTCMonth(d.getUTCMonth() + n + 1, 0);
+  d.setUTCDate(Math.min(dayOfMonth, d.getUTCDate()));
+  return d.toISOString().slice(0, 10);
 }
 
 function addYears(dateStr: string, n: number, month: number, dayOfMonth: number): string {
-  const d = new Date(dateStr + 'T12:00:00');
-  d.setFullYear(d.getFullYear() + n);
-  d.setMonth(month);
-  const lastDay = new Date(d.getFullYear(), month + 1, 0).getDate();
-  d.setDate(Math.min(dayOfMonth, lastDay));
-  return d.toISOString().split('T')[0];
+  const d = new Date(dateStr);
+  d.setUTCFullYear(d.getUTCFullYear() + n, month + 1, 0);
+  d.setUTCDate(Math.min(dayOfMonth, d.getUTCDate()));
+  return d.toISOString().slice(0, 10);
 }
 
 function getDayOfWeek(dateStr: string): number {
@@ -678,7 +699,7 @@ export const useTaskStore = create<TaskState>()(
                 merged.type = t.type === 'group' ? 'group' : deriveType(merged.recurrence);
               }
               if (mobilityMode === 'elite' && 'priority' in updates && updates.priority !== undefined) {
-                const today = new Date().toISOString().split('T')[0];
+                const today = todayInApp();
                 const effectiveMin = computeEffectivePriority(t, today);
                 if ((updates.priority as number) < effectiveMin) {
                   merged.priority = effectiveMin;
@@ -743,7 +764,7 @@ export const useTaskStore = create<TaskState>()(
         }));
       },
 
-      completeTask: (id) => {
+      completeTask: (id, elapsedMinutes) => {
         // If this task is a child of a Group, route through completeChild so the
         // parent Group cascades to "complete" once every child is done.
         const target = get().tasks.find((t) => t.id === id);
@@ -755,7 +776,11 @@ export const useTaskStore = create<TaskState>()(
         playUISound('tapeClick');
         set((s) => ({
           tasks: s.tasks.map((t) =>
-            t.id === id ? { ...t, completed: true, inWaitingRoom: false, archivedAt: now, archiveReason: 'completed' as const } : t
+            t.id === id ? {
+              ...t,
+              ...(elapsedMinutes && elapsedMinutes > 0 && Number.isFinite(elapsedMinutes) ? { duration: elapsedMinutes } : {}),
+              completed: true, inWaitingRoom: false, archivedAt: now, archiveReason: 'completed' as const,
+            } : t
           ),
           editingTaskId: s.editingTaskId === id ? null : s.editingTaskId,
         }));
@@ -763,7 +788,7 @@ export const useTaskStore = create<TaskState>()(
         cancelWebNotificationsForTask(id);
         logAudit({ action: 'task.completed', objectType: 'task', objectId: id });
         const state = get();
-        const today = new Date().toISOString().split('T')[0];
+        const today = todayInApp();
         const todayTasks = state.tasks.filter((t) => t.date === today && !t.archivedAt);
         const allDone = todayTasks.length > 0 && todayTasks.every((t) => t.completed);
         if (allDone) {
@@ -874,7 +899,7 @@ export const useTaskStore = create<TaskState>()(
         if (mobilityMode === 'disabled') {
           return { allowed: true };
         }
-        const today = new Date().toISOString().split('T')[0];
+        const today = todayInApp();
         const pri = computeEffectivePriority(task, today);
         // Moving a task EARLIER (closer to now / sooner in the day) is never
         // treated as a delay — locked / fixed / semi prompts only apply when
@@ -914,61 +939,9 @@ export const useTaskStore = create<TaskState>()(
       },
 
       moveTask: (id, newDate, newTime, duration) => {
-        const task = get().tasks.find((t) => t.id === id);
-        if (!task) return { blocked: false };
-
-        const validation = get().canMoveTask(id, newDate, newTime);
-        if (!validation.allowed) {
-          return { blocked: true };
-        }
-
-        // Resolve overlap at destination
-        let finalTime = newTime ?? task.time;
-        if (finalTime) {
-          const slots = getOccupiedSlots(get().tasks, newDate, id, get().routinesEnabled);
-          const { startMin: resolved, blocked } = findValidPosition(timeToMinutes(finalTime), duration ?? task.duration ?? 30, slots);
-          if (blocked) return { blocked: true };
-          finalTime = minutesToTime(resolved);
-        }
-
-        const crossDay = task.date !== newDate;
-        const mobilityMode = useTimezoneStore.getState().mobilityMode;
-        const newPriority = (crossDay && mobilityMode !== 'disabled')
-          ? Math.min(3, task.priority + 1) as Priority
-          : task.priority;
-        const targetIds = getLinkedScheduleTargetIds(get().tasks, task);
-
-        set((s) => ({
-          tasks: s.tasks.map((t) => {
-            if (t.id === id) {
-              return enforceRecurringLinkInvariant({
-                ...t,
-                originalDate: (t.recurrence || t.isRecurrenceInstance) && !t.detachedFromSeries
-                  ? t.originalDate || t.date : t.originalDate,
-                date: newDate,
-                time: finalTime ?? t.time,
-                ...(duration !== undefined ? { duration } : {}),
-                priority: newPriority,
-                moveCount: crossDay ? t.moveCount + 1 : t.moveCount,
-                inWaitingRoom: false,
-              });
-            }
-
-            if (targetIds.has(t.id)) {
-              return enforceRecurringLinkInvariant({
-                ...t,
-                time: finalTime ?? t.time,
-              });
-            }
-
-            return t;
-          }),
-        }));
-        Array.from(targetIds).forEach((taskId) => {
-          void cancelNotificationsForTask(taskId);
-        cancelWebNotificationsForTask(taskId);
-        });
-        return { blocked: false };
+        if (!get().tasks.some(t => t.id === id)) return { blocked: false };
+        if (!get().canMoveTask(id, newDate, newTime).allowed) return { blocked: true };
+        return get().forceMoveTask(id, newDate, newTime, duration);
       },
 
       forceMoveTask: (id, newDate, newTime, duration) => {
@@ -984,10 +957,10 @@ export const useTaskStore = create<TaskState>()(
           finalTime = minutesToTime(resolved);
         }
 
-        const crossDay = task.date !== newDate;
+        const delayed = newDate > task.date;
         const mobilityMode = useTimezoneStore.getState().mobilityMode;
-        // Reflection-confirmed move still escalates priority (same rule as moveTask).
-        const newPriority = (crossDay && mobilityMode !== 'disabled')
+        // Only postponing to a later day counts as a push, including after reflection.
+        const newPriority = (delayed && mobilityMode !== 'disabled')
           ? Math.min(3, task.priority + 1) as Priority
           : task.priority;
         const targetIds = getLinkedScheduleTargetIds(get().tasks, task);
@@ -1003,7 +976,7 @@ export const useTaskStore = create<TaskState>()(
                 time: finalTime ?? t.time,
                 ...(duration !== undefined ? { duration } : {}),
                 priority: newPriority,
-                moveCount: crossDay ? t.moveCount + 1 : t.moveCount,
+                moveCount: delayed ? t.moveCount + 1 : t.moveCount,
                 inWaitingRoom: false,
               });
             }
@@ -1089,10 +1062,7 @@ export const useTaskStore = create<TaskState>()(
 
       skipFocusTask: () => {
         const state = get();
-        const todayTasks = state.tasks
-          .filter((t) => !t.completed && !t.inWaitingRoom && t.date === new Date().toISOString().split('T')[0] &&
-            !(!state.routinesEnabled && t.isRoutine !== false && t.type === 'recurring'))
-          .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+        const todayTasks = focusQueue(state);
         const currentIdx = todayTasks.findIndex((t) => t.id === state.focusTaskId);
         const nextTask = todayTasks[currentIdx + 1] || todayTasks[0];
         set({ focusTaskId: nextTask?.id || null });
@@ -1103,7 +1073,7 @@ export const useTaskStore = create<TaskState>()(
 
       getTasksForDate: (date) => {
         const state = get();
-        const today = new Date().toISOString().split('T')[0];
+        const today = todayInApp();
         return state.tasks
           .filter((t) => t.date === date && !t.completed && !t.inWaitingRoom && !t.archivedAt &&
             !t.groupId && // hide Group children from main timeline — they live inside the Group block
@@ -1116,32 +1086,19 @@ export const useTaskStore = create<TaskState>()(
 
       getCurrentFocusTask: () => {
         const state = get();
-        const isRoutineAllowed = (t: Task) => !(!state.routinesEnabled && t.isRoutine !== false && t.type === 'recurring');
-
-        if (state.focusTaskId) {
-          const task = state.tasks.find((t) => t.id === state.focusTaskId && !t.completed && !t.inWaitingRoom && isRoutineAllowed(t));
-          if (task) return task;
-        }
-        const today = new Date().toISOString().split('T')[0];
-        return state.tasks
-          .filter((t) => !t.completed && !t.inWaitingRoom && t.date === today && isRoutineAllowed(t))
-          .sort((a, b) => (a.time || '').localeCompare(b.time || ''))[0];
+        const todayTasks = focusQueue(state);
+        return todayTasks.find(t => t.id === state.focusTaskId) ?? todayTasks[0];
       },
 
       getNextTask: (currentId) => {
-        const state = get();
-        const today = new Date().toISOString().split('T')[0];
-        const todayTasks = state.tasks
-          .filter((t) => !t.completed && !t.inWaitingRoom && t.date === today &&
-            !(!state.routinesEnabled && t.isRoutine !== false && t.type === 'recurring'))
-          .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+        const todayTasks = focusQueue(get());
         const idx = todayTasks.findIndex((t) => t.id === currentId);
         return todayTasks[idx + 1];
       },
 
       getDailyStats: () => {
-        const today = new Date().toISOString().split('T')[0];
-        const todayTasks = get().tasks.filter((t) => t.date === today);
+        const today = todayInApp();
+        const todayTasks = get().tasks.filter((t) => t.date === today && t.archiveReason !== 'deleted');
         return {
           completed: todayTasks.filter((t) => t.completed).length,
           total: todayTasks.length,
@@ -1154,7 +1111,8 @@ export const useTaskStore = create<TaskState>()(
       moveOverdueToWaitingRoom: () => {
         const now = new Date();
         const nowMs = now.getTime();
-        const todayStr = now.toISOString().split('T')[0];
+        const timezone = useTimezoneStore.getState().timezone;
+        const todayStr = getAppClock(now, timezone).date;
 
         set((s) => {
           const tasksById = new Map(s.tasks.map((task) => [task.id, task]));
@@ -1189,10 +1147,7 @@ export const useTaskStore = create<TaskState>()(
             // Don't sweep future tasks
             if (t.date > todayStr) return t;
 
-            const [h, m] = t.time.split(':').map(Number);
-            const start = new Date(`${t.date}T00:00:00`);
-            start.setHours(h, m, 0, 0);
-            const end = start.getTime() + (t.duration || 30) * 60_000;
+            const end = scheduledStartMs(t.date, t.time, timezone) + (t.duration || 30) * 60_000;
             const gracePeriodMs = isRoutineTask
               ? 24 * 60 * 60 * 1000 // routines: 24h then auto-delete
               : 12 * 60 * 60 * 1000; // others: 12h then limbo
@@ -1708,8 +1663,7 @@ export const useTaskStore = create<TaskState>()(
         const state = get();
         const group = state.tasks.find((t) => t.id === groupId);
         if (!group) return undefined;
-        const nowMin = atDate.getHours() * 60 + atDate.getMinutes();
-        const todayStr = atDate.toISOString().split('T')[0];
+        const { minutes: nowMin, date: todayStr } = getAppClock(atDate, useTimezoneStore.getState().timezone);
         if (group.date !== todayStr) return undefined;
 
         const children = state.getGroupChildren(groupId).filter((c) => !c.completed);

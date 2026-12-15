@@ -1,3 +1,4 @@
+import { ScheduleRail } from './ScheduleRail';
 import { getScheduleTopOffset, getScheduleViewportHeight } from '@/lib/scheduleViewport';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTrackpadSwipe } from '@/hooks/useTrackpadSwipe';
@@ -321,14 +322,18 @@ export function DayView() {
   return (
     <div
       ref={dayContainerRef}
-      className="max-w-3xl mx-auto px-3 sm:px-4"
+      className="paper-schedule paper-day mx-auto px-3 sm:px-4"
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
     >
+      {!isMobile && <ScheduleRail start={selectedDate}
+        previous={() => setSelectedDate(d => addDaysToDate(d, -1))}
+        next={() => setSelectedDate(d => addDaysToDate(d, 1))} today={goToToday}/>}
+      <div className="paper-grid">
       {/* Sticky header: title + controls pinned together */}
       <div data-schedule-header className="sticky top-[env(safe-area-inset-top)] sm:top-12 z-30 bg-background border-b border-border/30">
-        <div className="py-3 flex items-center justify-between gap-2">
+        <div className="paper-date py-3 flex items-center justify-between gap-2">
           <h2 className="text-base sm:text-lg font-display font-bold text-foreground tracking-tight truncate">
             {new Date(selectedDate + 'T12:00:00').toLocaleDateString('en-US', {
               weekday: 'long',
@@ -360,7 +365,7 @@ export function DayView() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="paper-fit flex items-center gap-1">
           {showListReturn && (
             <button
               onClick={() => {
@@ -426,6 +431,7 @@ export function DayView() {
         />
       </div>
 
+      </div>
       {dayTasks.length === 0 && !showFirstTimeHelper && (
         <div className="text-center py-20">
           <p className="text-muted-foreground/30 font-mono text-sm tracking-wider">NO TASKS</p>

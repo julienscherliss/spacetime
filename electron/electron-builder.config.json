@@ -35,5 +35,6 @@
     "gatekeeperAssess": false,
     "artifactName": "Spacetime-${version}-${arch}.${ext}"
   },
+  "afterPack": "scripts/task-titles.js",
   "afterSign": "scripts/notarize.js"
 }
