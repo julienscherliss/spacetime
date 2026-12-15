@@ -2,6 +2,7 @@ import { rowToTask } from '@/lib/taskRow';
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useTaskStore, Task } from '@/store/taskStore';
+import { withoutHistory, clearHistory } from '@/lib/undoHistory';
 import { useLibraryStore, LibraryTask, CategoryDef } from '@/store/libraryStore';
 import { useGoalsStore } from '@/store/goalsStore';
 import { useReflectionStore } from '@/store/reflectionStore';
@@ -412,8 +413,11 @@ function clearAllUserState(): boolean {
   try { if (!ownedCacheEnabled) preserveDeviceCache(localStorage, 'session-change'); }
   catch { blockRecovery(); return false; }
   if (ownedCacheEnabled) closeOwnedCache();
-  useTaskStore.setState({ tasks: [], editingTaskId: null, focusTaskId: null, focusEntryPanel: null });
-  useLibraryStore.setState({ items: [], categories: [], hideFutureTasks: false });
+  withoutHistory(() => {
+    useTaskStore.setState({ tasks: [], editingTaskId: null, focusTaskId: null, focusEntryPanel: null });
+    useLibraryStore.setState({ items: [], categories: [], hideFutureTasks: false });
+  });
+  clearHistory();
   useGoalsStore.setState({ goals: [], lastCelebrated: {} });
   useReflectionStore.setState({ daily: {}, reasonFreq: {}, customReasons: [], recentTips: [], activePrompt: null });
   useCalendarStore.setState({ completedEventIds: [], deletedEventIds: [], eventCategories: {}, editingEventId: null });
@@ -823,7 +827,9 @@ export async function loadFromDB(
 
     if (!options.skipTasks) {
       const tasks = canRestore && dirtyTasks ? cachedTasks : remoteTasks;
-      useTaskStore.setState({ tasks });
+      // Server state is not an undoable change, and earlier steps may no longer apply.
+      withoutHistory(() => useTaskStore.setState({ tasks }));
+      clearHistory();
       lastSyncedTaskSnapshot = snapshotTasks(remoteTasks);
       pendingTaskSelfEchoIds.clear();
       syncLog('lastSyncedTaskSnapshot reset after load', {
@@ -835,13 +841,14 @@ export async function loadFromDB(
     if (!options.skipLibrary || !options.skipCategories) {
       // The store persists items and categories together. Restore both in one
       // write so an interruption cannot persist items with cleared categories.
-      useLibraryStore.setState({
+      clearHistory();
+      withoutHistory(() => useLibraryStore.setState({
         // Restore only these view preferences from the verified owner's cache;
         // never rehydrate stale library content over the freshly loaded rows.
         ...(options.restart && !options.skipLibrary ? { showDetails: cachedLibrary?.showDetails === true, hideFutureTasks: cachedLibrary?.hideFutureTasks === true } : {}),
         ...(!options.skipLibrary ? { items: canRestore && dirtyLibrary ? cachedLibrary.items : remoteItems } : {}),
         ...(!options.skipCategories ? { categories: canRestore && dirtyCategories ? cachedLibrary.categories : remoteCategories } : {}),
-      });
+      }));
       if (!options.skipLibrary) lastSyncedLibSnapshot = snapshotLib(remoteItems);
       if (!options.skipCategories) lastSyncedCatSnapshot = snapshotCats(remoteCategories);
     }

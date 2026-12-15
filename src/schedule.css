@@ -126,7 +126,7 @@
   .rail-item span+span,.rail-rest {color:var(--paper-dim); font:400 clamp(11px,.86vw,14px)/1.4 'JetBrains Mono',monospace}
   /* Duration doubles as the due signal: orange when overdue, ink when due within three days. */
   .rail-item[data-due=soon] span+span {color:var(--paper-ink)}
-  .rail-item[data-due=overdue] span+span {color:var(--paper-now)}
+  .rail-item[data-due=overdue] span+span {color:var(--paper-now); animation:paper-overdue 2.8s ease-in-out infinite}
   .rail-rest {padding:9px 0}
   .paper-schedule .paper-date, .paper-fit>div:has(>button[title^="Fit tasks"]) {display:none}
   .paper-fit {position:absolute; right:0; top:-26px}
@@ -467,3 +467,6 @@ button.paper-meta[data-active=true] { text-decoration: underline; text-decoratio
   .paper-panel-grid.is-four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) { .paper-panel * { transition: none !important; } }
+/* A slow breath for overdue durations: noticeable at a glance, never flashing. */
+@keyframes paper-overdue { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .rail-item[data-due=overdue] span+span { animation: none; } }

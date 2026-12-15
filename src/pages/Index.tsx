@@ -43,6 +43,7 @@ import { useLiveActivities } from '@/hooks/useLiveActivities';
 import { TutorialRoot } from '@/tutorial/TutorialRoot';
 import { useTutorialStore } from '@/tutorial/tutorialStore';
 import { FeedbackModal } from '@/components/FeedbackModal';
+import { installUndoShortcuts } from '@/lib/undoHistory';
 
 const Index = () => {
   const { viewMode, daySubMode, weekSubMode, routinesEnabled, moveOverdueToWaitingRoom } = useTaskStore();
@@ -64,6 +65,8 @@ const Index = () => {
 
   // Handle Google Calendar OAuth callback. The connection is now keyed to the
   // signed-in user, so we no longer need to copy `state` into localStorage.
+  useEffect(() => installUndoShortcuts(), []);
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('code');

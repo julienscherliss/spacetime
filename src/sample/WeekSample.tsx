@@ -13,6 +13,7 @@ import { useBillingStore } from '@/store/billingStore';
 import { initColorScheme } from '@/store/colorSchemeStore';
 import { LibraryDueDatePrompt } from '@/components/LibraryDueDatePrompt';
 import Index from '@/pages/Index';
+import { clearHistory } from '@/lib/undoHistory';
 
 const plan: [number, number, number, string, string][] = [
   [7, 10, 60, 'Film studies', 'school'], [7, 14, 120, 'Edit selects', 'film'],
@@ -38,6 +39,8 @@ useLibraryStore.setState({
     dueDate: null, subtasks:[], createdAt: new Date(Date.now() - i * 1000).toISOString(),
   })),
 });
+// The sample's starting week is not an undoable change.
+clearHistory();
 initColorScheme();
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={new QueryClient()}><BrowserRouter><TooltipProvider>
