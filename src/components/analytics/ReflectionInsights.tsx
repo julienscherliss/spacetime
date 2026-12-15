@@ -66,7 +66,7 @@ export function ReflectionInsights({ range }: Props) {
   if (data.totalMoves === 0) {
     return (
       <div className="text-[10px] font-mono text-muted-foreground/40 tracking-wide py-3">
-        NO CONSTRAINT-VIOLATING MOVES IN THIS PERIOD.
+        No constraint-violating moves in this period.
       </div>
     );
   }
@@ -79,13 +79,13 @@ export function ReflectionInsights({ range }: Props) {
       <div className="grid grid-cols-2 gap-2">
         <div className="border border-border/30 rounded p-2">
           <div className="text-[8px] font-mono text-muted-foreground/50 tracking-[0.15em] mb-1">
-            OVERRIDES
+            Overrides
           </div>
           <div className="font-display text-xl font-bold text-foreground">{data.totalMoves}</div>
         </div>
         <div className="border border-border/30 rounded p-2">
           <div className="text-[8px] font-mono text-muted-foreground/50 tracking-[0.15em] mb-1">
-            TASKS AFFECTED
+            Tasks affected
           </div>
           <div className="font-display text-xl font-bold text-foreground">{data.uniqueTasks}</div>
         </div>
@@ -95,7 +95,7 @@ export function ReflectionInsights({ range }: Props) {
       {data.topReasons.length > 0 && (
         <div>
           <div className="text-[8px] font-mono text-muted-foreground/50 tracking-[0.15em] mb-2">
-            TOP REASONS
+            Top reasons
           </div>
           <div className="space-y-1.5">
             {data.topReasons.map(([reasonId, count]) => {
@@ -123,7 +123,7 @@ export function ReflectionInsights({ range }: Props) {
       {data.topTasks.length > 0 && (
         <div>
           <div className="text-[8px] font-mono text-muted-foreground/50 tracking-[0.15em] mb-2">
-            MOST-MOVED IMMOBILE TASKS
+            Most-moved fixed tasks
           </div>
           <div className="space-y-1.5">
             {data.topTasks.map((t) => {
@@ -137,7 +137,7 @@ export function ReflectionInsights({ range }: Props) {
                     <div className="text-[11px] font-mono text-foreground truncate">{t.title}</div>
                     {topReason && (
                       <div className="text-[9px] font-mono text-muted-foreground/50 truncate">
-                        ▸ {formatReasonLabel(topReason[0]).toUpperCase()}
+                        {formatReasonLabel(topReason[0])}
                       </div>
                     )}
                   </div>

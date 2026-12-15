@@ -52,7 +52,7 @@ function getSubtags(data: TagBreakdown[], parent: string): TagBreakdown[] {
         existing.taskCount += item.taskCount;
         existing.completedCount += item.completedCount;
       } else {
-        childMap.set(key, { ...item, tag: key, label: 'uncategorized' });
+        childMap.set(key, { ...item, tag: key, label: 'Uncategorized' });
       }
       return;
     }
@@ -142,7 +142,7 @@ function BarRow({ item, dataType, maxValue, index, hasSubs, expanded, onToggle, 
             onClick={() => onTagClick?.(item.tag)}
             className={`text-[10px] font-mono tracking-wide truncate hover:text-primary transition-colors ${isDirect ? 'text-muted-foreground/70 italic' : 'text-foreground/80'}`}
           >
-            {item.label.toUpperCase()}
+            {item.label}
           </button>
         </div>
         <span className="text-[10px] font-mono text-foreground/75 tabular-nums ml-2 shrink-0">
@@ -167,7 +167,7 @@ export function TagAllocationChart({ data, dataType, onTagClick }: Props) {
   if (data.length === 0) {
     return (
       <div className="flex items-center justify-center h-32 text-[10px] font-mono text-muted-foreground/40 tracking-widest">
-        NO DATA
+        No data
       </div>
     );
   }

@@ -5,20 +5,20 @@ import { useLibraryStore } from '@/store/libraryStore';
 import type { AnalyticsFilters, TimeRange, DataType } from '@/hooks/useAnalyticsData';
 
 const timeRanges: { value: TimeRange; label: string }[] = [
-  { value: 'today', label: 'TODAY' },
-  { value: 'yesterday', label: 'YESTERDAY' },
-  { value: 'this-week', label: 'THIS WEEK' },
-  { value: 'last-week', label: 'LAST WEEK' },
-  { value: 'this-month', label: 'THIS MONTH' },
-  { value: 'last-month', label: 'LAST MONTH' },
-  { value: 'all-time', label: 'ALL TIME' },
+  { value: 'today', label: 'Today' },
+  { value: 'yesterday', label: 'Yesterday' },
+  { value: 'this-week', label: 'This week' },
+  { value: 'last-week', label: 'Last week' },
+  { value: 'this-month', label: 'This month' },
+  { value: 'last-month', label: 'Last month' },
+  { value: 'all-time', label: 'All time' },
 ];
 
 const dataTypes: { value: DataType; label: string }[] = [
-  { value: 'scheduled-time', label: 'SCHEDULED' },
-  { value: 'completed-time', label: 'COMPLETED' },
-  { value: 'task-count', label: 'TASKS' },
-  { value: 'completion-rate', label: 'RATE' },
+  { value: 'scheduled-time', label: 'Scheduled' },
+  { value: 'completed-time', label: 'Completed' },
+  { value: 'task-count', label: 'Tasks' },
+  { value: 'completion-rate', label: 'Rate' },
 ];
 
 interface Props {
@@ -47,11 +47,8 @@ export function AnalyticsFilterBar({ filters, onChange }: Props) {
           <button
             key={tr.value}
             onClick={() => onChange({ timeRange: tr.value })}
-            className={`shrink-0 px-2.5 py-1.5 rounded text-[10px] font-mono tracking-wider transition-all border ${
-              filters.timeRange === tr.value
-                ? 'bg-foreground text-background border-foreground'
-                : 'bg-transparent text-muted-foreground border-border/50 hover:border-foreground/30 hover:text-foreground/70'
-            }`}
+            aria-pressed={filters.timeRange === tr.value}
+            className="paper-tabtext shrink-0"
           >
             {tr.label}
           </button>
@@ -61,16 +58,13 @@ export function AnalyticsFilterBar({ filters, onChange }: Props) {
       {/* Secondary row: data type + expand */}
       <div className="flex items-center gap-3 overflow-x-auto scrollbar-none -mx-1 px-1">
         <div className="flex items-center gap-1">
-          <span className="text-[9px] font-mono text-muted-foreground/50 tracking-widest mr-1">SHOW</span>
+          <span className="text-[9px] font-mono text-muted-foreground/50 tracking-widest mr-1">Show</span>
           {dataTypes.map(dt => (
             <button
               key={dt.value}
               onClick={() => onChange({ dataType: dt.value })}
-              className={`px-2 py-1 rounded text-[9px] font-mono tracking-wider transition-all ${
-                filters.dataType === dt.value
-                  ? 'bg-primary/10 text-primary border border-primary/20'
-                  : 'text-muted-foreground/50 hover:text-foreground/60'
-              }`}
+              aria-pressed={filters.dataType === dt.value}
+              className="paper-tabtext is-small"
             >
               {dt.label}
             </button>
@@ -88,7 +82,7 @@ export function AnalyticsFilterBar({ filters, onChange }: Props) {
           }`}
         >
           <SlidersHorizontal size={11} />
-          FILTERS
+          Filters
           {activeFilterCount > 0 && (
             <span className="ml-0.5 min-w-[14px] h-[14px] rounded-full bg-primary text-primary-foreground text-[8px] flex items-center justify-center">
               {activeFilterCount}
@@ -112,7 +106,7 @@ export function AnalyticsFilterBar({ filters, onChange }: Props) {
               {/* Tags */}
               {categories.length > 0 && (
                 <div>
-                  <span className="text-[9px] font-mono text-muted-foreground/50 tracking-widest block mb-1.5">TAGS</span>
+                  <span className="text-[9px] font-mono text-muted-foreground/50 tracking-widest block mb-1.5">Tags</span>
                   <div className="flex flex-wrap gap-1">
                     {categories.map(cat => {
                       const active = filters.tags.includes(cat.value);
@@ -142,10 +136,10 @@ export function AnalyticsFilterBar({ filters, onChange }: Props) {
               {/* Toggles row */}
               <div className="flex flex-wrap gap-1.5">
                 {[
-                  { key: 'completedOnly' as const, label: 'COMPLETED' },
-                  { key: 'incompleteOnly' as const, label: 'INCOMPLETE' },
-                  { key: 'routinesOnly' as const, label: 'ROUTINES' },
-                  { key: 'recurringOnly' as const, label: 'RECURRING' },
+                  { key: 'completedOnly' as const, label: 'Completed' },
+                  { key: 'incompleteOnly' as const, label: 'Incomplete' },
+                  { key: 'routinesOnly' as const, label: 'Routines' },
+                  { key: 'recurringOnly' as const, label: 'Recurring' },
                 ].map(toggle => (
                   <button
                     key={toggle.key}
@@ -167,12 +161,12 @@ export function AnalyticsFilterBar({ filters, onChange }: Props) {
 
               {/* Compare mode */}
               <div>
-                <span className="text-[9px] font-mono text-muted-foreground/50 tracking-widest block mb-1.5">COMPARE</span>
+                <span className="text-[9px] font-mono text-muted-foreground/50 tracking-widest block mb-1.5">Compare</span>
                 <div className="flex gap-1">
                   {[
-                    { value: 'none' as const, label: 'OFF' },
-                    { value: 'previous-period' as const, label: 'PREV PERIOD' },
-                    { value: 'planned-vs-completed' as const, label: 'PLAN VS DONE' },
+                    { value: 'none' as const, label: 'Off' },
+                    { value: 'previous-period' as const, label: 'Previous period' },
+                    { value: 'planned-vs-completed' as const, label: 'Plan vs done' },
                   ].map(cm => (
                     <button
                       key={cm.value}
@@ -202,7 +196,7 @@ export function AnalyticsFilterBar({ filters, onChange }: Props) {
                   })}
                   className="flex items-center gap-1 text-[9px] font-mono text-destructive/70 hover:text-destructive tracking-wide"
                 >
-                  <X size={10} /> CLEAR FILTERS
+                  <X size={10} /> Clear filters
                 </button>
               )}
             </div>

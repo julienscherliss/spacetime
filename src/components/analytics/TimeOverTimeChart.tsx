@@ -14,7 +14,7 @@ export function TimeOverTimeChart({ data, prevData, dataType, compareMode }: Pro
   if (data.length === 0) {
     return (
       <div className="flex items-center justify-center h-32 text-[10px] font-mono text-muted-foreground/40 tracking-widest">
-        NO DATA
+        No data
       </div>
     );
   }
@@ -148,11 +148,11 @@ export function TimeOverTimeChart({ data, prevData, dataType, compareMode }: Pro
             <>
               <div className="flex items-center gap-1">
                 <div className="w-2 h-2 rounded-sm bg-muted-foreground/20" />
-                <span className="text-[8px] font-mono text-muted-foreground/50">PREV PERIOD</span>
+                <span className="text-[8px] font-mono text-muted-foreground/50">Prev period</span>
               </div>
               <div className="flex items-center gap-1">
                 <div className="w-2 h-2 rounded-sm bg-foreground/60" />
-                <span className="text-[8px] font-mono text-muted-foreground/50">CURRENT</span>
+                <span className="text-[8px] font-mono text-muted-foreground/50">Current</span>
               </div>
             </>
           )}
@@ -160,11 +160,11 @@ export function TimeOverTimeChart({ data, prevData, dataType, compareMode }: Pro
             <>
               <div className="flex items-center gap-1">
                 <div className="w-2 h-2 rounded-sm bg-foreground/60" />
-                <span className="text-[8px] font-mono text-muted-foreground/50">PLANNED</span>
+                <span className="text-[8px] font-mono text-muted-foreground/50">Planned</span>
               </div>
               <div className="flex items-center gap-1">
                 <div className="w-2 h-2 rounded-sm bg-primary/40" />
-                <span className="text-[8px] font-mono text-muted-foreground/50">COMPLETED</span>
+                <span className="text-[8px] font-mono text-muted-foreground/50">Completed</span>
               </div>
             </>
           )}

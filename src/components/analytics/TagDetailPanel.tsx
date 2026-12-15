@@ -34,7 +34,7 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose }: Props) {
   const label = isUntagged
     ? 'UNTAGGED'
     : isUncategorizedDirect
-      ? `${(categories.find(c => c.value === parentTag)?.label || parentTag)!.toUpperCase()} / UNCATEGORIZED`
+      ? `${(categories.find(c => c.value === parentTag)?.label || parentTag)!} / Uncategorized`
       : (categories.find(c => c.value === tag)?.label || tag);
 
   const PAGE_SIZE = 20;
@@ -156,7 +156,7 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose }: Props) {
         {/* Header */}
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h2 className="font-display text-lg font-bold text-foreground tracking-tight">{label.toUpperCase()}</h2>
+            <h2 className="paper-library-heading">{label}</h2>
             <p className="text-[9px] font-mono text-foreground/70 tracking-wide mt-0.5">
               {batchMode ? `${selectedIds.size} SELECTED` : rangeLabel}
             </p>
@@ -170,7 +170,7 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose }: Props) {
                       disabled={selectedIds.size === 0}
                       className="px-2.5 py-1.5 rounded-md text-[10px] font-mono tracking-[0.12em] border border-primary/40 text-primary hover:bg-primary/10 transition-colors flex items-center gap-1.5 disabled:opacity-40"
                     >
-                      <TagIcon size={11} /> ASSIGN TAG
+                      <TagIcon size={11} /> Assign tag
                     </button>
                   </PopoverTrigger>
                   <PopoverContent className="w-44 p-1 z-[70]" align="end">
@@ -185,7 +185,7 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose }: Props) {
                   onClick={exitBatchMode}
                   className="px-2.5 py-1.5 rounded-md text-[10px] font-mono tracking-[0.12em] text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
                 >
-                  CANCEL
+                  Cancel
                 </button>
               </>
             )}
@@ -221,7 +221,7 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose }: Props) {
             <div className="border border-border/30 rounded-md p-3 bg-card/50">
               <div className="flex items-center gap-1.5 mb-1">
                 <Receipt size={10} className="text-muted-foreground/40" />
-                <span className="text-[10px] font-mono text-foreground/70 tracking-wide">BILLED · EXACT TAG · ALL TIME</span>
+                <span className="text-[10px] font-mono text-foreground/70 tracking-wide">Billed · exact tag · all time</span>
               </div>
               <span className="text-base font-display font-bold text-foreground tabular-nums">
                 {formatCurrency(billing.billed, billing.currency)}
@@ -233,7 +233,7 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose }: Props) {
             <div className={`border rounded-md p-3 ${billing.unbilled > 0 ? 'border-primary/40 bg-primary/5' : 'border-border/30 bg-card/50'}`}>
               <div className="flex items-center gap-1.5 mb-1">
                 <DollarSign size={10} className={billing.unbilled > 0 ? 'text-primary/70' : 'text-muted-foreground/40'} />
-                <span className={`text-[8px] font-mono tracking-[0.12em] ${billing.unbilled > 0 ? 'text-primary/80' : 'text-muted-foreground/40'}`}>UNBILLED · EXACT TAG · ALL TIME</span>
+                <span className={`text-[8px] font-mono tracking-[0.12em] ${billing.unbilled > 0 ? 'text-primary/80' : 'text-muted-foreground/40'}`}>Unbilled · exact tag · all time</span>
               </div>
               <span className={`text-base font-display font-bold tabular-nums ${billing.unbilled > 0 ? 'text-primary' : 'text-foreground'}`}>
                 {formatCurrency(billing.unbilled, billing.currency)}
@@ -248,7 +248,7 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose }: Props) {
         {/* Top days */}
         {stats.topDays.length > 0 && (
           <div className="mb-6">
-            <h3 className="text-[9px] font-mono text-foreground/70 tracking-[0.15em] mb-2">TOP DAYS</h3>
+            <h3 className="text-[9px] font-mono text-foreground/70 tracking-[0.15em] mb-2">Top days</h3>
             <div className="flex gap-2">
               {stats.topDays.map(([day, mins]) => (
                 <div key={day} className="border border-border/30 rounded px-3 py-2 bg-card/30 flex-1 text-center">
@@ -272,7 +272,7 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose }: Props) {
         {/* Recent tasks */}
         <div>
           <h3 className="text-[9px] font-mono text-foreground/70 tracking-[0.15em] mb-2">
-            RECENT TASKS <span className="text-muted-foreground/30">({stats.recentTasks.length})</span>
+            Recent tasks <span className="text-muted-foreground/30">({stats.recentTasks.length})</span>
           </h3>
           {batchMode ? (
             <p className="text-[9px] font-mono text-primary/70 mb-2 leading-relaxed">
@@ -341,7 +341,7 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose }: Props) {
               );
             })}
             {stats.recentTasks.length === 0 && (
-              <p className="text-[10px] font-mono text-muted-foreground/40 text-center py-4">NO TASKS</p>
+              <p className="text-[10px] font-mono text-muted-foreground/40 text-center py-4">No tasks</p>
             )}
           </div>
           {visibleCount < stats.recentTasks.length && (

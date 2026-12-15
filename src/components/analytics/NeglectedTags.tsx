@@ -53,7 +53,7 @@ export function NeglectedTags() {
   if (insights.length === 0) {
     return (
       <div className="flex items-center justify-center h-20 text-[10px] font-mono text-muted-foreground/40 tracking-widest">
-        NO NOTABLE CHANGES
+        No notable changes
       </div>
     );
   }
@@ -74,7 +74,7 @@ export function NeglectedTags() {
             )}
           </div>
           <div className="flex-1 min-w-0">
-            <span className="text-[10px] font-mono text-foreground/80 tracking-wide">{ins.label.toUpperCase()}</span>
+            <span className="text-[10px] font-mono text-foreground/80 tracking-wide">{ins.label}</span>
           </div>
           <span className={`text-[9px] font-mono tracking-wide ${
             ins.kind === 'growing' ? 'text-green-600/60' : 'text-destructive/60'

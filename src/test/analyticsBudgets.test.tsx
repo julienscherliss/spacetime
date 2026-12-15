@@ -63,7 +63,7 @@ function Breakdown() {
 it('keeps parent, nested and direct-only rows aligned with dates, filter and detail tasks', () => {
   render(<Breakdown />);
   expect(screen.getByText('1h 15m')).toBeInTheDocument();
-  fireEvent.click(screen.getByText('PROJECTS'));
+  fireEvent.click(screen.getByText('Projects'));
   expect(screen.getByText('Dec 10 – Dec 16')).toBeInTheDocument();
   expect(screen.getAllByText('1h 15m')).toHaveLength(2);
   expect(screen.getByText('Direct')).toBeInTheDocument();
@@ -73,12 +73,12 @@ it('keeps parent, nested and direct-only rows aligned with dates, filter and det
   }
   fireEvent.click(screen.getByLabelText('Close tag details'));
   fireEvent.click(screen.getByLabelText('Subtags of Projects'));
-  fireEvent.click(screen.getByText('UNCATEGORIZED'));
+  fireEvent.click(screen.getByText('Uncategorized'));
   expect(screen.getByText('Direct')).toBeInTheDocument();
   expect(screen.queryByText('Nested')).toBeNull();
   fireEvent.click(screen.getByLabelText('Close tag details'));
   fireEvent.click(screen.getByLabelText('Subtags of Projects'));
-  fireEvent.click(screen.getByText('CLIENT'));
+  fireEvent.click(screen.getByText('Client'));
   expect(screen.getByText('Nested')).toBeInTheDocument();
   expect(screen.queryByText('Direct')).toBeNull();
 });
@@ -88,7 +88,7 @@ it('counts completed tagged calendar work once after conversion and keeps synthe
     time: '10:00', duration: 15, endDate: null, isAllDay: false, location: null, description: null, color: null };
   useCalendarStore.setState({ events: [event], eventCategories: { meeting: 'projects/client' }, completedEventIds: ['meeting'] });
   render(<Breakdown />);
-  fireEvent.click(screen.getByText('PROJECTS'));
+  fireEvent.click(screen.getByText('Projects'));
   expect(screen.getAllByText('1h 30m')).toHaveLength(2);
   expect(screen.getByRole('button', { name: /Meeting/ })).toBeDisabled();
   act(() => useTaskStore.setState(s => ({ tasks: [...s.tasks, task('Converted', {
@@ -150,7 +150,7 @@ it('reserves 100% for fully completed work', () => {
 
 it('creates a limit in tag detail and allows a separate weekly target from Week', () => {
   const view = render(<Breakdown />);
-  fireEvent.click(screen.getByText('PROJECTS'));
+  fireEvent.click(screen.getByText('Projects'));
   fireEvent.click(screen.getByText('Set goal or weekly limit'));
   fireEvent.change(screen.getByLabelText('Goal type'), { target: { value: 'limit' } });
   fireEvent.click(screen.getByText('Save'));

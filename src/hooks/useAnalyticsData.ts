@@ -193,7 +193,7 @@ export function useAnalyticsData(filters: AnalyticsFilters): AnalyticsData {
     // Tag breakdown
     const tagMap = new Map<string, TagBreakdown>();
     const labels = new Map(categories.map(c => [c.value, c.label]));
-    const labelFor = (tag: string) => tag.split('/').map((part, i, path) => {
+    const labelFor = (tag: string) => tag === 'untagged' ? 'Untagged' : tag.split('/').map((part, i, path) => {
       const label = labels.get(path.slice(0, i + 1).join('/'));
       return label?.split('/').pop()?.trim() || part;
     }).join(' / ');

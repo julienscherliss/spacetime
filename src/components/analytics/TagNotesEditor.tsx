@@ -56,7 +56,7 @@ export function TagNotesEditor({ tag }: Props) {
         <div className="flex items-center gap-1.5">
           <Lock size={10} className="text-muted-foreground/40" />
           <h3 className="text-[9px] font-mono text-muted-foreground/60 tracking-[0.15em]">
-            PRIVATE NOTES
+            Private notes
           </h3>
         </div>
         <span className="text-[9px] font-mono text-muted-foreground/40">

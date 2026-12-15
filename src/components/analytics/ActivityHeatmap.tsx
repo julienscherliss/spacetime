@@ -18,7 +18,7 @@ export function ActivityHeatmap({ data }: Props) {
   if (data.length === 0) {
     return (
       <div className="flex items-center justify-center h-24 text-[10px] font-mono text-muted-foreground/40 tracking-widest">
-        NO DATA
+        No data
       </div>
     );
   }

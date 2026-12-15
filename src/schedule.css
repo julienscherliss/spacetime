@@ -676,3 +676,15 @@ button.paper-meta[data-active=true] { text-decoration: underline; text-decoratio
 .paper-tabtext[aria-pressed=true] { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 6px; }
 .paper-archive-title { font: 400 17px/1.35 var(--paper-font) !important; letter-spacing: -.02em; overflow-wrap: anywhere; min-width: 0; }
 .paper-library .paper-list-day { font-size: clamp(19px,1.5vw,23px); }
+
+/* ── Insights ── one lead sentence, unboxed modules with sentence-case titles. */
+.paper-insights-range { margin-top: 4px; font-size: 15px; color: var(--paper-dim); }
+.paper-insights-lead { margin: 22px 0 2px; font: 400 clamp(22px,2vw,28px)/1.2 var(--paper-font); letter-spacing: -.035em; color: var(--paper-dim); }
+.paper-insights-lead strong { font-weight: 400; color: var(--paper-ink); }
+.paper-insights-sub { margin-bottom: 26px; font-size: 15px; color: var(--paper-dim); }
+.paper-insights-module { padding: 18px 0 8px; border-top: 1px solid var(--paper-line); }
+.paper-insights-module > h2 { margin-bottom: 10px; font: 400 17px var(--paper-font); letter-spacing: -.02em; color: var(--paper-ink); }
+.paper-insights .space-y-4 > * + * { margin-top: 0; }
+.paper-insights :is(button, span, div)[class*="rounded-full"][class*="border"] { border-color: var(--paper-line); }
+.paper-insights [class*="bg-primary"]:not([class*="bg-primary\/"]) { background-color: color-mix(in srgb, var(--paper-ink) 70%, transparent); }
+.paper-tabtext.is-small { font-size: 14px; min-height: 32px; }
