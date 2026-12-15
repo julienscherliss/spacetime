@@ -42,9 +42,6 @@
 .paper-brand svg {flex:none}
 .paper-views {gap:clamp(24px,3.25vw,60px); padding-left:5px}
 .paper-tools {gap:14px}
-.paper-tools .paper-library-link {display:none}
-.paper-nav:not(:has(+ *)) .paper-library-link {display:block}
-.app-workspace:not(:has(.schedule-rail)) .paper-library-link {display:block}
 .paper-nav button, .rail-date button {min-height:40px; min-width:32px; position:relative; display:inline-flex; align-items:center; justify-content:center; letter-spacing:inherit}
 .paper-nav button:hover,.rail-date button:hover,.rail-open:hover,.rail-rest:hover {color:var(--paper-dim)}
 .paper-views [aria-current]::after {
@@ -128,7 +125,6 @@
   .app-workspace[data-library-sidebar-open=true] .schedule-rail {display:none}
   .app-workspace[data-library-sidebar-open=true] .paper-schedule {grid-template-columns:1fr}
   .app-workspace[data-library-sidebar-open=true] .paper-date {display:flex}
-  .app-workspace[data-library-sidebar-open=true] .paper-library-link {display:inline-flex}
 }
 @media (min-width:768px) and (max-width:1090px) {
   .app-workspace {--paper-rail:180px; --paper-inset:18px}

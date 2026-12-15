@@ -501,6 +501,7 @@ export function TimelineTaskBlock({
   const footerThreshold = titleThreshold + (comfortMode ? 6 : 5);
 
   const showHoldRing = pickupProgress > 0 && !dragActivated.current && !isLocked;
+  const shortLabelFits = !iconOnly && height >= 12 && (isCompact || height < titleThreshold);
   const canShowTitle = !isCompact && height >= titleThreshold;
   const canShowActiveMeta = !isCompact && height > metaThreshold;
   const canShowFooter = !isCompact && height > footerThreshold;
@@ -688,9 +689,11 @@ export function TimelineTaskBlock({
           </div>
         )}
 
-        <div className={`h-full overflow-hidden ${iconOnly || isCompact ? 'flex items-center justify-center px-1' : 'flex flex-col justify-between py-1'}`} style={{ paddingLeft: iconOnly || isCompact ? undefined : 'var(--ui-space-md)', paddingRight: iconOnly || isCompact ? undefined : 'var(--ui-space-md)' }}>
+        <div className={`h-full overflow-hidden ${iconOnly || isCompact || shortLabelFits ? 'flex items-center justify-center px-1' : 'flex flex-col justify-between py-1'}`} style={{ paddingLeft: iconOnly || isCompact || shortLabelFits ? undefined : 'var(--ui-space-md)', paddingRight: iconOnly || isCompact || shortLabelFits ? undefined : 'var(--ui-space-md)' }}>
           {iconOnly ? (
             <IconOnlyGlyph task={task} />
+          ) : shortLabelFits ? (
+            <span className="paper-title block w-full truncate text-left text-[10px] leading-none">{task.title}</span>
           ) : isCompact ? (
             <div className="h-[2px] w-full rounded-full bg-foreground/20" title={task.title} />
           ) : (

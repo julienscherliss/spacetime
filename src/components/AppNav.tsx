@@ -26,6 +26,8 @@ const views: { mode: ViewMode; icon: typeof Focus; label: string }[] = [
 export function AppNav() {
   const { viewMode, setViewMode, daySubMode, setDaySubMode, weekSubMode, setWeekSubMode, dayToggleTarget, routinesEnabled, toggleRoutines, tasks } = useTaskStore();
   const { panelOpen: libPanelOpen, setPanelOpen: setLibPanelOpen } = useLibraryStore();
+  const hasScheduleRail = (viewMode === 'week' && weekSubMode === 'timeline') ||
+    (viewMode === 'day' && daySubMode === 'timeline');
   const showBillingPref = useTimezoneStore(s => s.showBilling);
   const billingSettings = useBillingStore(s => s.settings);
   const billingLoaded = useBillingStore(s => s.loaded);
@@ -279,6 +281,8 @@ export function AppNav() {
 
             {/* More button */}
             <button
+              aria-label="More"
+              aria-expanded={moreOpen}
               data-tutorial="archive-trigger"
               onClick={() => setMoreOpen((o) => !o)}
               className={`relative flex items-center justify-center w-[44px] h-[44px] rounded-md transition-colors ${
@@ -361,9 +365,9 @@ export function AppNav() {
           )}
 
 
-        <button data-library-nav-btn data-tutorial="library-button" className="paper-library-link"
+        {(!hasScheduleRail || libPanelOpen) && <button data-library-nav-btn data-tutorial="library-button"
           aria-expanded={libPanelOpen} title={`Library · ${libCount} tasks · ${libUrgentCount} due soon`}
-          onClick={() => setLibPanelOpen(!libPanelOpen)}>Library</button>
+          onClick={() => setLibPanelOpen(!libPanelOpen)}>Library</button>}
         <button aria-label="Add task" title="Add task" onClick={() => useQuickAddStore.getState().openBar()}>
           <Plus size={23} strokeWidth={1.4} />
         </button>

@@ -1,8 +1,7 @@
-/** The visible timeline starts below the complete pinned mobile header. */
+/** The visible timeline starts below the pinned schedule header. */
 export function getScheduleTopOffset(desktopFallback = 84): number {
-  if (window.innerWidth >= 640) return desktopFallback;
   const header = document.querySelector<HTMLElement>('[data-schedule-header]');
-  if (!header) return 36;
+  if (!header) return window.innerWidth >= 640 ? desktopFallback : 36;
   const pinnedTop = Number.parseFloat(getComputedStyle(header).top) || 0;
   return pinnedTop + header.getBoundingClientRect().height;
 }

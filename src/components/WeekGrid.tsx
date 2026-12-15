@@ -100,7 +100,7 @@ export function WeekGrid({
           {HOURS.map((hour, i) => (
             <div
               key={hour}
-              className={`paper-hours absolute left-0 right-0 font-mono tracking-[0.18em] text-muted-foreground/60 font-medium text-right pr-1 -mt-2 select-none ${
+              className={`paper-hours absolute left-0 right-0 font-mono tracking-[0.18em] text-muted-foreground/60 font-medium text-right pr-1 select-none ${i > 0 ? '-mt-2' : ''} ${
                 compact ? 'text-[8px]' : 'text-[9px]'
               }`}
               style={{ top: i * hourHeight }}

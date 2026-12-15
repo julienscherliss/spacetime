@@ -1389,7 +1389,7 @@ export function TimelineColumn({
           style={{ top: i * HOUR_HEIGHT }}
         >
           {showTimeLabels && (
-            <div className="w-[3.25rem] shrink-0 font-mono text-muted-foreground/70 font-medium -mt-2 text-right pr-2 select-none" style={{ fontSize: 'var(--ui-text-base)' }}>
+            <div className="w-[3.25rem] shrink-0 font-mono text-muted-foreground/70 font-medium text-right pr-2 select-none" style={{ fontSize: 'var(--ui-text-base)', marginTop: i === 0 ? 0 : '-0.5rem' }}>
               {formatHour12h(hour)}
             </div>
           )}

@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { isElectron } from '@/utils/nativePlatform';
 import { useTaskStore } from '@/store/taskStore';
 import { useLibraryStore, type LibraryTask } from '@/store/libraryStore';
 import { captureTitle, suggestTitle, useTitlePreference } from './taskTitle';
@@ -17,7 +18,7 @@ async function onDevice(text: string) {
       ios ??= registerPlugin<NativeTitles>('TaskTitles');
       return (await ios.shorten({ text })).title;
     }
-    if (Capacitor.getPlatform() === 'electron') return await window.shortenTaskTitle?.(text);
+    if (isElectron()) return await window.shortenTaskTitle?.(text);
   } catch {
     // Older clients and unavailable models simply keep the original title.
     return undefined;

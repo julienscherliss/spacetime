@@ -641,7 +641,7 @@ export function LibraryPanel() {
       className={`flex shrink-0 items-center gap-1.5 min-h-11 px-2 rounded-md font-mono text-[11px] transition-colors ${hideFutureTasks ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:text-foreground'}`}
     >
       {hideFutureTasks ? <EyeOff size={16} strokeWidth={1.5} /> : <Eye size={16} strokeWidth={1.5} />}
-      Next 10 days
+      &gt;10d
     </button>
   );
 

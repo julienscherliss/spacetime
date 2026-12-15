@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Ellipsis } from 'lucide-react';
 import { useLibraryStore, type LibraryTask } from '@/store/libraryStore';
 import { useTaskStore } from '@/store/taskStore';
 import { useCurrentTime } from '@/hooks/useCurrentTime';
+import { editingLibraryItem } from '@/lib/titleCapture';
 import { getLocalDayDiff, parseLocalDate } from '@/lib/dateOnly';
 import { LibraryItem } from './LibraryPanel';
 import { LibraryEditModal } from './LibraryEditModal';
@@ -63,10 +64,10 @@ export function ScheduleRail({start, end, previous, next, today, shift, shifted}
       </Popover>
     </div>
     {!panelOpen && <section aria-label="Library preview" className="rail-library">
-      <button className="rail-open" title="Open full Library" onClick={() => setPanelOpen(true)}>
+      <button data-library-nav-btn data-tutorial="library-button" className="rail-open" title="Open full Library" onClick={() => setPanelOpen(true)}>
         Library{activeFilter ? ' · filtered' : ''}<span aria-hidden="true">↗</span>
       </button>
-      {items.slice(0,6).map(item => <LibraryItem key={item.id} item={item} isMobile={false} showDetails={false} compact onEdit={() => setEditing(item)}/>)}
+      {items.slice(0,6).map(item => <LibraryItem key={item.id} item={item} isMobile={false} showDetails={false} compact onEdit={() => setEditing(editingLibraryItem(item))}/>)}
       {items.length > 6 && <button className="rail-rest" onClick={() => setPanelOpen(true)}>+ {items.length - 6} more</button>}
       {!items.length && <button className="rail-rest" onClick={() => setPanelOpen(true)}>{activeFilter || hideFutureTasks ? 'View filters' : '+ Add a task'}</button>}
     </section>}
