@@ -54,7 +54,7 @@ it('leaves a Limbo task active on Escape, then moves it with all shared fields w
 it('retains an unsaved editor draft and legacy attachments after cancelling', () => {
   useTaskStore.setState({ editingTaskId: task.id });
   render(<><TaskEditPanel /><LibraryDueDatePrompt /></>);
-  fireEvent.change(screen.getByPlaceholderText('Description'), { target: { value: 'Editor draft' } });
+  fireEvent.change(screen.getByPlaceholderText('Add details'), { target: { value: 'Editor draft' } });
   fireEvent.click(screen.getByLabelText('Send to Library'));
   expect(useLibraryDuePrompt.getState().pending?.sourceTaskId).toBe(task.id);
   fireEvent.keyDown(window, { key: 'Escape' });

@@ -239,7 +239,7 @@ export function ArchivePanel({ open, onClose }: ArchivePanelProps) {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
-          className="fixed inset-0 z-50 bg-background"
+          className="paper-library fixed inset-0 z-50 bg-background"
         >
           {/* Header */}
           <div className="sticky top-0 z-10 bg-background border-b border-border/40">
@@ -449,7 +449,7 @@ export function ArchivePanel({ open, onClose }: ArchivePanelProps) {
                     : yest
                     ? 'Yesterday'
                     : isOld
-                    ? d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' }).toUpperCase()
+                    ? d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
                     : d.toLocaleDateString('en-US', { weekday: 'long' });
                   return (
                     <section key={group.key}>

@@ -187,7 +187,7 @@ export function FeedbackModal({ open, onClose }: FeedbackModalProps) {
       <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4">
         <motion.div
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-          className="absolute inset-0 bg-background/70 backdrop-blur-sm"
+          className="paper-sheet-overlay absolute inset-0"
           onClick={() => !submitting && onClose()}
         />
         <motion.div
@@ -195,7 +195,7 @@ export function FeedbackModal({ open, onClose }: FeedbackModalProps) {
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 20, scale: 0.98 }}
           transition={{ type: 'spring', damping: 26, stiffness: 320 }}
-          className="relative w-full sm:max-w-md bg-card border border-border rounded-t-xl sm:rounded-xl shadow-2xl flex flex-col max-h-[90vh]"
+          className="paper-sheet relative w-full sm:max-w-[560px] flex flex-col max-h-[90vh]"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}

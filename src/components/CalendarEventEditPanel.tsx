@@ -99,7 +99,7 @@ export function CalendarEventEditPanel() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-40 bg-background/30 backdrop-blur-[1px]"
+            className="paper-sheet-overlay fixed inset-0 z-40"
             onClick={handleClose}
           />
           <motion.div
@@ -107,7 +107,7 @@ export function CalendarEventEditPanel() {
             animate={{ opacity: 1, x: 0, y: 0 }}
             exit={{ opacity: 0, x: isMobile ? 0 : 20, y: isMobile ? 20 : 0 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className={`fixed z-50 bg-card border border-border rounded-sm shadow-lg overflow-hidden ${
+            className={`paper-sheet fixed z-50 overflow-hidden ${
               isMobile
                 ? 'left-3 right-3 bottom-3 max-h-[70vh]'
                 : 'right-3 top-14 w-80 max-h-[calc(100vh-4rem)]'
@@ -117,7 +117,7 @@ export function CalendarEventEditPanel() {
             <div className="flex items-center justify-between px-4 py-3 border-b border-border/50">
               <div className="flex items-center gap-2">
                 <CalIcon size={13} strokeWidth={1.5} className="text-muted-foreground/60" />
-                <span className="text-[11px] font-mono tracking-widest text-foreground/50">CALENDAR EVENT</span>
+                <span className="text-[11px] font-mono tracking-widest text-foreground/50">Calendar event</span>
               </div>
               <button
                 onClick={handleClose}
@@ -145,7 +145,7 @@ export function CalendarEventEditPanel() {
                   </span>
                 </div>
                 {isDeleted && (
-                  <span className="text-[9px] font-mono text-destructive/60 tracking-wider mt-1 block">DELETED</span>
+                  <span className="text-[9px] font-mono text-destructive/60 tracking-wider mt-1 block">Deleted</span>
                 )}
               </div>
 
@@ -224,7 +224,7 @@ export function CalendarEventEditPanel() {
                     className="w-full flex items-center justify-center gap-2 py-2 rounded-sm border border-primary/20 text-[10px] font-mono tracking-wider text-primary/70 hover:bg-primary/5 transition-colors"
                   >
                     <ArrowRightLeft size={11} />
-                    {converting ? 'CONVERTING…' : 'CONVERT TO TASK'}
+                    {converting ? 'CONVERTING…' : 'Convert to task'}
                   </button>
                 )}
 
@@ -234,7 +234,7 @@ export function CalendarEventEditPanel() {
                     className="w-full flex items-center justify-center gap-2 py-2 rounded-sm border border-border text-[10px] font-mono tracking-wider text-foreground/60 hover:bg-muted/50 transition-colors"
                   >
                     <RotateCcw size={11} />
-                    RESTORE EVENT
+                    Restore event
                   </button>
                 ) : (
                   <button
@@ -242,7 +242,7 @@ export function CalendarEventEditPanel() {
                     className="w-full flex items-center justify-center gap-2 py-2 rounded-sm border border-destructive/20 text-[10px] font-mono tracking-wider text-destructive/60 hover:bg-destructive/5 transition-colors"
                   >
                     <Trash2 size={11} />
-                    DELETE
+                    Delete
                   </button>
                 )}
 
@@ -253,7 +253,7 @@ export function CalendarEventEditPanel() {
                     className="w-full flex items-center justify-center gap-2 py-2 rounded-sm border border-border/40 text-[10px] font-mono tracking-wider text-muted-foreground/50 hover:bg-muted/50 transition-colors"
                   >
                     <EyeOff size={11} />
-                    HIDE "{cal.name.toUpperCase()}" CALENDAR
+                    Hide “{cal.name}” calendar
                   </button>
                 )}
               </div>
@@ -262,7 +262,7 @@ export function CalendarEventEditPanel() {
               <div className="border-t border-border/30 pt-3">
                 <div className="flex items-center gap-2 text-[10px] font-mono text-muted-foreground/30 tracking-wider">
                   <CalIcon size={10} />
-                  <span>SYNCED FROM GOOGLE CALENDAR</span>
+                  <span>Synced from Google Calendar</span>
                 </div>
               </div>
             </div>

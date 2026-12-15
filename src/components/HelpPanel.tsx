@@ -33,10 +33,10 @@ interface HelpTip {
 }
 
 const CATEGORY_META: Record<string, { label: string; color: string }> = {
-  navigation: { label: 'NAVIGATION', color: 'text-blue-500' },
-  tasks: { label: 'TASKS', color: 'text-amber-500' },
-  gestures: { label: 'GESTURES', color: 'text-emerald-500' },
-  features: { label: 'FEATURES', color: 'text-violet-500' },
+  navigation: { label: 'Navigation', color: 'text-muted-foreground' },
+  tasks: { label: 'Tasks', color: 'text-muted-foreground' },
+  gestures: { label: 'Gestures', color: 'text-muted-foreground' },
+  features: { label: 'Features', color: 'text-muted-foreground' },
 };
 
 const tips: HelpTip[] = [
@@ -445,19 +445,19 @@ export function HelpPanel({ open, onClose, initialSection }: HelpPanelProps) {
           exit={{ opacity: 0 }}
           className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center"
         >
-          <div className="absolute inset-0 bg-black/20 backdrop-blur-[1px]" onClick={onClose} />
+          <div className="paper-sheet-overlay absolute inset-0" onClick={onClose} />
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 20 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="relative bg-card border border-border rounded-t-lg sm:rounded-lg shadow-lg w-full sm:max-w-md max-h-[85vh] flex flex-col"
+            className="paper-sheet relative w-full sm:max-w-[560px] max-h-[85vh] flex flex-col"
           >
             {/* Header */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-border/50">
               <div className="flex items-center gap-2">
                 <HelpCircle size={14} strokeWidth={1.5} className="text-muted-foreground/60" />
-                <h2 className="text-sm font-display font-bold text-foreground tracking-tight">HELP</h2>
+                <h2 className="text-sm font-display font-bold text-foreground tracking-tight">Help</h2>
               </div>
               <button onClick={onClose} className="text-muted-foreground hover:text-foreground transition-colors">
                 <X size={16} strokeWidth={1.5} />
@@ -471,7 +471,7 @@ export function HelpPanel({ open, onClose, initialSection }: HelpPanelProps) {
                 className="w-full flex items-center justify-center gap-2 bg-primary/10 border border-primary/20 rounded-sm p-3 min-h-[44px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/15 transition-colors"
               >
                 <Hand size={14} strokeWidth={1.5} />
-                <span>START INTERACTIVE TUTORIAL</span>
+                <span>Start interactive tutorial</span>
               </button>
             </div>
 
@@ -500,7 +500,7 @@ export function HelpPanel({ open, onClose, initialSection }: HelpPanelProps) {
                     : 'border-border/40 text-muted-foreground/50 hover:text-foreground/60'
                 }`}
               >
-                ALL
+                All
               </button>
               {Object.entries(CATEGORY_META).map(([key, { label }]) => (
                 <button
@@ -523,7 +523,7 @@ export function HelpPanel({ open, onClose, initialSection }: HelpPanelProps) {
                 <div className="flex flex-col items-center justify-center py-12 text-center">
                   <Search size={24} className="text-muted-foreground/15 mb-2" />
                   <p className="text-[11px] font-mono text-muted-foreground/40 tracking-wide">
-                    NO MATCHING TIPS
+                    No matching tips
                   </p>
                 </div>
               )}

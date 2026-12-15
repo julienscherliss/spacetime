@@ -217,10 +217,10 @@
 /* Timeline editor */
 .paper-sheet.task-editor-card { --editor-padding: 32px; width: 560px; }
 .paper-sheet .task-editor-header { font: var(--paper-small)/20px var(--paper-font); color: var(--paper-dim); letter-spacing: -.005em; }
-.paper-sheet .paper-sheet-done,
 .paper-sheet .task-editor-header button[aria-label="Done editing task"] {
-  font: 500 var(--paper-body) var(--paper-font); color: var(--paper-ink); letter-spacing: -.01em;
+  font: 400 15px var(--paper-font); color: var(--paper-dim); letter-spacing: -.01em;
 }
+.paper-sheet .task-editor-header button[aria-label="Done editing task"]:hover { color: var(--paper-ink); }
 .paper-sheet .task-editor-attributes .missing-tag { color: var(--paper-dim); }
 .paper-sheet .task-editor-attributes .missing-tag::before { content: '+ '; }
 .paper-sheet .task-editor-divider { color: var(--paper-line); }
@@ -350,3 +350,41 @@ button.paper-meta:hover, button.paper-meta:hover svg { color: var(--paper-ink); 
   .paper-sheet-body { padding-inline: 22px; }
   .paper-meta-row { gap: 4px 18px; }
 }
+
+/* Timeline editor as a notebook page: the header names when it happens, the
+   title leads, and actions live on the ••• settings page. */
+.paper-sheet.task-editor-card .task-editor-header { padding: 14px var(--editor-padding) 0; min-height: 52px; }
+.paper-sheet.task-editor-card .task-editor-header-left { min-width: 0; }
+.paper-sheet.task-editor-card .task-editor-attributes { gap: 4px 22px; margin: 0 0 14px; }
+.paper-sheet.task-editor-card .task-editor-attributes > .paper-meta { min-height: 36px; }
+.paper-sheet.task-editor-card .task-editor-attributes .missing-tag::before { content: none; }
+.paper-sheet.task-editor-card .task-editor-title-wrap input { margin-bottom: 6px; }
+.paper-sheet.task-editor-card .task-editor-subtasks [role="checkbox"] {
+  width: 15px; height: 15px; border-radius: 3px; margin-top: 11px;
+  border: 1px solid color-mix(in srgb, var(--paper-ink) 42%, transparent); background: transparent;
+}
+.paper-sheet.task-editor-card .task-editor-subtasks [role="checkbox"][data-state=checked] {
+  background: color-mix(in srgb, var(--paper-ink) 55%, transparent); border-color: transparent; color: var(--paper-sheet);
+}
+.paper-sheet.task-editor-card[data-settings="false"] .task-editor-actions { display: none; }
+.paper-sheet.task-editor-card[data-settings="true"] .task-editor-actions { border-top: 0; padding-top: 0; }
+.paper-sheet.task-editor-card[data-settings="true"] .task-editor-actions > button { font-size: var(--paper-small); }
+.paper-sheet.task-editor-card[data-settings="true"] .task-editor-actions button[aria-label="Send to Library"] > span { display: inline; }
+.paper-sheet.task-editor-card[data-settings="true"] .task-editor-actions button[aria-label="Delete task"] { color: hsl(var(--destructive)); }
+
+/* Other sheets, drawers and full-screen panels share the same type and surface. */
+.paper-type { font-family: var(--paper-font); letter-spacing: -.012em; }
+.paper-type :is(.font-mono, .font-display) { font-family: var(--paper-font); }
+.paper-type [class*="tracking-"] { letter-spacing: -.005em; }
+.paper-drawer { border-radius: 0; }
+.paper-sheet :is(h2, h3).font-display, .paper-library :is(h2, h3).font-display { font-weight: 400; letter-spacing: -.03em; }
+.paper-library :is(h2).font-bold { font-weight: 400; }
+.paper-sheet .bg-card, .paper-sheet .bg-muted\/30, .paper-sheet .bg-muted\/20 { background-color: color-mix(in srgb, var(--paper-ink) 3%, transparent); }
+.paper-sheet .border-border, .paper-sheet [class*="border-border\/"] { border-color: var(--paper-line); }
+.paper-library .bg-muted\/30, .paper-library .bg-muted\/20 { background-color: color-mix(in srgb, var(--paper-ink) 3%, transparent); }
+.paper-library .border-border, .paper-library [class*="border-border\/"] { border-color: var(--paper-line); }
+.paper-library :is([class^="text-muted-foreground\/"], [class*=" text-muted-foreground\/"]) { color: var(--paper-dim); }
+/* Graphite for on-states and selection inside sheets and panels. */
+:is(.paper-sheet, .paper-library) [role=switch][data-state=checked],
+:is(.paper-sheet, .paper-library) .bg-primary.justify-end { background-color: color-mix(in srgb, var(--paper-ink) 78%, transparent); }
+:is(.paper-sheet, .paper-library) .bg-primary\/10 { background-color: color-mix(in srgb, var(--paper-ink) 7%, transparent); }

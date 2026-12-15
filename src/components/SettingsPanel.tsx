@@ -130,12 +130,12 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
 
   return (
     <>
-    <div className="fixed inset-0 z-50 bg-background flex flex-col">
+    <div className="paper-library fixed inset-0 z-50 bg-background flex flex-col">
       <div className="relative bg-background w-full h-full flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-4 sm:px-6 py-3 border-b border-border/50 shrink-0">
           <div className="flex items-center gap-3">
-            <h2 className="font-display font-bold text-foreground tracking-tight" style={{ fontSize: 'var(--ui-text-xl)' }}>SETTINGS</h2>
+            <h2 className="font-display font-bold text-foreground tracking-tight" style={{ fontSize: 'var(--ui-text-xl)' }}>Settings</h2>
             <button
               onClick={() => setShowAdvanced(v => !v)}
               title={showAdvanced ? 'Hide advanced settings' : 'Show advanced settings'}
@@ -146,7 +146,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
               }`}
             >
               <Sliders size={11} strokeWidth={1.5} />
-              <span>ADVANCED</span>
+              <span>Advanced</span>
               <div className={`ml-0.5 w-6 h-3 rounded-full transition-colors flex items-center px-0.5 ${
                 showAdvanced ? 'bg-primary justify-end' : 'bg-border justify-start'
               }`}>
@@ -167,14 +167,14 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
               className="hidden sm:flex w-full items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
             >
               <HelpCircle size={14} strokeWidth={1.5} />
-              <span>HELP & TIPS</span>
+              <span>Help & tips</span>
             </button>
             <button
               onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('toggle-feedback')); }}
               className="w-full flex items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/5 transition-colors"
             >
               <MessageSquarePlus size={14} strokeWidth={1.5} />
-              <span>SEND FEEDBACK</span>
+              <span>Send feedback</span>
             </button>
           </div>
 
@@ -182,7 +182,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div>
             <div className="flex items-center gap-1.5 mb-2">
               <MapPin size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">LOCATION</span>
+              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Location</span>
             </div>
             <button
               onClick={() => {
@@ -212,7 +212,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div>
             <div className="flex items-center gap-1.5 mb-2">
               <Globe size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">TIMEZONE</span>
+              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Timezone</span>
             </div>
 
             <div className="bg-muted/30 border border-border/50 rounded-sm p-3 mb-2 min-h-[48px] flex items-center justify-between">
@@ -221,7 +221,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                 <div className="text-[10px] font-mono text-muted-foreground/60 mt-0.5">{getTzAbbr(timezone)}</div>
               </div>
               {autoDetect && (
-                <span className="text-[9px] font-mono text-primary/60 tracking-wider">AUTO</span>
+                <span className="text-[9px] font-mono text-primary/60 tracking-wider">Auto</span>
               )}
             </div>
 
@@ -271,7 +271,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="border-t border-border/30 pt-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Repeat size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">ROUTINES</span>
+              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Routines</span>
             </div>
             <button
               onClick={() => setRoutinesFixedTime(!routinesFixedTime)}
@@ -297,7 +297,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="border-t border-border/30 pt-4">
             <div className="flex items-center gap-1.5 mb-2">
               <CalIcon size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">GOOGLE CALENDAR</span>
+              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Google Calendar</span>
             </div>
 
             {!connected ? (
@@ -313,7 +313,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                 disabled={loading}
                 className="w-full flex items-center justify-center bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/5 transition-colors disabled:opacity-50"
               >
-                {loading ? 'CONNECTING...' : 'CONNECT GOOGLE CALENDAR'}
+                {loading ? 'CONNECTING...' : 'Connect Google Calendar'}
               </button>
               )
             ) : (
@@ -383,7 +383,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="mb-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Sliders size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">DAY TAB TOGGLE</span>
+              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Day tab toggle</span>
             </div>
             <div className="text-[10px] font-mono text-muted-foreground/50 mb-2">
               Tap the Day tab while on Day view to swap between Timeline and this view
@@ -411,7 +411,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                         : 'text-muted-foreground/50 hover:text-foreground hover:bg-muted/40 border border-transparent'
                     }`}
                   >
-                    {opt.label.toUpperCase()}
+                    {opt.label}
                   </button>
                 );
               })}
@@ -424,14 +424,14 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="mb-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Sunrise size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">DAY WINDOW</span>
+              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Day window</span>
             </div>
             <div className="text-[10px] font-mono text-muted-foreground/50 mb-2">
               Hours shown on Timeline (day &amp; week) and Sequencer. Default 6 AM – 9 PM.
             </div>
             <div className="grid grid-cols-2 gap-2">
               <label className="flex flex-col gap-1">
-                <span className="text-[10px] font-mono tracking-wider text-muted-foreground/60">START</span>
+                <span className="text-[10px] font-mono tracking-wider text-muted-foreground/60">Start</span>
                 <select
                   value={dayStartHour}
                   onChange={(e) => {
@@ -448,7 +448,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                 </select>
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-[10px] font-mono tracking-wider text-muted-foreground/60">END</span>
+                <span className="text-[10px] font-mono tracking-wider text-muted-foreground/60">End</span>
                 <select
                   value={dayEndHour}
                   onChange={(e) => {
@@ -499,7 +499,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="mb-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Shield size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">TASK MOBILITY</span>
+              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Task mobility</span>
             </div>
             <div className="text-[10px] font-mono text-muted-foreground/50 mb-2">
               Controls how tasks resist being moved
@@ -519,7 +519,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                       : 'text-muted-foreground/50 hover:text-foreground hover:bg-muted/40 border border-transparent'
                   }`}
                 >
-                  {opt.label.toUpperCase()}
+                  {opt.label}
                 </button>
               ))}
             </div>
@@ -535,7 +535,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="mb-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Bell size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">NOTIFICATIONS</span>
+              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Notifications</span>
             </div>
             <div className="text-[10px] font-mono text-muted-foreground/50 mb-2">
               5 min warning before task end + alarm at completion time
@@ -642,7 +642,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                       : 'text-muted-foreground/50 hover:text-foreground hover:bg-muted/40 border border-transparent'
                   }`}
                 >
-                  {notificationLoading && opt.value !== 'off' && opt.value === notificationLevel ? '…' : opt.label.toUpperCase()}
+                  {notificationLoading && opt.value !== 'off' && opt.value === notificationLevel ? '…' : opt.label}
                 </button>
               ))}
             </div>
@@ -685,7 +685,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="border-t border-border/30 pt-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Volume2 size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">SOUND</span>
+              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Sound</span>
             </div>
             <button
               onClick={() => {
@@ -715,7 +715,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
 
             <div className="flex items-center gap-1.5 mb-2">
               <Moon size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">APPEARANCE</span>
+              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Appearance</span>
             </div>
             <button
               onClick={() => setDarkMode(!darkMode)}
@@ -826,7 +826,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="border-t border-border/30 pt-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Lock size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">ACCOUNT</span>
+              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Account</span>
             </div>
 
             {pwMode === 'closed' && (
@@ -853,7 +853,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                       disabled={verifySending}
                       className="w-full py-2 rounded-sm border border-primary/30 text-[10px] font-mono tracking-wider text-primary hover:bg-primary/5 transition-colors disabled:opacity-50"
                     >
-                      {verifySending ? 'SENDING...' : 'SEND VERIFICATION EMAIL'}
+                      {verifySending ? 'SENDING...' : 'Send verification email'}
                     </button>
                   </div>
                 )}
@@ -861,14 +861,14 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                   onClick={() => setPwMode('change')}
                   className="w-full flex items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
                 >
-                  CHANGE PASSWORD
+                  Change password
                 </button>
                 <button
                   onClick={async () => {
                     setPwLoading(true);
                     try {
                       await supabase.auth.signOut();
-                      toast.success('Signed out. Use "EMAIL ME A CODE" on the sign-in screen to reset.');
+                      toast.success('Signed out. Use "Email me a code" on the sign-in screen to reset.');
                     } catch (err: any) {
                       toast.error(err.message || 'Failed to sign out');
                     } finally {
@@ -957,14 +957,14 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                     onClick={() => { setPwMode('closed'); setCurrentPw(''); setNewPw(''); setConfirmPw(''); }}
                     className="flex-1 py-2.5 rounded-sm border border-border/50 text-[11px] font-mono tracking-wider text-muted-foreground hover:text-foreground transition-colors"
                   >
-                    CANCEL
+                    Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={pwLoading}
                     className="flex-1 py-2.5 rounded-sm bg-primary text-primary-foreground text-[11px] font-mono tracking-wider hover:bg-primary/90 disabled:opacity-50 transition-colors"
                   >
-                    {pwLoading ? 'SAVING...' : 'UPDATE'}
+                    {pwLoading ? 'Saving…' : 'Update'}
                   </button>
                 </div>
               </form>
@@ -975,14 +975,14 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="border-t border-border/30 pt-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Lock size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">SUBSCRIPTION</span>
+              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Subscription</span>
             </div>
             {(() => {
               const sub = subscription;
               if (!sub) return null;
               if (sub.lifetime_access) return (
                 <div className="bg-primary/5 border border-primary/20 rounded-sm p-3">
-                  <div className="text-[12px] font-mono text-primary font-medium">LIFETIME ACCESS</div>
+                  <div className="text-[12px] font-mono text-primary font-medium">Lifetime access</div>
                   <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">No expiration</div>
                 </div>
               );
@@ -991,8 +991,8 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                   <div className="bg-muted/30 border border-border/50 rounded-sm p-3">
                     <div className="text-[12px] font-mono text-foreground font-medium">
                       {sub.payment_source === 'apple_iap'
-                        ? 'MONTHLY PLAN · APPLE'
-                        : (sub.plan === 'yearly' ? 'YEARLY' : 'MONTHLY') + ' PLAN'}
+                        ? 'Monthly plan · Apple'
+                        : (sub.plan === 'yearly' ? 'Yearly' : 'Monthly') + ' plan'}
                     </div>
                     <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">Active subscription</div>
                   </div>
@@ -1011,7 +1011,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
               if (sub.status === 'cancelling') return (
                 <div className="space-y-2">
                   <div className="bg-destructive/5 border border-destructive/20 rounded-sm p-3">
-                    <div className="text-[12px] font-mono text-destructive font-medium">CANCELLING</div>
+                    <div className="text-[12px] font-mono text-destructive font-medium">Cancelling</div>
                     <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">
                       {cancellingDaysLeft} day{cancellingDaysLeft !== 1 ? 's' : ''} remaining
                     </div>
@@ -1020,14 +1020,14 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                     onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
                     className="w-full flex items-center justify-center gap-2 bg-primary/10 border border-primary/20 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/15 transition-colors"
                   >
-                    RESUBSCRIBE
+                    Resubscribe
                   </button>
                 </div>
               );
               if (sub.status === 'trialing') return (
                 <div className="space-y-2">
                   <div className="bg-muted/30 border border-border/50 rounded-sm p-3">
-                    <div className="text-[12px] font-mono text-foreground font-medium">FREE TRIAL</div>
+                    <div className="text-[12px] font-mono text-foreground font-medium">Free trial</div>
                     <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">
                       {trialDaysLeft} day{trialDaysLeft !== 1 ? 's' : ''} remaining
                     </div>
@@ -1036,21 +1036,21 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                     onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
                     className="w-full flex items-center justify-center gap-2 bg-primary/10 border border-primary/20 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/15 transition-colors"
                   >
-                    SUBSCRIBE NOW
+                    Subscribe now
                   </button>
                 </div>
               );
               return (
                 <div className="space-y-2">
                   <div className="bg-destructive/5 border border-destructive/20 rounded-sm p-3">
-                    <div className="text-[12px] font-mono text-destructive font-medium">EXPIRED</div>
+                    <div className="text-[12px] font-mono text-destructive font-medium">Expired</div>
                     <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">Subscribe to continue</div>
                   </div>
                   <button
                     onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
                     className="w-full flex items-center justify-center gap-2 bg-primary/10 border border-primary/20 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/15 transition-colors"
                   >
-                    SUBSCRIBE NOW
+                    Subscribe now
                   </button>
                 </div>
               );
@@ -1065,7 +1065,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                 className="w-full flex items-center justify-center gap-2 bg-primary/5 border border-primary/20 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-primary hover:text-primary hover:bg-primary/10 transition-colors"
               >
                 <Shield size={14} strokeWidth={1.5} />
-                <span>ADMIN</span>
+                <span>Admin</span>
               </button>
             </div>
           )}
@@ -1073,7 +1073,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           {/* Account — Privacy / Terms / Recently Deleted / Delete Account */}
           <div className="border-t border-border/30 pt-4 space-y-2">
             <div className="text-[10px] font-mono text-muted-foreground/50 tracking-[0.18em] mb-1">
-              ACCOUNT
+              Account
             </div>
             <a
               href="/privacy"
@@ -1108,7 +1108,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                 onClick={() => setDeleteAccountOpen(true)}
                 className="w-full flex items-center justify-center gap-2 bg-destructive/5 border border-destructive/30 rounded-sm p-3 min-h-[44px] text-[12px] font-mono tracking-wider text-destructive hover:bg-destructive/10 transition-colors"
               >
-                DELETE ACCOUNT
+                Delete account
               </button>
             )}
             {showAdvanced && (
@@ -1116,7 +1116,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                 onClick={() => setDebugOpen(true)}
                 className="w-full flex items-center justify-center gap-2 bg-muted/20 border border-border/40 rounded-sm p-3 min-h-[44px] text-[11px] font-mono tracking-[0.15em] text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
               >
-                DEBUG · PRODUCTION READINESS
+                Debug · production readiness
               </button>
             )}
           </div>
@@ -1172,7 +1172,7 @@ function ManageSubscriptionButton() {
       disabled={loading}
       className="w-full flex items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors disabled:opacity-50"
     >
-      {loading ? 'LOADING...' : 'MANAGE SUBSCRIPTION'}
+      {loading ? 'LOADING...' : 'Manage subscription'}
     </button>
   );
 }
@@ -1188,7 +1188,7 @@ function ManageAppleButton() {
       onClick={handleClick}
       className="w-full flex items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
     >
-      MANAGE IN APPLE SUBSCRIPTIONS
+      Manage in Apple Subscriptions
     </button>
   );
 }

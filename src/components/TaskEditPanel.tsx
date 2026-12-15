@@ -3,7 +3,7 @@ import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTaskStore, Priority, RecurrencePattern, CustomUnit, NthWeekday, NthWeek } from '@/store/taskStore';
 import { SubtaskList, Subtask, SubtaskListHandle } from '@/components/SubtaskList';
-import { X, Trash2, Repeat, ChevronDown, Archive, Link, Unlink, Clock, Calendar, Inbox, CalendarCheck, XCircle, Paperclip, ExternalLink, Check, AlertTriangle, Tag, Upload, FileText, Bell, PauseCircle, Layers, Sparkles, Menu, ArrowLeft, Flag, ListChecks } from 'lucide-react';
+import { X, Trash2, Repeat, ChevronDown, Archive, Link, Unlink, Clock, Calendar, Inbox, CalendarCheck, XCircle, Paperclip, ExternalLink, Check, AlertTriangle, Tag, Upload, FileText, Bell, PauseCircle, Layers, Sparkles, ArrowLeft, Flag, ListChecks, MoreHorizontal } from 'lucide-react';
 import { GroupNamePrompt } from '@/components/GroupNamePrompt';
 import { AttachmentLightbox } from '@/components/AttachmentLightbox';
 import { AttachmentThumb } from '@/components/AttachmentThumb';
@@ -23,6 +23,7 @@ import { Calendar as CalendarPicker } from '@/components/ui/calendar';
 import { DurationPicker } from '@/components/ScrollWheelPicker';
 import { format, differenceInCalendarDays } from 'date-fns';
 import { getAppClock } from '@/lib/appEntryDestination';
+import { formatMinutes } from '@/lib/analytics';
 import './taskEditor.css';
 import { DescriptionWithLinks } from '@/components/DescriptionWithLinks';
 import { toast } from 'sonner';
@@ -557,19 +558,38 @@ export function TaskEditPanel() {
   const today = getAppClock(new Date(), useTimezoneStore.getState().timezone).date;
   const dueDays = dueDate ? differenceInCalendarDays(new Date(dueDate+'T12:00:00'),new Date(today+'T12:00:00')) : null;
   const dueLabel = dueDays === null ? '' : dueDays < 0 ? `${Math.abs(dueDays)}d overdue` : dueDays === 0 ? 'Due today' : `${dueDays}d left`;
+  const scheduleLabel = (() => {
+    if (!task) return '';
+    if (task.inWaitingRoom) return 'Limbo';
+    const day = task.date ? format(new Date(task.date + 'T12:00:00'), 'EEE d MMM') : '';
+    if (!task.time) return day;
+    // "9–10:30 am", "11:30 am–1 pm": drop :00 and share the period when both match.
+    const [h, m] = task.time.split(':').map(Number);
+    const part = (mins: number) => {
+      const [clock, period] = formatTime12h(mins).split(' ');
+      return { clock: clock.replace(/:00$/, ''), period: period.toLowerCase() };
+    };
+    const start = part(h * 60 + m);
+    if (!task.duration) return [day, `${start.clock} ${start.period}`].filter(Boolean).join(' · ');
+    const end = part(h * 60 + m + task.duration);
+    const range = start.period === end.period
+      ? `${start.clock}–${end.clock} ${end.period}`
+      : `${start.clock} ${start.period}–${end.clock} ${end.period}`;
+    return [day, range].filter(Boolean).join(' · ');
+  })();
   const openSetting = (open:()=>void, anchor?: HTMLElement) => {
     if (anchor) setSettingAnchor(anchor);
     setEditingDetails(true);
     open();
   };
   const attributes = [
-    ...(dueDate ? [<button key="due" aria-label="Edit due date" title={dueDate} onClick={(event)=>openSetting(()=>setShowDuePicker(true), event.currentTarget)}>{dueLabel}</button>] : []),
-    <button key="tag" aria-label="Edit tag" className={!taskCategory?'missing-tag':''} onClick={(event)=>openSetting(()=>setShowCatPicker(true), event.currentTarget)}>{tagLabel || 'Add tag'}</button>,
-    ...(reminders.length ? [<button key="reminders" aria-label="Edit reminders" title="Reminders" onClick={()=>setShowReminderModal(true)}><Bell/></button>] : []),
-    ...(taskIcon ? [<button key="icon" aria-label="Edit task icon" onClick={(event)=>openSetting(()=>setShowIconPicker(true), event.currentTarget)}>{(() => {const Icon=getIconByName(taskIcon)||Sparkles;return <Icon/>;})()}</button>] : []),
-    ...(priority ? [<button key="priority" aria-label="Edit priority" onClick={(event)=>openSetting(()=>setShowPriorityPicker(true), event.currentTarget)}>{PRIORITY_LABELS[priority]}</button>] : []),
-    ...(recurrenceType !== 'none' ? [<button key="repeat" aria-label="Edit repeat" onClick={()=>openSetting(()=>setShowRecurrence(true))}>{recurrenceLabel(buildRecurrence())}</button>] : []),
-    ...(isRoutine && recurrenceType !== 'none' ? [<button key="routine" aria-label="Turn off routine" onClick={()=>setIsRoutine(false)}>Routine</button>] : []),
+    <button key="due" aria-label="Edit due date" title={dueDate || 'Due date'} className="paper-meta" data-state-tone={dueDays !== null && dueDays < 0 ? 'warning' : dueDate ? 'set' : 'empty'} onClick={(event)=>openSetting(()=>setShowDuePicker(true), event.currentTarget)}><CalendarCheck strokeWidth={1.5}/>{dueDate ? dueLabel : 'Due'}</button>,
+    <button key="tag" aria-label="Edit tag" className={`paper-meta ${!taskCategory?'missing-tag':''}`} data-state-tone={taskCategory ? 'set' : 'empty'} onClick={(event)=>openSetting(()=>setShowCatPicker(true), event.currentTarget)}><Tag strokeWidth={1.5}/>{tagLabel || 'Tag'}</button>,
+    ...(reminders.length ? [<button key="reminders" className="paper-meta" data-state-tone="set" aria-label="Edit reminders" title="Reminders" onClick={()=>setShowReminderModal(true)}><Bell strokeWidth={1.5}/>{reminders.length > 1 ? reminders.length : ''}</button>] : []),
+    ...(taskIcon ? [<button key="icon" className="paper-meta" data-state-tone="set" aria-label="Edit task icon" onClick={(event)=>openSetting(()=>setShowIconPicker(true), event.currentTarget)}>{(() => {const Icon=getIconByName(taskIcon)||Sparkles;return <Icon strokeWidth={1.5}/>;})()}</button>] : []),
+    ...(priority ? [<button key="priority" className="paper-meta" data-state-tone="set" aria-label="Edit priority" onClick={(event)=>openSetting(()=>setShowPriorityPicker(true), event.currentTarget)}><Flag strokeWidth={1.5}/>{PRIORITY_LABELS[priority]}</button>] : []),
+    ...(recurrenceType !== 'none' ? [<button key="repeat" className="paper-meta" data-state-tone="set" aria-label="Edit repeat" onClick={()=>openSetting(()=>setShowRecurrence(true))}><Repeat strokeWidth={1.5}/>{recurrenceLabel(buildRecurrence())}</button>] : []),
+    ...(isRoutine && recurrenceType !== 'none' ? [<button key="routine" className="paper-meta" data-state-tone="set" aria-label="Turn off routine" onClick={()=>setIsRoutine(false)}><ListChecks strokeWidth={1.5}/>Routine</button>] : []),
   ];
   const settingControls = (<div className={`task-editor-controls ${showSettings?'settings-controls':'quick-controls'}`} hidden={!showSettings && !editingDetails && !showDuePicker && !showCatPicker && !showIconPicker && !showPriorityPicker && !showRecurrence}>
               {/* Due date */}
@@ -844,8 +864,9 @@ export function TaskEditPanel() {
           >
             <div className="task-editor-header">
               <div className="task-editor-header-left">
-                <button aria-label={showSettings?'Back to task':'Open task settings'} className="task-editor-menu" onClick={()=>{setShowSettings(!showSettings);setEditingDetails(false);setShowRecurrence(false);}}>{showSettings?<ArrowLeft/>:<Menu/>}</button>
-                {showSettings?<span>Back to task</span>:<div className="task-editor-attributes" aria-label="Applied task attributes">{attributes.map((item,i)=><span key={item.key}>{i>0&&<span className="task-editor-divider" aria-hidden="true">|</span>}{item}</span>)}</div>}
+                {showSettings
+                  ? <><button aria-label="Back to task" className="task-editor-menu" onClick={()=>{setShowSettings(false);setEditingDetails(false);setShowRecurrence(false);}}><ArrowLeft/></button><span>Back to task</span></>
+                  : <span className="paper-sheet-destination">{scheduleLabel}</span>}
               </div>
               <div className="flex items-center gap-2">
                 <AnimatePresence mode="wait">
@@ -941,7 +962,7 @@ export function TaskEditPanel() {
                     const val = e.target.value;
                     setTitle(val);
                   }}
-                  placeholder="Task name…"
+                  placeholder="Task name"
                   className="w-full bg-transparent text-foreground leading-tight focus:outline-none placeholder:text-muted-foreground/40 mb-1"
                 />
                 <TagAutocomplete
@@ -955,6 +976,20 @@ export function TaskEditPanel() {
                 />
               </div>
 
+              {/* ─── Metadata: due and tag always, set attributes after; everything else behind ••• ─── */}
+              <div className="paper-meta-row task-editor-attributes" aria-label="Applied task attributes" hidden={showSettings}>
+                {task.duration ? <span className="paper-meta" data-state-tone="set"><Clock strokeWidth={1.5}/>{formatMinutes(task.duration)}</span> : null}
+                {attributes}
+                <button className="paper-meta paper-meta-icon" aria-label="Attach a file" title="Attach a file" disabled={isUploading}
+                  onClick={() => fileInputRef.current?.click()}>
+                  {isUploading ? <Upload strokeWidth={1.5} className="animate-pulse"/> : <Paperclip strokeWidth={1.5}/>}
+                </button>
+                <button aria-label="Open task settings" title="More options" className="paper-meta paper-meta-more"
+                  onClick={()=>{setShowSettings(true);setEditingDetails(false);setShowRecurrence(false);}}>
+                  <MoreHorizontal strokeWidth={1.5}/>
+                </button>
+              </div>
+
               {/* ─── Subtitle / Description (always fully visible) ─── */}
               <div ref={detailsRef} className="task-editor-details-group" onFocusCapture={()=>setEditingDetails(true)}>
                 <div className="task-editor-description" hidden={showSettings}>
@@ -963,7 +998,7 @@ export function TaskEditPanel() {
                 onChange={(val) => {
                   setDescription(val);
                 }}
-                placeholder="Description"
+                placeholder="Add details"
               />
                 </div>
                 {settingControls}

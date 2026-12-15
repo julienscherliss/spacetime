@@ -16,7 +16,7 @@ export function DailyCompletionModal() {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-background/60 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center paper-sheet-overlay"
           onClick={dismissCompletionStats}
         >
           <motion.div
@@ -24,7 +24,7 @@ export function DailyCompletionModal() {
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.95 }}
             transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-            className="text-center px-8"
+            className="paper-type text-center px-8"
             onClick={(e) => e.stopPropagation()}
           >
             <CheckCircle size={36} className="text-primary mx-auto mb-5" strokeWidth={1.5} />
@@ -42,7 +42,7 @@ export function DailyCompletionModal() {
               onClick={dismissCompletionStats}
               className="mt-6 px-5 py-2 rounded-sm border border-border text-foreground/60 font-mono text-[9px] tracking-widest hover:bg-muted/40 transition-colors"
             >
-              DISMISS
+              Dismiss
             </button>
           </motion.div>
         </motion.div>

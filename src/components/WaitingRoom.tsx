@@ -177,7 +177,7 @@ export function WaitingRoom({ open, onClose }: { open: boolean; onClose: () => v
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="fixed inset-0 z-40 bg-background/40 backdrop-blur-[2px]"
+              className="paper-sheet-overlay fixed inset-0 z-40"
               onClick={onClose}
             />
             <motion.div
@@ -185,7 +185,7 @@ export function WaitingRoom({ open, onClose }: { open: boolean; onClose: () => v
               animate={isMobile ? { y: 0 } : { x: 0, opacity: 1 }}
               exit={isMobile ? { y: '100%' } : { x: 320, opacity: 0 }}
               transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-              className={`fixed z-50 bg-card border-border shadow-lg flex flex-col ${
+              className={`paper-sheet paper-drawer fixed z-50 flex flex-col ${
                 isMobile
                   ? 'left-0 right-0 bottom-0 top-[40%] border-t rounded-t-lg'
                   : 'right-0 top-0 bottom-0 w-80 border-l'
@@ -195,7 +195,7 @@ export function WaitingRoom({ open, onClose }: { open: boolean; onClose: () => v
                 <div className="flex items-center gap-2">
                   <PauseCircle size={14} className="text-muted-foreground/50" />
                   <span className="text-[12px] font-mono tracking-[0.12em] text-foreground font-medium">
-                    LIMBO
+                    Limbo
                   </span>
                   <span className="text-[11px] font-mono text-muted-foreground/40">{waitingTasks.length}</span>
                 </div>
@@ -207,12 +207,9 @@ export function WaitingRoom({ open, onClose }: { open: boolean; onClose: () => v
                 </button>
               </div>
 
-              <div className="px-4 py-3 border-b border-border/30 bg-muted/20">
+              <div className="px-4 py-3">
                 <p className="text-[11px] font-mono text-muted-foreground/60 leading-relaxed">
-                  Things left undone tend to gather here.
-                </p>
-                <p className="text-[11px] font-mono text-muted-foreground/50 leading-relaxed mt-1">
-                  Take a moment to decide what still matters—and what doesn't.
+                  Unfinished tasks appear here after their scheduled time.
                 </p>
               </div>
 
@@ -220,8 +217,7 @@ export function WaitingRoom({ open, onClose }: { open: boolean; onClose: () => v
                 {waitingTasks.length === 0 ? (
                   <div className="text-center py-12 px-4">
                     <PauseCircle size={24} className="mx-auto text-muted-foreground/15 mb-3" />
-                    <p className="text-[12px] font-mono text-muted-foreground/30 tracking-wider">LIMBO IS EMPTY</p>
-                    <p className="text-[11px] font-mono text-muted-foreground/20 mt-1">tasks that pass their time move here</p>
+                    <p className="text-[12px] font-mono text-muted-foreground/30 tracking-wider">Nothing here right now</p>
                   </div>
                 ) : (
                   <div className="space-y-px">

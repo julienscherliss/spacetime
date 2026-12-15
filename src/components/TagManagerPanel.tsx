@@ -186,18 +186,18 @@ export function TagManagerPanel({ open, onClose }: TagManagerPanelProps) {
   return (
     <>
       <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center">
-        <div className="absolute inset-0 bg-black/20 backdrop-blur-[2px]" onClick={onClose} />
+        <div className="paper-sheet-overlay absolute inset-0" onClick={onClose} />
         <motion.div
           initial={{ y: '100%', opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           exit={{ y: '100%', opacity: 0 }}
           transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-          className="relative bg-card border border-border rounded-t-xl sm:rounded-xl w-full sm:max-w-2xl max-h-[80vh] flex flex-col shadow-lg"
+          className="paper-sheet relative w-full sm:max-w-2xl max-h-[80vh] flex flex-col"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
           <div className="flex items-center justify-between px-5 py-3 border-b border-border/40">
-            <span className="text-[12px] font-mono tracking-[0.14em] text-foreground font-semibold">MANAGE TAGS</span>
+            <span className="text-[12px] font-mono tracking-[0.14em] text-foreground font-semibold">Manage tags</span>
             <button onClick={onClose} className="text-muted-foreground hover:text-foreground transition-colors">
               <X size={16} strokeWidth={1.5} />
             </button>

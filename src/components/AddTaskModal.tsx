@@ -130,7 +130,7 @@ export function AddTaskModal() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-background/60 backdrop-blur-[2px] p-0 sm:p-4"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center paper-sheet-overlay p-0 sm:p-4"
             onClick={requestClose}
           >
             <motion.div
@@ -138,7 +138,7 @@ export function AddTaskModal() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 40 }}
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              className="bg-card border border-border rounded-t-lg sm:rounded-sm w-full max-w-sm shadow-lg"
+              className="paper-sheet w-full max-w-[480px]"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Metadata chips row */}
@@ -325,7 +325,7 @@ export function AddTaskModal() {
                   disabled={!title.trim()}
                   className="w-full py-3 rounded-sm bg-primary text-primary-foreground font-mono text-[11px] tracking-widest hover:bg-primary/90 disabled:opacity-20 disabled:cursor-not-allowed transition-colors"
                 >
-                  CREATE
+                  Create
                 </button>
               </div>
             </motion.div>

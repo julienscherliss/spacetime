@@ -35,7 +35,7 @@ export function CalendarPanel() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-40 bg-background/30 backdrop-blur-[1px]"
+            className="paper-sheet-overlay fixed inset-0 z-40"
             onClick={() => setPanelOpen(false)}
           />
           <motion.div
@@ -43,7 +43,7 @@ export function CalendarPanel() {
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 20 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className={`fixed z-50 bg-card border border-border rounded-sm shadow-lg overflow-hidden ${
+            className={`paper-sheet fixed z-50 overflow-hidden ${
               isMobile
                 ? 'left-3 right-3 top-14 max-w-sm mx-auto'
                 : 'right-3 top-14 w-72'
@@ -53,7 +53,7 @@ export function CalendarPanel() {
             <div className="flex items-center justify-between px-4 py-3 border-b border-border/50">
               <div className="flex items-center gap-2">
                 <CalIcon size={13} strokeWidth={1.5} className="text-muted-foreground/60" />
-                <span className="text-[11px] font-mono tracking-widest text-foreground">CALENDARS</span>
+                <span className="text-[11px] font-mono tracking-widest text-foreground">Calendars</span>
               </div>
               <button
                 onClick={() => setPanelOpen(false)}
@@ -74,14 +74,14 @@ export function CalendarPanel() {
                 ) : (
                 <div className="text-center py-6">
                   <p className="text-[11px] font-mono text-muted-foreground/50 tracking-wider mb-4">
-                    CONNECT GOOGLE CALENDAR
+                    Connect Google Calendar
                   </p>
                   <button
                     onClick={startAuth}
                     disabled={loading}
                     className="px-4 py-2 rounded-sm text-[11px] font-mono tracking-wider border border-primary/20 text-primary hover:bg-primary/5 transition-colors disabled:opacity-50"
                   >
-                    {loading ? 'CONNECTING...' : 'CONNECT'}
+                    {loading ? 'CONNECTING...' : 'Connect'}
                   </button>
                 </div>
                 )
@@ -113,7 +113,7 @@ export function CalendarPanel() {
 
                   {calendars.length === 0 ? (
                     <p className="text-[10px] font-mono text-muted-foreground/30 tracking-wider">
-                      NO CALENDARS FOUND
+                      No calendars found
                     </p>
                   ) : (
                     <div className="space-y-0.5">
