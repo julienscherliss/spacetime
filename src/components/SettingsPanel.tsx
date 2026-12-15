@@ -160,118 +160,12 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-8 w-full max-w-2xl mx-auto space-y-4">
-          {/* Help & Tips — top of settings */}
-          <div className="space-y-2">
-            <button
-              onClick={() => setHelpOpen(true)}
-              className="hidden sm:flex w-full items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
-            >
-              <HelpCircle size={14} strokeWidth={1.5} />
-              <span>Help & tips</span>
-            </button>
-            <button
-              onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('toggle-feedback')); }}
-              className="w-full flex items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/5 transition-colors"
-            >
-              <MessageSquarePlus size={14} strokeWidth={1.5} />
-              <span>Send feedback</span>
-            </button>
-          </div>
-
-          {/* Auto-detect toggle */}
-          <div>
-            <div className="flex items-center gap-1.5 mb-2">
-              <MapPin size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Location</span>
-            </div>
-            <button
-              onClick={() => {
-                const newVal = !autoDetect;
-                setAutoDetect(newVal);
-                if (newVal) {
-                  setTimezone(detectedTz);
-                }
-              }}
-              className="w-full flex items-center justify-between bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px]"
-            >
-              <div className="text-left">
-                <div className="text-[12px] font-mono text-foreground">Use current time zone</div>
-                <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">
-                  Auto-detect from device location
-                </div>
-              </div>
-              <div className={`w-9 h-5 rounded-full transition-colors flex items-center px-0.5 ${
-                autoDetect ? 'bg-primary justify-end' : 'bg-border justify-start'
-              }`}>
-                <div className="w-4 h-4 rounded-full bg-white shadow-sm" />
-              </div>
-            </button>
-          </div>
-
-          {/* Timezone section */}
-          <div>
-            <div className="flex items-center gap-1.5 mb-2">
-              <Globe size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Timezone</span>
-            </div>
-
-            <div className="bg-muted/30 border border-border/50 rounded-sm p-3 mb-2 min-h-[48px] flex items-center justify-between">
-              <div>
-                <div className="text-[12px] font-mono text-foreground">{timezone.replace(/_/g, ' ')}</div>
-                <div className="text-[10px] font-mono text-muted-foreground/60 mt-0.5">{getTzAbbr(timezone)}</div>
-              </div>
-              {autoDetect && (
-                <span className="text-[9px] font-mono text-primary/60 tracking-wider">Auto</span>
-              )}
-            </div>
-
-            {!autoDetect && showAdvanced && (
-              <>
-                <div className="relative mb-2">
-                  <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground/40" />
-                  <input
-                    type="text"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search timezones..."
-                    className="w-full bg-background border border-border/50 rounded-sm pl-8 pr-3 py-2.5 text-[12px] font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:border-primary/30 min-h-[44px]"
-                  />
-                </div>
-
-                <div className="max-h-48 overflow-y-auto border border-border/30 rounded-sm">
-                  {filtered.map((tz) => (
-                    <button
-                      key={tz}
-                      onClick={() => {
-                        setTimezone(tz);
-                        setSearch('');
-                      }}
-                      className={`w-full text-left px-3 py-2.5 text-[12px] font-mono transition-colors flex items-center justify-between min-h-[44px] ${
-                        tz === timezone
-                          ? 'bg-primary/8 text-primary'
-                          : 'text-foreground/60 hover:bg-muted/40 hover:text-foreground'
-                      }`}
-                    >
-                      <span className="truncate">{tz.replace(/_/g, ' ')}</span>
-                      <span className="text-[10px] text-muted-foreground/40 ml-2 shrink-0">{getTzAbbr(tz)}</span>
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-            {!autoDetect && !showAdvanced && (
-              <div className="text-[10px] font-mono text-muted-foreground/40 mt-1">
-                Enable Advanced (top of settings) to pick a timezone manually.
-              </div>
-            )}
-          </div>
-
           {/* Routines timezone behavior — advanced */}
           {showAdvanced && (
           <div className="border-t border-border/30 pt-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Repeat size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Routines</span>
+              <span className="paper-settings-heading">Routines</span>
             </div>
             <button
               onClick={() => setRoutinesFixedTime(!routinesFixedTime)}
@@ -297,7 +191,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="border-t border-border/30 pt-4">
             <div className="flex items-center gap-1.5 mb-2">
               <CalIcon size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Google Calendar</span>
+              <span className="paper-settings-heading">Google Calendar</span>
             </div>
 
             {!connected ? (
@@ -383,7 +277,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="mb-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Sliders size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Day tab toggle</span>
+              <span className="paper-settings-heading">Day tab toggle</span>
             </div>
             <div className="text-[10px] font-mono text-muted-foreground/50 mb-2">
               Tap the Day tab while on Day view to swap between Timeline and this view
@@ -424,7 +318,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="mb-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Sunrise size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Day window</span>
+              <span className="paper-settings-heading">Day window</span>
             </div>
             <div className="text-[10px] font-mono text-muted-foreground/50 mb-2">
               Hours shown on Timeline (day &amp; week) and Sequencer. Default 6 AM – 9 PM.
@@ -470,7 +364,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                 onClick={() => setDayHours(6, 21)}
                 className="mt-2 text-[10px] font-mono tracking-wider text-muted-foreground/60 hover:text-foreground"
               >
-                RESET TO DEFAULT (6 AM – 9 PM)
+                Reset to 6 am – 9 pm
               </button>
             )}
           </div>
@@ -499,7 +393,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="mb-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Shield size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Task mobility</span>
+              <span className="paper-settings-heading">Task mobility</span>
             </div>
             <div className="text-[10px] font-mono text-muted-foreground/50 mb-2">
               Controls how tasks resist being moved
@@ -535,7 +429,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="mb-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Bell size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Notifications</span>
+              <span className="paper-settings-heading">Notifications</span>
             </div>
             <div className="text-[10px] font-mono text-muted-foreground/50 mb-2">
               5 min warning before task end + alarm at completion time
@@ -685,7 +579,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="border-t border-border/30 pt-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Volume2 size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Sound</span>
+              <span className="paper-settings-heading">Sound</span>
             </div>
             <button
               onClick={() => {
@@ -715,7 +609,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
 
             <div className="flex items-center gap-1.5 mb-2">
               <Moon size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Appearance</span>
+              <span className="paper-settings-heading">Appearance</span>
             </div>
             <button
               onClick={() => setDarkMode(!darkMode)}
@@ -742,7 +636,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
               <div className="text-left">
                 <div className="text-[12px] font-mono text-foreground">Show completed tasks</div>
                 <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">
-                  Keep completed tasks visible on timeline with strikethrough
+                  Keep completed tasks on the timeline, dimmed with a checkmark
                 </div>
               </div>
               <div className={`w-9 h-5 rounded-full transition-colors flex items-center px-0.5 ${
@@ -822,11 +716,95 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
             {showAdvanced && <ColorSchemePanel />}
           </div>
 
+          {/* Time zone */}
+          <div className="border-t border-border/30 pt-4">
+            <div className="flex items-center gap-1.5 mb-2">
+              <MapPin size={12} strokeWidth={1.5} className="text-muted-foreground" />
+              <span className="paper-settings-heading">Time zone</span>
+            </div>
+            <button
+              onClick={() => {
+                const newVal = !autoDetect;
+                setAutoDetect(newVal);
+                if (newVal) {
+                  setTimezone(detectedTz);
+                }
+              }}
+              className="w-full flex items-center justify-between bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px]"
+            >
+              <div className="text-left">
+                <div className="text-[12px] font-mono text-foreground">Use current time zone</div>
+                <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">
+                  Auto-detect from device location
+                </div>
+              </div>
+              <div className={`w-9 h-5 rounded-full transition-colors flex items-center px-0.5 ${
+                autoDetect ? 'bg-primary justify-end' : 'bg-border justify-start'
+              }`}>
+                <div className="w-4 h-4 rounded-full bg-white shadow-sm" />
+              </div>
+            </button>
+          </div>
+
+          {/* Timezone — same section as automatic detection */}
+          <div className="-mt-2">
+
+            <div className="bg-muted/30 border border-border/50 rounded-sm p-3 mb-2 min-h-[48px] flex items-center justify-between">
+              <div>
+                <div className="text-[12px] font-mono text-foreground">{timezone.replace(/_/g, ' ')}</div>
+                <div className="text-[10px] font-mono text-muted-foreground/60 mt-0.5">{getTzAbbr(timezone)}</div>
+              </div>
+              {autoDetect && (
+                <span className="text-[9px] font-mono text-primary/60 tracking-wider">Auto</span>
+              )}
+            </div>
+
+            {!autoDetect && showAdvanced && (
+              <>
+                <div className="relative mb-2">
+                  <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground/40" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search timezones..."
+                    className="w-full bg-background border border-border/50 rounded-sm pl-8 pr-3 py-2.5 text-[12px] font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:border-primary/30 min-h-[44px]"
+                  />
+                </div>
+
+                <div className="max-h-48 overflow-y-auto border border-border/30 rounded-sm">
+                  {filtered.map((tz) => (
+                    <button
+                      key={tz}
+                      onClick={() => {
+                        setTimezone(tz);
+                        setSearch('');
+                      }}
+                      className={`w-full text-left px-3 py-2.5 text-[12px] font-mono transition-colors flex items-center justify-between min-h-[44px] ${
+                        tz === timezone
+                          ? 'bg-primary/8 text-primary'
+                          : 'text-foreground/60 hover:bg-muted/40 hover:text-foreground'
+                      }`}
+                    >
+                      <span className="truncate">{tz.replace(/_/g, ' ')}</span>
+                      <span className="text-[10px] text-muted-foreground/40 ml-2 shrink-0">{getTzAbbr(tz)}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            {!autoDetect && !showAdvanced && (
+              <div className="text-[10px] font-mono text-muted-foreground/40 mt-1">
+                Enable Advanced (top of settings) to pick a timezone manually.
+              </div>
+            )}
+          </div>
+
           {/* Change Password */}
           <div className="border-t border-border/30 pt-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Lock size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Account</span>
+              <span className="paper-settings-heading">Account</span>
             </div>
 
             {pwMode === 'closed' && (
@@ -878,7 +856,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                   disabled={pwLoading}
                   className="w-full flex items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground/60 hover:text-foreground hover:bg-muted/50 transition-colors disabled:opacity-50"
                 >
-                  {pwLoading ? 'SIGNING OUT...' : "FORGOT PASSWORD? SIGN OUT & USE CODE"}
+                  {pwLoading ? 'Signing out…' : 'Forgot your password? Sign out and use a code'}
                 </button>
               </div>
             )}
@@ -975,7 +953,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="border-t border-border/30 pt-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Lock size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">Subscription</span>
+              <span className="paper-settings-heading">Subscription</span>
             </div>
             {(() => {
               const sub = subscription;
@@ -1070,10 +1048,32 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
             </div>
           )}
 
+          {/* Support */}
+          <div className="border-t border-border/30 pt-4 space-y-2">
+            <div className="flex items-center gap-1.5 mb-2">
+              <HelpCircle size={12} strokeWidth={1.5} className="text-muted-foreground" />
+              <span className="paper-settings-heading">Support</span>
+            </div>
+            <button
+              onClick={() => setHelpOpen(true)}
+              className="hidden sm:flex w-full items-center justify-start gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
+            >
+              <HelpCircle size={14} strokeWidth={1.5} />
+              <span>Help & tips</span>
+            </button>
+            <button
+              onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('toggle-feedback')); }}
+              className="w-full flex items-center justify-start gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
+            >
+              <MessageSquarePlus size={14} strokeWidth={1.5} />
+              <span>Send feedback</span>
+            </button>
+          </div>
+
           {/* Account — Privacy / Terms / Recently Deleted / Delete Account */}
           <div className="border-t border-border/30 pt-4 space-y-2">
             <div className="text-[10px] font-mono text-muted-foreground/50 tracking-[0.18em] mb-1">
-              Account
+              Privacy and data
             </div>
             <a
               href="/privacy"

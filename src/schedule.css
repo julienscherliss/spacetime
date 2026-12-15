@@ -688,3 +688,7 @@ button.paper-meta[data-active=true] { text-decoration: underline; text-decoratio
 .paper-insights :is(button, span, div)[class*="rounded-full"][class*="border"] { border-color: var(--paper-line); }
 .paper-insights [class*="bg-primary"]:not([class*="bg-primary\/"]) { background-color: color-mix(in srgb, var(--paper-ink) 70%, transparent); }
 .paper-tabtext.is-small { font-size: 14px; min-height: 32px; }
+
+/* Settings: section headings read as headings, not captions. */
+.paper-settings-heading { font: 400 17px var(--paper-font); letter-spacing: -.02em; color: var(--paper-ink); }
+.paper-library .paper-settings-heading { font-size: 17px; }
