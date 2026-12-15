@@ -393,6 +393,9 @@ button.paper-meta:hover, button.paper-meta:hover svg { color: var(--paper-ink); 
    left-aligned options; the title and metadata row stay anchored above. */
 button.paper-meta[data-active=true], button.paper-meta[data-active=true] svg { color: var(--paper-ink); }
 button.paper-meta[data-active=true] { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 6px; }
+/* The metadata row marks focus the same way it marks the open control: an underline, never a box. */
+.paper-sheet button.paper-meta:focus-visible { outline: none; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 6px; color: var(--paper-ink); }
+.paper-sheet .paper-panel-option:focus-visible { outline: none; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 5px; }
 .paper-panel { padding: 4px 0 6px; }
 .paper-panel-head { min-height: 40px; display: flex; align-items: center; margin-bottom: 6px; }
 .paper-panel-filter {
@@ -433,15 +436,25 @@ button.paper-meta[data-active=true] { text-decoration: underline; text-decoratio
 .paper-panel-list > .paper-panel-option.is-destructive { margin-top: 6px; }
 .paper-panel-attachments { margin-bottom: 6px; }
 .paper-panel-attachments button { font-size: var(--paper-small); }
-.paper-panel-presets { display: flex; flex-wrap: wrap; gap: 0 22px; margin-bottom: 4px; }
+/* Due: quick choices in a column beside the calendar, so the panel reads as one block. */
+.paper-panel-due { display: grid; grid-template-columns: minmax(120px, 1fr) auto; column-gap: 28px; align-items: start; }
+.paper-panel-presets { display: flex; flex-direction: column; padding-top: 2px; }
+.paper-panel-presets .paper-panel-option { min-height: 40px; }
+.paper-panel-presets .is-quiet { margin-top: 8px; }
+@media (max-width: 520px) {
+  .paper-panel-due { grid-template-columns: 1fr; }
+  .paper-panel-presets { flex-direction: row; flex-wrap: wrap; gap: 0 20px; margin-bottom: 4px; }
+  .paper-panel-presets .is-quiet { margin-top: 0; }
+}
 /* Minimal calendar: sans type, no boxes, graphite selection, orange today. */
 .paper-calendar { padding: 0 !important; font-family: var(--paper-font); }
 .paper-calendar :is(button, th, td, .text-sm, .text-xs) { font-family: var(--paper-font) !important; }
 .paper-calendar [role=gridcell], .paper-calendar td button, .paper-calendar th { font-size: 15px !important; }
 .paper-calendar :is(button[name=day], td button) { border-radius: 50%; font-weight: 400; }
 .paper-calendar :is(button[aria-selected=true], [aria-selected=true] > button, .bg-primary) {
-  background: var(--paper-ink) !important; color: var(--paper-sheet) !important;
+  background: color-mix(in srgb, var(--paper-ink) 82%, transparent) !important; color: var(--paper-sheet) !important;
 }
+.paper-calendar :is(button[name=day], td button):focus-visible { outline: 1px solid color-mix(in srgb, var(--paper-ink) 45%, transparent); outline-offset: 1px; }
 .paper-calendar button:hover { background: color-mix(in srgb, var(--paper-ink) 6%, transparent) !important; color: var(--paper-ink) !important; }
 .paper-calendar td:has([aria-selected]) { background: transparent !important; }
 .paper-calendar .paper-day-today:not([aria-selected=true]) { color: var(--paper-now) !important; font-weight: 500; }
