@@ -73,6 +73,14 @@ it('asks the local model to shorten a medium-length title the rules cannot short
   expect(await suggestTitle(input, notes, model)).toEqual({ title: 'Prepare budget', details: notes + '\n\n' + input });
 });
 
+it.each([
+  ['work on spacetime app', 'Work on Spacetime'],
+  ['Make some lasagna for ari', 'Make lasagna for Ari'],
+])('can clean up shorter conversational phrases in the sample: %s', async (input, title) => {
+  const model = vi.fn(async () => title);
+  expect(await suggestTitle(input, '', model, true)).toEqual({ title, details: input });
+});
+
 it.each(['Prepare software', 'Budget project', 'Prepare the', 'Prepare\nproject budget', ''])(
   'discards ungrounded or malformed native suggestion "%s"', async result => {
     expect(await suggestTitle(long, notes, async () => result)).toBeUndefined();

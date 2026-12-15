@@ -86,12 +86,13 @@ export function captureTitle(title: string, details = '') {
 
 // The native model can only select words from one clear action, in order.
 // Reject invented names, a different verb, explanations and partial clauses.
-export async function suggestTitle(title: string, details: string, suggest: (text: string) => Promise<string | undefined>) {
-  if (!useTitlePreference.getState().enabled || title.length < 32) return;
+export async function suggestTitle(title: string, details: string, suggest: (text: string) => Promise<string | undefined>, tryShortPhrases = false) {
+  if (!useTitlePreference.getState().enabled || title.length < (tryShortPhrases ? 20 : 32)) return;
   const text = actionText(title);
-  if (!actions.test(text) || text.split(' ').length < 5 || /\b(?:him|her|them|it|someone|somebody)\b/i.test(text)) return;
+  if ((!tryShortPhrases && !actions.test(text)) || text.split(' ').length < (tryShortPhrases ? 4 : 5) ||
+      /\b(?:him|her|them|it|someone|somebody)\b/i.test(text)) return;
   const result = (await suggest(text))?.trim();
-  if (!result || result.length > 40 || result.length > title.length * 0.7 ||
+  if (!result || result.length > 40 || result.length > title.length * (tryShortPhrases ? 0.85 : 0.7) ||
       !/^[\p{L}\d’'-]+(?: [\p{L}\d’'-]+){1,4}$/u.test(result) ||
       /\b(?:the|a|an|to|for|it|this|that|them|and|with|on|of|before|after|by)$/i.test(result)) return;
   const source = text.toLowerCase().replace(/[,.]/g, '').split(' ');

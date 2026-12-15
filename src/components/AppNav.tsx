@@ -15,6 +15,7 @@ import {
 import { useQuickAddStore } from '@/store/quickAddStore';
 import { Plus } from 'lucide-react';
 import { useBillingStore } from '@/store/billingStore';
+import { SampleTitleAI } from '@/sample/SampleTitleAI';
 
 const views: { mode: ViewMode; icon: typeof Focus; label: string }[] = [
   { mode: 'focus', icon: Focus, label: 'FOCUS' },
@@ -375,7 +376,10 @@ export function AppNav() {
           <PopoverTrigger asChild>
             <button title="More" aria-label="More"><MoreHorizontal size={20} strokeWidth={1.5} /></button>
           </PopoverTrigger>
-          <PopoverContent align="end" className="paper-menu w-60 p-1 max-h-[80vh] overflow-y-auto">{menu}</PopoverContent>
+          <PopoverContent align="end" className="paper-menu w-60 p-1 max-h-[80vh] overflow-y-auto">
+            {menu}
+            {import.meta.env.DEV && import.meta.env.MODE === 'sample' && <SampleTitleAI />}
+          </PopoverContent>
         </Popover>
       </div>
     </nav>

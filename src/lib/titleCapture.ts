@@ -8,6 +8,7 @@ interface NativeTitles {
   shorten(options: { text: string }): Promise<{ title?: string }>;
 }
 let ios: NativeTitles | undefined;
+const sample = import.meta.env.DEV && import.meta.env.MODE === 'sample';
 declare global {
   interface Window { shortenTaskTitle?: (text: string) => Promise<string | undefined> }
 }
@@ -20,6 +21,10 @@ async function onDevice(text: string) {
     }
     if (Capacitor.getPlatform() === 'electron' || isElectron()) {
       return await window.shortenTaskTitle?.(text);
+    }
+    if (sample) {
+      const { shortenWithBrowserModel } = await import('@/sample/browserTitleModel');
+      return await shortenWithBrowserModel(text);
     }
   } catch {
     // Older clients and unavailable models simply keep the original title.
@@ -43,7 +48,7 @@ export async function finishTaskCapture(id: string) {
   const find = () => useTaskStore.getState().tasks.find(t => t.id === id);
   const saved = find();
   if (!saved || saved.recurrence || saved.type !== 'one-time') return;
-  const result = await suggestTitle(saved.title, saved.description ?? '', onDevice);
+  const result = await suggestTitle(saved.title, saved.description ?? '', onDevice, sample);
   const store = useTaskStore.getState();
   if (result && useTitlePreference.getState().enabled && store.editingTaskId !== id && find() === saved) {
     store.updateTask(id, { title: result.title, description: result.details });
@@ -61,7 +66,7 @@ export async function finishLibraryCapture(id: string) {
   const find = () => useLibraryStore.getState().items.find(item => item.id === id);
   const saved = find();
   if (!saved) return;
-  const result = await suggestTitle(saved.title, saved.note, onDevice);
+  const result = await suggestTitle(saved.title, saved.note, onDevice, sample);
   const store = useLibraryStore.getState();
   if (result && useTitlePreference.getState().enabled && !opened.has(saved) && store.editingItemId !== id && find() === saved) {
     store.updateItem(id, { title: result.title, note: result.details });
