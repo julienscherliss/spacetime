@@ -100,13 +100,14 @@
 /* Completed work recedes: a slightly dimmer block, a muted title and a small,
    thin checkmark in the top-right corner. No strikethrough, circle or green. */
 .paper-grid [data-paper-task=minimal][data-completed=true] .paper-block {
-  background:color-mix(in srgb, var(--paper-fill) 52%, hsl(var(--background)))!important; position:relative;
+  background:color-mix(in srgb, var(--paper-fill) 32%, hsl(var(--background)))!important; position:relative;
 }
 .paper-grid [data-completed=true] .paper-block {position:relative}
-.paper-grid [data-completed=true] .paper-title {text-decoration:none!important; opacity:1; color:var(--paper-dim)!important; padding-right:16px}
+.paper-grid [data-completed=true] .paper-title {text-decoration:none!important; opacity:.8; color:var(--paper-dim)!important; padding-right:16px}
+.paper-grid [data-completed=true]:hover .paper-title {opacity:1}
 .paper-grid [data-completed=true] .paper-block::after {
   content:''; position:absolute; top:7px; right:7px; width:11px; height:11px; pointer-events:none;
-  background:var(--paper-dim);
+  background:var(--paper-dim); opacity:.8;
   -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6.4 4.7 9 10 3' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;
           mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6.4 4.7 9 10 3' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;
 }
@@ -485,3 +486,7 @@ button.paper-meta[data-active=true] { text-decoration: underline; text-decoratio
 /* Full Library rows use the sidebar's due colors on their due label. */
 .paper-library-row > .flex-1 > div + div > span[data-due=soon] { color: var(--paper-ink); }
 .paper-library-row > .flex-1 > div + div > span[data-due=overdue] { color: var(--paper-now); }
+/* Sheets keep their top edge still while panels change their height. */
+@media (min-width: 768px) {
+  .task-editor-overlay.paper-sheet-overlay { align-items: flex-start; padding-top: 14vh; }
+}

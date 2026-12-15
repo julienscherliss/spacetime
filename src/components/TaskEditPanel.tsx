@@ -25,6 +25,7 @@ import { format, differenceInCalendarDays } from 'date-fns';
 import { getAppClock } from '@/lib/appEntryDestination';
 import { formatMinutes } from '@/lib/analytics';
 import { describeDue } from '@/lib/dueLabel';
+import { SheetSwap, TagPanel, DurationPanel, DuePanel, PanelList, type SheetPanelName } from '@/components/SheetPanels';
 import './taskEditor.css';
 import { DescriptionWithLinks } from '@/components/DescriptionWithLinks';
 import { toast } from 'sonner';
@@ -152,6 +153,10 @@ export function TaskEditPanel() {
   const task = tasks.find((t) => t.id === editingTaskId);
   const [showGroupPrompt, setShowGroupPrompt] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  // One surface, one decision: a metadata control swaps the body for its panel.
+  const [panel, setPanel] = useState<SheetPanelName | null>(null);
+  const togglePanel = (next: SheetPanelName) => setPanel(current => current === next ? null : next);
+  const closePanel = () => setPanel(null);
   const [editingDetails, setEditingDetails] = useState(false);
   const [showPriorityPicker, setShowPriorityPicker] = useState(false);
   const [settingAnchor, setSettingAnchor] = useState<HTMLElement | null>(null);
@@ -581,8 +586,8 @@ export function TaskEditPanel() {
     open();
   };
   const attributes = [
-    <button key="due" aria-label="Edit due date" title={dueDate ? describeDue(dueDate, new Date(today + 'T12:00:00')).sentence : 'Due date'} className="paper-meta" data-state-tone={dueDays !== null && dueDays < 0 ? 'warning' : dueDate ? 'set' : 'empty'} onClick={(event)=>openSetting(()=>setShowDuePicker(true), event.currentTarget)}><CalendarCheck strokeWidth={1.5}/>{dueDate ? dueLabel : 'Due'}</button>,
-    <button key="tag" aria-label="Edit tag" className={`paper-meta ${!taskCategory?'missing-tag':''}`} data-state-tone={taskCategory ? 'set' : 'empty'} onClick={(event)=>openSetting(()=>setShowCatPicker(true), event.currentTarget)}><Tag strokeWidth={1.5}/>{tagLabel || 'Tag'}</button>,
+    <button key="due" data-active={panel === 'due'} aria-expanded={panel === 'due'} aria-label="Edit due date" title={dueDate ? describeDue(dueDate, new Date(today + 'T12:00:00')).sentence : 'Due date'} className="paper-meta" data-state-tone={dueDays !== null && dueDays < 0 ? 'warning' : dueDate ? 'set' : 'empty'} onClick={()=>togglePanel('due')}><CalendarCheck strokeWidth={1.5}/>{dueDate ? dueLabel : 'Due'}</button>,
+    <button key="tag" data-active={panel === 'tag'} aria-expanded={panel === 'tag'} aria-label="Edit tag" className={`paper-meta ${!taskCategory?'missing-tag':''}`} data-state-tone={taskCategory ? 'set' : 'empty'} onClick={()=>togglePanel('tag')}><Tag strokeWidth={1.5}/>{tagLabel || 'Tag'}</button>,
     ...(reminders.length ? [<button key="reminders" className="paper-meta" data-state-tone="set" aria-label="Edit reminders" title="Reminders" onClick={()=>setShowReminderModal(true)}><Bell strokeWidth={1.5}/>{reminders.length > 1 ? reminders.length : ''}</button>] : []),
     ...(taskIcon ? [<button key="icon" className="paper-meta" data-state-tone="set" aria-label="Edit task icon" onClick={(event)=>openSetting(()=>setShowIconPicker(true), event.currentTarget)}>{(() => {const Icon=getIconByName(taskIcon)||Sparkles;return <Icon strokeWidth={1.5}/>;})()}</button>] : []),
     ...(priority ? [<button key="priority" className="paper-meta" data-state-tone="set" aria-label="Edit priority" onClick={(event)=>openSetting(()=>setShowPriorityPicker(true), event.currentTarget)}><Flag strokeWidth={1.5}/>{PRIORITY_LABELS[priority]}</button>] : []),
@@ -976,17 +981,44 @@ export function TaskEditPanel() {
 
               {/* ─── Metadata: due and tag always, set attributes after; everything else behind ••• ─── */}
               <div className="paper-meta-row task-editor-attributes" aria-label="Applied task attributes" hidden={showSettings}>
-                {task.duration ? <span className="paper-meta" data-state-tone="set"><Clock strokeWidth={1.5}/>{formatMinutes(task.duration)}</span> : null}
+                {task.duration ? <button type="button" className="paper-meta" data-state-tone="set" data-active={panel === 'duration'} aria-expanded={panel === 'duration'} aria-label="Duration" onClick={() => togglePanel('duration')}><Clock strokeWidth={1.5}/>{formatMinutes(task.duration)}</button> : null}
                 {attributes}
-                <button className="paper-meta paper-meta-icon" aria-label="Attach a file" title="Attach a file" disabled={isUploading}
-                  onClick={() => fileInputRef.current?.click()}>
+                <button className="paper-meta paper-meta-icon" data-active={panel === 'attachment'} aria-expanded={panel === 'attachment'}
+                  aria-label={attachments.length ? `Attachments (${attachments.length})` : 'Attachments'} title="Attachments"
+                  onClick={() => togglePanel('attachment')}>
                   {isUploading ? <Upload strokeWidth={1.5} className="animate-pulse"/> : <Paperclip strokeWidth={1.5}/>}
+                  {attachments.length > 0 && attachments.length}
                 </button>
                 <button aria-label="Open task settings" title="More options" className="paper-meta paper-meta-more"
-                  onClick={()=>{setShowSettings(true);setEditingDetails(false);setShowRecurrence(false);}}>
+                  onClick={()=>{closePanel();setShowSettings(true);setEditingDetails(false);setShowRecurrence(false);}}>
                   <MoreHorizontal strokeWidth={1.5}/>
                 </button>
               </div>
+
+              <AnimatePresence mode="wait" initial={false}>
+                {panel && !showSettings && (
+                  panel === 'tag' ? <SheetSwap id="tag"><TagPanel value={taskCategory} onChange={setTaskCategory} onDone={closePanel} /></SheetSwap>
+                  : panel === 'due' ? <SheetSwap id="due"><DuePanel value={dueDate} onChange={setDueDate} onDone={closePanel} /></SheetSwap>
+                  : panel === 'duration' ? <SheetSwap id="duration"><DurationPanel value={task.duration ?? 30} onChange={(minutes) => updateTask(task.id, { duration: minutes })} onDone={closePanel} /></SheetSwap>
+                  : <SheetSwap id="attachment">
+                      <PanelList onDone={closePanel}>
+                        {attachments.map((att, i) => (
+                          <div key={i} className="paper-panel-cell">
+                            <button type="button" className="paper-panel-option" onClick={() => setLightboxIndex(i)}>
+                              <FileText strokeWidth={1.5}/>{att.name}
+                            </button>
+                            <button type="button" className="paper-panel-drill" aria-label={`Remove ${att.name}`} onClick={() => removeAttachment(i)}><X strokeWidth={1.5}/></button>
+                          </div>
+                        ))}
+                        <button type="button" className="paper-panel-option" disabled={isUploading} onClick={() => fileInputRef.current?.click()}>
+                          <Paperclip strokeWidth={1.5}/>{isUploading ? 'Uploading…' : attachments.length ? 'Add another file' : 'Choose a file'}
+                        </button>
+                      </PanelList>
+                    </SheetSwap>
+                )}
+              </AnimatePresence>
+
+              <div className="task-editor-body" hidden={!!panel && !showSettings}>
 
               {/* ─── Subtitle / Description (always fully visible) ─── */}
               <div ref={detailsRef} className="task-editor-details-group" onFocusCapture={()=>setEditingDetails(true)}>
@@ -1275,6 +1307,7 @@ export function TaskEditPanel() {
                 className="hidden"
                 onChange={handleFileUpload}
               />
+              </div>
 
               {/* Move info */}
               {task.moveCount > 0 && (
