@@ -490,3 +490,57 @@ button.paper-meta[data-active=true] { text-decoration: underline; text-decoratio
 @media (min-width: 768px) {
   .task-editor-overlay.paper-sheet-overlay { align-items: flex-start; padding-top: 14vh; }
 }
+
+/* ── Week and Day lists ─────────────────────────────────────────────────────
+   Same typography as the grid: "Wed 9" with the orange today dot, then rows
+   of time, title and duration in aligned columns. One completion mark. */
+.paper-list-head { font-family: var(--paper-font); }
+.paper-list-range { font: 400 clamp(20px,1.6vw,26px)/1.1 var(--paper-font); letter-spacing: -.04em; color: var(--paper-ink); }
+.paper-list-nav { gap: 2px; font-family: var(--paper-font); }
+.paper-list-nav button {
+  min-height: 40px; min-width: 36px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 15px; letter-spacing: -.01em; color: var(--paper-dim); background: none; border: 0;
+}
+.paper-list-nav button:hover, .paper-list-nav button[aria-pressed=true] { color: var(--paper-ink); }
+.paper-list-nav button[aria-current=date] { color: var(--paper-ink); }
+.paper-list > section + section { margin-top: 28px; }
+.paper-list-day {
+  width: 100%; display: flex; align-items: baseline; gap: 14px; padding: 0 4px 8px; text-align: left;
+  font: 400 clamp(19px,1.5vw,23px)/1.2 var(--paper-font); letter-spacing: -.035em; color: var(--paper-ink);
+  border-bottom: 1px solid var(--paper-line); margin-bottom: 4px;
+}
+.paper-list-day:hover > span:first-child { color: var(--paper-dim); }
+.paper-list-day[data-past] { color: var(--paper-dim); }
+.paper-list-day[aria-current=date] > span:first-child::before {
+  content: ''; display: inline-block; width: .42em; height: .42em; margin: 0 .34em .1em 0; border-radius: 50%; background: var(--paper-now);
+}
+.paper-list-empty { font-size: 14px; letter-spacing: -.01em; color: var(--paper-dim); }
+.paper-list-rows { display: flex; flex-direction: column; }
+.paper-list-row {
+  display: grid; grid-template-columns: 4.6em minmax(0, 1fr) auto; align-items: baseline; column-gap: 14px;
+  padding: 7px 4px; border-radius: 4px; font-family: var(--paper-font);
+}
+.paper-list-row:hover { background: color-mix(in srgb, var(--paper-ink) 3%, transparent); }
+.paper-list-time, .paper-list-duration {
+  font: 400 13px/1.4 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; color: var(--paper-dim);
+  text-align: left; background: none; border: 0; padding: 0; white-space: nowrap;
+}
+.paper-list-duration { text-align: right; }
+.paper-list-title {
+  min-width: 0; text-align: left; background: none; border: 0; padding: 0;
+  font: 400 17px/1.35 var(--paper-font); letter-spacing: -.02em; color: var(--paper-ink); overflow-wrap: anywhere;
+}
+.paper-list-title:hover { color: var(--paper-dim); }
+.paper-list-row[data-past] .paper-list-title { color: color-mix(in srgb, var(--paper-ink) 70%, transparent); }
+.paper-list-row[data-current] .paper-list-time { color: var(--paper-now); }
+.paper-list-row[data-completed=true] .paper-list-title { color: var(--paper-dim); opacity: .8; }
+.paper-list-row[data-completed=true] .paper-list-time,
+.paper-list-row[data-completed=true] .paper-list-duration { opacity: .7; }
+.paper-list-check {
+  display: inline-block; width: 11px; height: 11px; margin-left: 8px; vertical-align: .05em; background: var(--paper-dim); opacity: .8;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6.4 4.7 9 10 3' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6.4 4.7 9 10 3' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+@media (max-width: 767px) {
+  .paper-list-row { grid-template-columns: 4.2em minmax(0, 1fr) auto; column-gap: 10px; }
+}
