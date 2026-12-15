@@ -276,7 +276,7 @@ export function GroupTimelineBlock({
             />
             <div className="min-w-0 flex-1">
               <div
-                className={`font-display font-bold leading-tight truncate ${
+                className={`paper-label font-display font-bold leading-tight ${
                   isShort ? 'text-[10px]' : 'text-[11px]'
                 }`}
               >

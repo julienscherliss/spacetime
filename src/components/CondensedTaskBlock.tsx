@@ -81,7 +81,7 @@ export function CondensedTaskBlock({
                 {visibleTitles.map((task) => (
                   <div
                     key={task.id}
-                    className={`font-mono truncate ${
+                    className={`paper-label font-mono ${
                       task.completed ? 'line-through text-muted-foreground/40' : 'text-foreground/75'
                     }`}
                     style={{ fontSize: 'var(--ui-task-meta)', lineHeight: 'var(--ui-leading-tight)' }}

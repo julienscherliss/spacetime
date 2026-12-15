@@ -87,9 +87,9 @@ export function captureTitle(title: string, details = '') {
 // The native model can only select words from one clear action, in order.
 // Reject invented names, a different verb, explanations and partial clauses.
 export async function suggestTitle(title: string, details: string, suggest: (text: string) => Promise<string | undefined>) {
-  if (!useTitlePreference.getState().enabled || title.length < 48) return;
+  if (!useTitlePreference.getState().enabled || title.length < 32) return;
   const text = actionText(title);
-  if (!actions.test(text) || text.split(' ').length < 6 || /\b(?:him|her|them|it|someone|somebody)\b/i.test(text)) return;
+  if (!actions.test(text) || text.split(' ').length < 5 || /\b(?:him|her|them|it|someone|somebody)\b/i.test(text)) return;
   const result = (await suggest(text))?.trim();
   if (!result || result.length > 40 || result.length > title.length * 0.7 ||
       !/^[\p{L}\d’'-]+(?: [\p{L}\d’'-]+){1,4}$/u.test(result) ||

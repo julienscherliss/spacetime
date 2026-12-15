@@ -63,6 +63,16 @@ it('opts out of both rules and local generation', async () => {
   expect(model).not.toHaveBeenCalled();
 });
 
+it('asks the local model to shorten a medium-length title the rules cannot shorten', async () => {
+  const input = 'Prepare a detailed budget for the workshop';
+  expect(captureTitle(input, notes)).toEqual({ title: input, details: notes });
+  const model = vi.fn(async () => 'Prepare workshop budget');
+  // The model may choose words from the title, but it may not reorder them.
+  expect(await suggestTitle(input, notes, model)).toBeUndefined();
+  model.mockResolvedValueOnce('Prepare budget');
+  expect(await suggestTitle(input, notes, model)).toEqual({ title: 'Prepare budget', details: notes + '\n\n' + input });
+});
+
 it.each(['Prepare software', 'Budget project', 'Prepare the', 'Prepare\nproject budget', ''])(
   'discards ungrounded or malformed native suggestion "%s"', async result => {
     expect(await suggestTitle(long, notes, async () => result)).toBeUndefined();

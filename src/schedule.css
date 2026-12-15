@@ -79,6 +79,15 @@
 .paper-grid [data-paper-task] {--ui-task-title:clamp(14px,1.1vw,19px)}
 .comfort .paper-grid [data-paper-task] {--ui-task-title:clamp(16px,1.2vw,21px)}
 .paper-grid .paper-title {font-family:var(--paper-font); font-weight:400; letter-spacing:-.026em}
+/* Keep complete lines in the block and the full title in its tooltip and editor. */
+.paper-label {
+  display:block;
+  min-width:0;
+  max-block-size:1lh;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  overflow:hidden;
+}
 .paper-grid [data-paper-task=minimal] .paper-block {
   background:var(--paper-fill)!important; border:0!important; box-shadow:none!important;
   border-radius:5px; border-block-end:2px solid hsl(var(--background))!important;
@@ -121,7 +130,7 @@
   .paper-grid [data-schedule-header] {top:calc(var(--ui-nav-h) - 1px)}
   .paper-day .paper-grid {padding-top:11px}
   .paper-day .paper-grid [data-schedule-header] {padding-bottom:8px}
-  .paper-day .paper-grid .paper-title {font-size:17px!important}
+  .paper-day .paper-grid [data-paper-task] {--ui-task-title:17px}
   .app-workspace[data-library-sidebar-open=true] .schedule-rail {display:none}
   .app-workspace[data-library-sidebar-open=true] .paper-schedule {grid-template-columns:1fr}
   .app-workspace[data-library-sidebar-open=true] .paper-date {display:flex}

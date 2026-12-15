@@ -503,6 +503,7 @@ export function TimelineTaskBlock({
   const showHoldRing = pickupProgress > 0 && !dragActivated.current && !isLocked;
   const shortLabelFits = !iconOnly && height >= 12 && (isCompact || height < titleThreshold);
   const canShowTitle = !isCompact && height >= titleThreshold;
+  const titleLines = height >= titleThreshold + 54 ? 3 : height >= titleThreshold + 29 ? 2 : 1;
   const canShowActiveMeta = !isCompact && height > metaThreshold;
   const canShowFooter = !isCompact && height > footerThreshold;
   const canShowResizeHandles = !isCompact && height >= 18;
@@ -693,7 +694,7 @@ export function TimelineTaskBlock({
           {iconOnly ? (
             <IconOnlyGlyph task={task} />
           ) : shortLabelFits ? (
-            <span className="paper-title block w-full truncate text-left text-[10px] leading-none">{task.title}</span>
+            <span className="paper-title paper-label w-full text-left text-[10px] leading-none">{task.title}</span>
           ) : isCompact ? (
             <div className="h-[2px] w-full rounded-full bg-foreground/20" title={task.title} />
           ) : (
@@ -702,7 +703,7 @@ export function TimelineTaskBlock({
                 <div className="flex-1 min-w-0">
                   {canShowTitle && (
                       <div
-                        className={`paper-title font-mono leading-tight truncate flex items-center gap-1.5 ${
+                        className={`paper-title font-mono leading-tight flex items-start gap-1.5 ${
                           task.completed
                             ? 'line-through text-muted-foreground/70'
                             : dotMode
@@ -730,7 +731,7 @@ export function TimelineTaskBlock({
                       {dotMode && (
                         <span
                           aria-hidden
-                          className="paper-priority shrink-0 rounded-full"
+                          className="paper-priority mt-1 shrink-0 rounded-full"
                           style={{
                             width: 8,
                             height: 8,
@@ -739,7 +740,7 @@ export function TimelineTaskBlock({
                           title={`Priority ${task.priority}`}
                         />
                       )}
-                      <span className="truncate">{task.title}</span>
+                      <span className="paper-label" style={{ maxBlockSize: titleLines + 'lh' }}>{task.title}</span>
                     </div>
                   )}
                   {canShowActiveMeta && isActive && (
