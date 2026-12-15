@@ -650,3 +650,5 @@ button.paper-meta[data-active=true] { text-decoration: underline; text-decoratio
 .paper-nav-note { font: 400 13px var(--paper-font); letter-spacing: -.005em; color: var(--paper-dim); padding: 0 6px; }
 .paper-nav-note:hover { color: var(--paper-ink); }
 .paper-menu .paper-menu-item { font-size: 15px; padding: 0 14px; border-radius: 4px; }
+/* Sequencer labels: readable monospace times without letterspacing. */
+.paper-sequencer :is(.text-\[9px\], .text-\[10px\]).font-mono { font-size: 12px; letter-spacing: 0; color: var(--paper-dim); text-transform: lowercase; }
