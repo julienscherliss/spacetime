@@ -185,13 +185,16 @@ it('retains the selected tag when saving an existing scheduled task', () => {
   expect(current()).toMatchObject({ title: 'Morning review', category: 'work' });
 });
 
-it.each([true, false])('only shortens the first saved title (new task = %s)', isNew => {
-  const text = 'send an email to dave about new video project';
+it.each([
+  [true, 'send an email to dave about new video project', 'Email Dave'],
+  [false, 'send an email to dave about new video project', 'Email Dave'],
+  [true, 'go to the market with evan', 'Market with Evan'],
+])('only shortens the first saved title (new task = %s)', (isNew, text, shortTitle) => {
   if (isNew) useTaskStore.setState({ tasks: [{ ...sample, title: '' }] });
   render(<TaskEditPanel />);
   fireEvent.change(screen.getByLabelText('Task name'), { target: { value: text } });
   fireEvent.click(screen.getByLabelText('Done editing task'));
-  expect(current().title).toBe(isNew ? 'Email Dave' : text);
+  expect(current().title).toBe(isNew ? shortTitle : text);
   expect(current().description).toBe(isNew ? sample.description + '\n\n' + text : sample.description);
 });
 

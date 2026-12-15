@@ -18,17 +18,24 @@ const contact = new RegExp(
   '|(e-?mail|text|message|call|phone|contact|follow up with|meet with) )' + person + context, 'iu',
 );
 const recipientFirst = new RegExp('^send ' + person + ' (?:an? |the )?(e-?mail|text(?: message)?|message)' + context, 'iu');
+const errandWithCompanion = new RegExp("^go to the ([\\p{L}’'-]+(?: [\\p{L}’'-]+){0,2}) with " + person + '$', 'iu');
 const ambiguousPerson = /\b(?:a|an|the|it|you|your|my|our|him|her|them|me|someone|somebody|who|what|to|with|or|and|back|off|about|regarding|for|on|at|that|this|there|when|if|now|today|tomorrow)\b/i;
 const actions = /^(?:arrange|book|buy|check|clean|complete|confirm|create|draft|edit|file|find|finish|fix|make|order|organize|pay|pick up|plan|prepare|print|read|renew|repair|research|review|schedule|send|submit|update|write)\s/i;
 
 function actionText(title: string) {
   const text = title.trim().replace(/\s+/g, ' ');
-  if (text.length < 32 || text.length > 500 || text.split(' ').length < 6 ||
+  if (text.length > 500 || text.split(' ').length < 6 ||
       /[?;!@#\n]|:\/\/|\.\s|\b(?:never|not|no|don['’]t|can['’]t|avoid|maybe|unless|if|or|instead|then|and)\b/i.test(title)) return '';
   return text.replace(/^(?:please |remind me to |i (?:need|have|want) to )/i, '');
 }
 
 function ruleTitle(text: string) {
+  const errand = errandWithCompanion.exec(text);
+  if (errand && !ambiguousPerson.test(errand[2])) {
+    const [, destination, companion] = errand;
+    return capitalize(destination) + ' with ' + companion.split(' ').map(capitalize).join(' ');
+  }
+  if (text.length < 32) return;
   const direct = contact.exec(text);
   const reverse = recipientFirst.exec(text);
   const recipient = direct?.[3] ?? reverse?.[1];

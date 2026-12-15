@@ -40,6 +40,7 @@ it.each([
   'Do not call Dave before the meeting tomorrow', 'Email Dave about that thing if we have time',
   'Call off the meeting before anyone leaves the building', 'https://example.com/what-to-do',
   'A long list of questions about the upcoming meeting',
+  'go to the market with evan and jo', 'go to the market with my brother',
 ])('leaves short or ambiguous title unchanged: %s', async input => {
   const model = vi.fn();
   expect(captureTitle(input, notes)).toEqual({ title: input, details: notes });
