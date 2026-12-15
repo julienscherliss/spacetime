@@ -96,6 +96,24 @@ describe('task interactions save once and retain their semantics', () => {
     expect(store.getState().tasks[0]).toMatchObject({ title: 'Plan the shoot', category: 'work' });
     if (shortcut === 'date') expect(store.getState().tasks[0].dueDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
+  it.each([
+    ['Enter', 'Go to the market with Evan'],
+    ['blur', 'Go to the market with Evan.'],
+  ])('shortens tasks created directly on the timeline on %s', async (method, text) => {
+    const { store } = await fixture();
+    store.setState({ tasks: [] });
+    const { TimelineColumn } = await import('@/components/TimelineColumn');
+    const view = render(<TimelineColumn date={date} tasks={[]} nowMinutes={0} isToday={false} hourHeight={60} />);
+    const column = view.container.querySelector('[data-timeline-column]')!;
+    fireEvent.mouseDown(column, { clientY: 120 });
+    fireEvent.mouseUp(window);
+    const input = screen.getByPlaceholderText(/^Task name/);
+    fireEvent.change(input, { target: { value: text } });
+    if (method === 'Enter') fireEvent.keyDown(input, { key: 'Enter' });
+    else fireEvent.blur(input);
+    expect(store.getState().tasks).toHaveLength(1);
+    expect(store.getState().tasks[0]).toMatchObject({ title: 'Market with Evan', description: text });
+  });
   it('previews resize movement without saving until release', async () => {
     const { store, cache } = await fixture();
     const { TimelineColumn } = await import('@/components/TimelineColumn');
