@@ -38,6 +38,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { formatLocalDate, getLocalDayDiff, parseLocalDate } from '@/lib/dateOnly';
 import { formatMinutes } from '@/lib/analytics';
+import { describeDue, relativeDay } from '@/lib/dueLabel';
 
 function UrgencyIcons({ item }: { item: LibraryTask }) {
   return (
@@ -51,28 +52,18 @@ function UrgencyIcons({ item }: { item: LibraryTask }) {
 /** Week sidebar emphasis: overdue, due within three days, or later/no date. */
 function railDueState(dueDate?: string | null): 'overdue' | 'soon' | undefined {
   if (!dueDate) return undefined;
-  const days = getLocalDayDiff(dueDate);
-  if (days < 0) return 'overdue';
-  if (days <= 3) return 'soon';
-  return undefined;
+  const { tone } = describeDue(dueDate);
+  return tone === 'later' ? undefined : tone;
 }
 
 function getDueBadge(dueDate?: string | null): { text: string; urgent: boolean } | null {
   if (!dueDate) return null;
-  const diffDays = getLocalDayDiff(dueDate);
-  if (diffDays < 0) return { text: 'Overdue', urgent: true };
-  if (diffDays === 0) return { text: 'Due today', urgent: true };
-  if (diffDays === 1) return { text: 'Tomorrow', urgent: false };
-  return { text: `${diffDays}d`, urgent: false };
+  const due = describeDue(dueDate);
+  return { text: due.text, urgent: due.days <= 0 };
 }
 
 export function getRelativeQuickDueLabel(dateStr: string): string {
-  const due = parseLocalDate(dateStr);
-  const diff = getLocalDayDiff(dateStr);
-
-  if (diff === 0) return 'Today';
-  if (diff === 1) return 'Tomorrow';
-  return due.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return relativeDay(dateStr);
 }
 
 export function getPlaceCount(): number {
@@ -264,7 +255,7 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
       <button type="button" className="rail-item" onPointerDown={handlePointerDown}
         data-due={railDueState(item.dueDate)}
         onClick={e => { if (e.detail === 0) onEdit(); }}
-        title={[item.title, item.dueDate && 'Due ' + item.dueDate, item.note].filter(Boolean).join('\n')}>
+        title={[item.title, item.dueDate && describeDue(item.dueDate).sentence, item.note].filter(Boolean).join('\n')}>
         <span>{item.title}</span>
         <span>{formatMinutes(item.defaultDuration)}</span>
       </button>
@@ -304,7 +295,7 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
             </span>
           )}
           {dueBadge && (
-            <span className={`font-mono tracking-wider ${isMobile ? 'text-[10px]' : 'text-[9px]'} ${
+            <span data-due={railDueState(item.dueDate)} className={`font-mono tracking-wider ${isMobile ? 'text-[10px]' : 'text-[9px]'} ${
               dueBadge.urgent ? 'text-destructive/70' : 'text-muted-foreground/50'
             }`}>
               {dueBadge.text}

@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
+import { describeDue } from '@/lib/dueLabel';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTaskStore, type Task } from '@/store/taskStore';
 import { toast } from 'sonner';
@@ -631,18 +632,8 @@ function TaskDetailPanel({ task, onUpdateTask, onCompleteTask, onContinued }: Ta
   const countdownS = remainingSec % 60;
   const countdownLabel = `${String(countdownH).padStart(2, '0')}:${String(countdownM).padStart(2, '0')}:${String(countdownS).padStart(2, '0')}`;
 
-  // Due date label — no date = Today, tomorrow = Tomorrow, within week = day name, else date
-  const dueDateLabel = (() => {
-    if (!task.dueDate) return 'Today';
-    const due = new Date(task.dueDate + 'T12:00:00');
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0);
-    const diffDays = Math.round((due.getTime() - todayStart.getTime()) / (1000 * 60 * 60 * 24));
-    if (diffDays <= 0) return 'Today';
-    if (diffDays === 1) return 'Due Tomorrow';
-    if (diffDays <= 6) return `Due ${due.toLocaleDateString('en-US', { weekday: 'long' })}`;
-    return `Due ${due.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
-  })();
+  // No due date means today's work; otherwise "Due tomorrow", "Due next Tuesday", "Due Dec 29".
+  const dueDateLabel = task.dueDate ? describeDue(task.dueDate).sentence : 'Today';
 
   return (
     <div className="w-full max-w-sm sm:max-w-2xl mx-auto flex flex-col gap-5">

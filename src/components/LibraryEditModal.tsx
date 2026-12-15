@@ -13,7 +13,7 @@ import { TagAutocomplete } from '@/components/TagAutocomplete';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DescriptionWithLinks } from '@/components/DescriptionWithLinks';
 import { autosizeTextarea } from '@/lib/autosizeTextarea';
-import { getLocalDayDiff } from '@/lib/dateOnly';
+import { describeDue } from '@/lib/dueLabel';
 import { removeAttachmentFile } from '@/lib/attachmentUrl';
 import { parseSubtaskText } from '@/lib/parseSubtaskText';
 import { SheetSwap, TagPanel, DurationPanel, DuePanel, PanelList, type SheetPanelName } from '@/components/SheetPanels';
@@ -27,11 +27,8 @@ function formatDuration(m: number): string {
 }
 
 function getDueBadge(dueDate: string): { text: string; overdue: boolean } {
-  const diff = getLocalDayDiff(dueDate);
-  if (diff < 0) return { text: 'Overdue', overdue: true };
-  if (diff === 0) return { text: 'Today', overdue: false };
-  if (diff === 1) return { text: 'Tomorrow', overdue: false };
-  return { text: `${diff}d`, overdue: false };
+  const due = describeDue(dueDate);
+  return { text: due.text, overdue: due.tone === 'overdue' };
 }
 
 interface LibraryEditModalProps {

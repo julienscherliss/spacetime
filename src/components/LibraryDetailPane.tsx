@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { describeDue } from '@/lib/dueLabel';
 import { useLibraryStore, LibraryTask, LibrarySubtask } from '@/store/libraryStore';
 import { X, Trash2, Clock, AlertTriangle, Tag, CalendarDays, Plus, Check, Paperclip, Upload, FileText, Sparkles } from 'lucide-react';
 import { IconPicker } from '@/components/IconPicker';
@@ -17,7 +18,7 @@ import { Calendar as CalendarPicker } from '@/components/ui/calendar';
 import { DescriptionWithLinks } from '@/components/DescriptionWithLinks';
 import { autosizeTextarea } from '@/lib/autosizeTextarea';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { formatLocalDate, getLocalDayDiff, parseLocalDate } from '@/lib/dateOnly';
+import { formatLocalDate, parseLocalDate } from '@/lib/dateOnly';
 import { removeAttachmentFile } from '@/lib/attachmentUrl';
 import { parseSubtaskText } from '@/lib/parseSubtaskText';
 
@@ -30,11 +31,8 @@ function formatDuration(m: number): string {
 }
 
 function getDueBadge(dueDate: string): { text: string; overdue: boolean } {
-  const diff = getLocalDayDiff(dueDate);
-  if (diff < 0) return { text: 'Overdue', overdue: true };
-  if (diff === 0) return { text: 'Today', overdue: false };
-  if (diff === 1) return { text: 'Tomorrow', overdue: false };
-  return { text: `${diff}d`, overdue: false };
+  const due = describeDue(dueDate);
+  return { text: due.text, overdue: due.tone === 'overdue' };
 }
 
 function SubtaskRow({ subtask, onToggle, onDelete, onChange }: {

@@ -470,3 +470,6 @@ button.paper-meta[data-active=true] { text-decoration: underline; text-decoratio
 /* A slow breath for overdue durations: noticeable at a glance, never flashing. */
 @keyframes paper-overdue { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .rail-item[data-due=overdue] span+span { animation: none; } }
+/* Full Library rows use the sidebar's due colors on their due label. */
+.paper-library-row > .flex-1 > div + div > span[data-due=soon] { color: var(--paper-ink); }
+.paper-library-row > .flex-1 > div + div > span[data-due=overdue] { color: var(--paper-now); }

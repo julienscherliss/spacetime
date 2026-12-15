@@ -42,7 +42,7 @@ const current = () => useTaskStore.getState().tasks.find(t => t.id === sample.id
 
 it('shows only applied attributes, with app-timezone due days and a visible missing tag', () => {
   render(<TaskEditPanel />);
-  expect(screen.getByLabelText('Edit due date')).toHaveTextContent('3d left');
+  expect(screen.getByLabelText('Edit due date')).toHaveTextContent('In 3 days');
   expect(screen.getByLabelText('Edit tag')).toHaveTextContent('Tag');
   expect(screen.getByLabelText('Edit tag')).toHaveClass('missing-tag');
   expect(screen.getByLabelText('Edit reminders')).toBeVisible();

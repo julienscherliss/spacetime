@@ -24,6 +24,7 @@ import { DurationPicker } from '@/components/ScrollWheelPicker';
 import { format, differenceInCalendarDays } from 'date-fns';
 import { getAppClock } from '@/lib/appEntryDestination';
 import { formatMinutes } from '@/lib/analytics';
+import { describeDue } from '@/lib/dueLabel';
 import './taskEditor.css';
 import { DescriptionWithLinks } from '@/components/DescriptionWithLinks';
 import { toast } from 'sonner';
@@ -127,10 +128,7 @@ function getDueDateText(dueDate: string): { relative: string; absolute: string; 
   const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
   const absolute = due.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
-  if (diffDays < 0) return { relative: `Overdue by ${Math.abs(diffDays)}d`, absolute, isOverdue: true };
-  if (diffDays === 0) return { relative: 'Due today', absolute, isOverdue: false };
-  if (diffDays === 1) return { relative: 'Tomorrow', absolute, isOverdue: false };
-  return { relative: `${diffDays}d`, absolute, isOverdue: false };
+  return { relative: describeDue(dueDate, today).text, absolute, isOverdue: diffDays < 0 };
 }
 
 function isValidUrl(str: string): boolean {
@@ -557,7 +555,7 @@ export function TaskEditPanel() {
   const tagLabel = useLibraryStore.getState().categories.find(c=>c.value===taskCategory)?.label || taskCategory;
   const today = getAppClock(new Date(), useTimezoneStore.getState().timezone).date;
   const dueDays = dueDate ? differenceInCalendarDays(new Date(dueDate+'T12:00:00'),new Date(today+'T12:00:00')) : null;
-  const dueLabel = dueDays === null ? '' : dueDays < 0 ? `${Math.abs(dueDays)}d overdue` : dueDays === 0 ? 'Due today' : `${dueDays}d left`;
+  const dueLabel = dueDate ? describeDue(dueDate, new Date(today + 'T12:00:00')).text : '';
   const scheduleLabel = (() => {
     if (!task) return '';
     if (task.inWaitingRoom) return 'Limbo';
@@ -583,7 +581,7 @@ export function TaskEditPanel() {
     open();
   };
   const attributes = [
-    <button key="due" aria-label="Edit due date" title={dueDate || 'Due date'} className="paper-meta" data-state-tone={dueDays !== null && dueDays < 0 ? 'warning' : dueDate ? 'set' : 'empty'} onClick={(event)=>openSetting(()=>setShowDuePicker(true), event.currentTarget)}><CalendarCheck strokeWidth={1.5}/>{dueDate ? dueLabel : 'Due'}</button>,
+    <button key="due" aria-label="Edit due date" title={dueDate ? describeDue(dueDate, new Date(today + 'T12:00:00')).sentence : 'Due date'} className="paper-meta" data-state-tone={dueDays !== null && dueDays < 0 ? 'warning' : dueDate ? 'set' : 'empty'} onClick={(event)=>openSetting(()=>setShowDuePicker(true), event.currentTarget)}><CalendarCheck strokeWidth={1.5}/>{dueDate ? dueLabel : 'Due'}</button>,
     <button key="tag" aria-label="Edit tag" className={`paper-meta ${!taskCategory?'missing-tag':''}`} data-state-tone={taskCategory ? 'set' : 'empty'} onClick={(event)=>openSetting(()=>setShowCatPicker(true), event.currentTarget)}><Tag strokeWidth={1.5}/>{tagLabel || 'Tag'}</button>,
     ...(reminders.length ? [<button key="reminders" className="paper-meta" data-state-tone="set" aria-label="Edit reminders" title="Reminders" onClick={()=>setShowReminderModal(true)}><Bell strokeWidth={1.5}/>{reminders.length > 1 ? reminders.length : ''}</button>] : []),
     ...(taskIcon ? [<button key="icon" className="paper-meta" data-state-tone="set" aria-label="Edit task icon" onClick={(event)=>openSetting(()=>setShowIconPicker(true), event.currentTarget)}>{(() => {const Icon=getIconByName(taskIcon)||Sparkles;return <Icon strokeWidth={1.5}/>;})()}</button>] : []),
