@@ -295,7 +295,9 @@
   background: none; border: 0; padding: 0;
 }
 .paper-meta svg { width: 15px; height: 15px; flex: none; color: var(--paper-dim); }
-.paper-meta[data-state-tone=empty] { color: var(--paper-dim); }
+/* Missing duration, due date or tag: a faint red nudge, clearly weaker than an overdue warning. */
+.paper-meta[data-state-tone=empty], .paper-meta[data-state-tone=empty] svg { color: color-mix(in srgb, hsl(var(--destructive)) 45%, var(--paper-sheet)); }
+button.paper-meta[data-state-tone=empty]:hover, button.paper-meta[data-state-tone=empty]:hover svg { color: color-mix(in srgb, hsl(var(--destructive)) 75%, var(--paper-sheet)); }
 .paper-meta[data-state-tone=warning], .paper-meta[data-state-tone=warning] svg { color: hsl(var(--destructive)); }
 button.paper-meta:hover, button.paper-meta:hover svg { color: var(--paper-ink); }
 .paper-meta-icon { min-width: 36px; justify-content: center; }

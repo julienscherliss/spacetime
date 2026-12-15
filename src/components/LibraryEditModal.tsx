@@ -295,7 +295,7 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
           {/* Duration */}
           <Popover open={showDurationPicker} onOpenChange={setShowDurationPicker}>
             <PopoverTrigger asChild>
-              <button className="paper-meta" aria-label="Duration">
+              <button className="paper-meta" data-state-tone={duration > 0 ? 'set' : 'empty'} aria-label="Duration">
                 <Clock strokeWidth={1.5} />
                 {formatDuration(duration)}
               </button>

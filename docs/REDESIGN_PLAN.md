@@ -65,7 +65,7 @@ Established 15 December 2026 on the Library editor (`LibraryEditModal`) and adop
 | Destination (“Library”) | 14 px, muted, top left. One word when the context is implied. |
 | Done | Top right, 15 px, regular weight, muted until hover. |
 | Title | First, 28 px (24 px on phones), regular weight, ink. |
-| Metadata | One unboxed row of icon + text at 14 px: duration, due, tag, then attachment and •••. Unset values in muted gray; set values in ink; overdue in red. |
+| Metadata | One unboxed row of icon + text at 14 px: duration, due, tag, then attachment and •••. A missing duration, due date or tag shows in a very light, faded red as a gentle nudge; set values in ink; overdue in full red. |
 | Overflow ••• | Everything used occasionally: icon, urgency, importance, and Delete last, in red, below a separator. Set options reappear in the metadata row. |
 | Details | 17 px body text, placeholder “Add details”. |
 | Subtasks | 17 px, thin 1 px graphite boxes at 42% ink centred on the first line, compact rows. “+ Add subtask” as a quiet inline action. |
@@ -77,4 +77,4 @@ Established 15 December 2026 on the Library editor (`LibraryEditModal`) and adop
 - Interactive text is never fainter than `--paper-dim`. Calm comes from fewer elements, not lower contrast.
 - Text fields show focus with the caret only; buttons and menu items keep a visible ring for keyboard focus.
 - Minimum sizes: 17 px body, 14 px secondary, 13 px only for dense numeric labels set in monospace.
-- Graphite for selection, orange only for now, red only for warnings and destructive actions.
+- Graphite for selection, orange only for now, red for warnings and destructive actions, and faded red for missing duration, due date or tag.
