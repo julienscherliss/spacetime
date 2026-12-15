@@ -16,6 +16,7 @@ interface LocalModel {
   create(options: LanguageOptions & {
     initialPrompts?: { role: 'system'; content: string }[];
     signal?: AbortSignal;
+    monitor?: (target: EventTarget) => void;
   }): Promise<LocalSession>;
 }
 
@@ -30,9 +31,20 @@ export async function browserTitleAvailability(): Promise<Availability> {
 }
 
 // Called directly by the sample's explicit download button. No title is sent.
-export async function prepareBrowserTitleModel() {
-  const session = await model()?.create(languages);
-  session?.destroy();
+export async function prepareBrowserTitleModel(signal: AbortSignal, onProgress: (progress: number) => void) {
+  const api = model();
+  if (!api) throw new Error('Chrome model unavailable');
+  const session = await api.create({
+    ...languages,
+    signal,
+    monitor(target) {
+      target.addEventListener('downloadprogress', event => {
+        const { loaded } = event as ProgressEvent;
+        if (Number.isFinite(loaded)) onProgress(Math.min(100, Math.max(0, Math.floor(loaded * 100))));
+      });
+    },
+  });
+  session.destroy();
 }
 
 export async function shortenWithBrowserModel(text: string) {

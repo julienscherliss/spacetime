@@ -4,6 +4,7 @@ import { captureTitle, suggestTitle, useTitlePreference } from '@/lib/taskTitle'
 import { editingLibraryItem, finishLibraryCapture, finishTaskCapture } from '@/lib/titleCapture';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useTaskStore, type Task } from '@/store/taskStore';
+import { prepareBrowserTitleModel } from '@/sample/browserTitleModel';
 
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {} }));
 
@@ -18,7 +19,29 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   delete window.shortenTaskTitle;
+});
+
+it('reports Chrome model download progress and releases the setup session', async () => {
+  const signal = new AbortController().signal;
+  const progress = vi.fn();
+  const destroy = vi.fn();
+  const create = vi.fn(async (options: { signal: AbortSignal; monitor: (target: EventTarget) => void }) => {
+    expect(options.signal).toBe(signal);
+    const target = new EventTarget();
+    options.monitor(target);
+    for (const loaded of [0.5, 1]) {
+      const event = new Event('downloadprogress');
+      Object.defineProperty(event, 'loaded', { value: loaded });
+      target.dispatchEvent(event);
+    }
+    return { destroy };
+  });
+  vi.stubGlobal('LanguageModel', { create });
+  await prepareBrowserTitleModel(signal, progress);
+  expect(progress.mock.calls).toEqual([[50], [100]]);
+  expect(destroy).toHaveBeenCalledOnce();
 });
 
 it.each([
