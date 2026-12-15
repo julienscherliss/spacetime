@@ -544,3 +544,30 @@ button.paper-meta[data-active=true] { text-decoration: underline; text-decoratio
 @media (max-width: 767px) {
   .paper-list-row { grid-template-columns: 4.2em minmax(0, 1fr) auto; column-gap: 10px; }
 }
+/* Day list rows share the Week list's columns, with a note line, an orange
+   playhead for the current task and quiet gap insertion. */
+.paper-daylist { font-family: var(--paper-font); }
+.paper-day-row {
+  display: grid; grid-template-columns: 4.6em minmax(0, 1fr) auto; align-items: baseline; column-gap: 14px;
+  padding: 12px 6px 12px 10px; border-bottom: 1px solid var(--paper-line); user-select: none;
+}
+.paper-day-row[data-child] { padding-block: 8px; padding-left: 26px; }
+.paper-day-row:hover { background: color-mix(in srgb, var(--paper-ink) 3%, transparent); }
+.paper-day-content { min-width: 0; text-align: left; background: none; border: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.paper-day-content:hover .paper-list-title { color: var(--paper-dim); }
+.paper-day-note { font-size: 14px; line-height: 1.45; color: var(--paper-dim); letter-spacing: -.01em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
+.paper-day-row[data-current] .paper-list-time { color: var(--paper-now); }
+.paper-day-row[data-completed=true] .paper-list-title { color: var(--paper-dim); opacity: .8; }
+.paper-day-row[data-completed=true] :is(.paper-list-time, .paper-list-duration, .paper-day-note) { opacity: .7; }
+.paper-day-free .paper-list-title { color: var(--paper-dim); }
+.paper-day-playhead { position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: color-mix(in srgb, var(--paper-now) 18%, transparent); overflow: hidden; }
+.paper-day-playhead > div { position: absolute; inset: 0 0 auto 0; background: var(--paper-now); }
+.paper-daylist [aria-label^="Insert task"] > div { border-color: var(--paper-line) !important; background: hsl(var(--background)) !important; }
+.paper-daylist [aria-label^="Insert task"]:hover > div { border-color: var(--paper-dim) !important; }
+.paper-daylist [aria-label^="Insert task"] svg { color: var(--paper-dim) !important; }
+.paper-daylist [aria-label^="Insert task"] span { font: 12px 'JetBrains Mono', monospace !important; letter-spacing: 0 !important; }
+.paper-daylist [aria-label^="Insert task"]:hover span { color: var(--paper-dim) !important; }
+@media (max-width: 767px) {
+  .paper-day-row { grid-template-columns: 4.2em minmax(0, 1fr) auto; column-gap: 10px; }
+}
+.paper-day-add { background: var(--paper-ink); color: var(--paper-fill); box-shadow: 0 6px 20px -10px rgb(25 25 23 / .4); }
