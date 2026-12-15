@@ -10,17 +10,13 @@ import { AttachmentLightbox } from '@/components/AttachmentLightbox';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { TagAutocomplete } from '@/components/TagAutocomplete';
-import { TagPickerMenu } from '@/components/TagPickerMenu';
-import { DurationPicker } from '@/components/ScrollWheelPicker';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Calendar as CalendarPicker } from '@/components/ui/calendar';
 import { DescriptionWithLinks } from '@/components/DescriptionWithLinks';
 import { autosizeTextarea } from '@/lib/autosizeTextarea';
-import { useIsMobile } from '@/hooks/use-mobile';
-import { formatLocalDate, getLocalDayDiff, parseLocalDate } from '@/lib/dateOnly';
+import { getLocalDayDiff } from '@/lib/dateOnly';
 import { removeAttachmentFile } from '@/lib/attachmentUrl';
 import { parseSubtaskText } from '@/lib/parseSubtaskText';
+import { SheetSwap, TagPanel, DurationPanel, DuePanel, PanelList, type SheetPanelName } from '@/components/SheetPanels';
 
 function formatDuration(m: number): string {
   const h = Math.floor(m / 60);
@@ -82,7 +78,7 @@ function SubtaskRow({ subtask, onToggle, onDelete, onChange }: {
 }
 
 export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
-  const { updateItem, deleteItem, categories, addCategory } = useLibraryStore();
+  const { updateItem, deleteItem, categories } = useLibraryStore();
   const [title, setTitle] = useState(item.title);
   const [note, setNote] = useState(item.note || '');
   const [duration, setDuration] = useState(item.defaultDuration);
@@ -98,13 +94,10 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saved'>('idle');
-  const [showCatPicker, setShowCatPicker] = useState(false);
   const [showIconPicker, setShowIconPicker] = useState(false);
-  const [showMore, setShowMore] = useState(false);
-  const [newCatInline, setNewCatInline] = useState('');
-  const [showNewCatInput, setShowNewCatInput] = useState(false);
-  const [showDurationPicker, setShowDurationPicker] = useState(false);
-  const [showDuePicker, setShowDuePicker] = useState(false);
+  const [panel, setPanel] = useState<SheetPanelName | null>(null);
+  const togglePanel = (next: SheetPanelName) => { setShowIconPicker(false); setPanel(current => current === next ? null : next); };
+  const closePanel = () => { setShowIconPicker(false); setPanel(null); };
   const titleRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const newSubtaskRef = useRef<HTMLTextAreaElement>(null);
@@ -192,14 +185,7 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
     onClose();
   };
 
-  const handleAddCatInline = () => {
-    if (!newCatInline.trim()) { setShowNewCatInput(false); return; }
-    addCategory(newCatInline.trim());
-    setCategory(newCatInline.trim().toLowerCase().replace(/\s+/g, '-'));
-    setNewCatInline('');
-    setShowNewCatInput(false);
-    setShowCatPicker(false);
-  };
+
 
   const addSubtask = () => {
     const parts = parseSubtaskText(newSubtaskText);
@@ -237,7 +223,7 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.15 }}
-      className="paper-sheet-overlay fixed inset-0 z-[9999] flex items-end sm:items-center justify-center"
+      className="paper-sheet-overlay fixed inset-0 z-[9999] flex items-end sm:items-start sm:pt-[14vh] justify-center"
       onClick={handleSave}
     >
       <motion.div
@@ -290,140 +276,111 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
             />
           </div>
 
-          {/* ─── Metadata: duration, due and tag; everything else behind ••• ─── */}
+          {/* ─── Metadata: duration, due and tag; each opens its panel in place ─── */}
           <div className="paper-meta-row">
-          {/* Duration */}
-          <Popover open={showDurationPicker} onOpenChange={setShowDurationPicker}>
-            <PopoverTrigger asChild>
-              <button className="paper-meta" data-state-tone={duration > 0 ? 'set' : 'empty'} aria-label="Duration">
-                <Clock strokeWidth={1.5} />
-                {formatDuration(duration)}
-              </button>
-            </PopoverTrigger>
-            <PopoverContent className="w-56 p-3 z-[10000]" align="start" onClick={(e) => e.stopPropagation()}>
-              <DurationPicker duration={duration} onChange={setDuration} />
-            </PopoverContent>
-          </Popover>
-
-          {/* Due date */}
-          <Popover open={showDuePicker} onOpenChange={setShowDuePicker}>
-            <PopoverTrigger asChild>
-              <button className="paper-meta" data-state-tone={dueBadge?.overdue ? 'warning' : dueDate ? 'set' : 'empty'} aria-label="Due date">
-                <CalendarDays strokeWidth={1.5} />
-                {dueBadge ? dueBadge.text : 'Due'}
-              </button>
-            </PopoverTrigger>
-            <PopoverContent data-date-autocomplete className="w-auto p-0 z-[9999]" align="start" onClick={(e) => e.stopPropagation()} onPointerDownOutside={(e) => e.preventDefault()}>
-              <CalendarPicker
-                mode="single"
-                selected={dueDate ? parseLocalDate(dueDate) : undefined}
-                onSelect={(d) => {
-                  if (d) setDueDate(formatLocalDate(d));
-                  else setDueDate('');
-                  setTimeout(() => setShowDuePicker(false), 0);
-                }}
-                className="p-3 pointer-events-auto"
-              />
-              <div className="flex items-center gap-1.5 px-3 pb-2">
-                {[
-                  { label: '1w', days: 7 },
-                  { label: '1m', days: 30 },
-                  { label: '6m', days: 182 },
-                  { label: '1y', days: 365 },
-                ].map((opt) => (
-                  <button
-                    key={opt.label}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const d = new Date();
-                      d.setDate(d.getDate() + opt.days);
-                      setDueDate(formatLocalDate(d));
-                      setTimeout(() => setShowDuePicker(false), 0);
-                    }}
-                    className="px-2.5 py-1 rounded-sm text-[10px] font-mono tracking-wider text-muted-foreground/60 bg-muted/30 hover:bg-muted/60 hover:text-foreground/70 transition-colors"
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-                {dueDate && (
-                  <button onClick={(e) => { e.stopPropagation(); setDueDate(''); setTimeout(() => setShowDuePicker(false), 0); }}
-                    className="ml-auto text-[10px] font-mono text-muted-foreground/40 hover:text-destructive/60">
-                    Clear
-                  </button>
-                )}
-              </div>
-            </PopoverContent>
-          </Popover>
-
-          {/* Category / Tag */}
-          <Popover open={showCatPicker} onOpenChange={setShowCatPicker}>
-            <PopoverTrigger asChild>
-              <button className="paper-meta" data-state-tone={category ? 'set' : 'empty'} aria-label="Tag">
-                <Tag strokeWidth={1.5} />
-                {catLabel || 'Tag'}
-              </button>
-            </PopoverTrigger>
-            <PopoverContent className="w-44 p-1 z-[10000]" align="start" onClick={(e) => e.stopPropagation()}>
-              <TagPickerMenu
-                value={category}
-                onChange={(v) => setCategory(v)}
-                onClose={() => setShowCatPicker(false)}
-              />
-            </PopoverContent>
-          </Popover>
-
-          {icon && (() => { const SetIcon = getIconByName(icon); return SetIcon ? <span className="paper-meta" data-state-tone="set" aria-label="Icon set"><SetIcon strokeWidth={1.5} /></span> : null; })()}
-          {isUrgent && <span className="paper-meta" data-state-tone="set"><Clock strokeWidth={1.5} />Urgent</span>}
-          {isImportant && <span className="paper-meta" data-state-tone="set"><AlertTriangle strokeWidth={1.5} />Important</span>}
-
-          {/* Attach */}
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isUploading}
-            className="paper-meta paper-meta-icon"
-            aria-label={isUploading ? 'Uploading attachment' : 'Attach a file'}
-            title="Attach a file"
-          >
-            {isUploading ? <><Upload strokeWidth={1.5} className="animate-pulse" />Uploading…</> : <Paperclip strokeWidth={1.5} />}
-          </button>
-
-          {/* More */}
-          <Popover open={showMore} onOpenChange={(open) => { setShowMore(open); if (!open) setShowIconPicker(false); }}>
-            <PopoverTrigger asChild>
-              <button className="paper-meta paper-meta-more" aria-label="More options" title="More options">
-                <MoreHorizontal strokeWidth={1.5} />
-              </button>
-            </PopoverTrigger>
-            <PopoverContent className={showIconPicker ? 'p-0 z-[10000]' : 'paper-menu-pop w-56 p-1 z-[10000]'} align="start" onClick={(e) => e.stopPropagation()}>
-              {showIconPicker ? (
-                <IconPicker
-                  value={icon}
-                  suggestFor={`${title} ${catLabel}`}
-                  clearLabel={resolveCategoryIcon(category, categories) ? 'Inherit from tag' : 'No icon'}
-                  onChange={(name) => setIcon(name)}
-                  onClose={() => { setShowIconPicker(false); setShowMore(false); }}
-                />
-              ) : (
-                <div role="menu" className="paper-menu-list">
-                  <button role="menuitem" onClick={() => setShowIconPicker(true)}>
-                    <Sparkles strokeWidth={1.5} />{icon ? 'Change icon' : 'Choose icon'}
-                  </button>
-                  <button role="menuitemcheckbox" aria-checked={isUrgent} onClick={() => setIsUrgent(!isUrgent)}>
-                    <Clock strokeWidth={1.5} />Urgent{isUrgent && <Check className="ml-auto" />}
-                  </button>
-                  <button role="menuitemcheckbox" aria-checked={isImportant} onClick={() => setIsImportant(!isImportant)}>
-                    <AlertTriangle strokeWidth={1.5} />Important{isImportant && <Check className="ml-auto" />}
-                  </button>
-                  <div className="paper-menu-sep" />
-                  <button role="menuitem" data-destructive onClick={(e) => { e.stopPropagation(); setShowMore(false); handleDelete(); }}>
-                    <Trash2 strokeWidth={1.5} />Delete
-                  </button>
-                </div>
-              )}
-            </PopoverContent>
-          </Popover>
+            <button type="button" className="paper-meta" data-active={panel === 'duration'} aria-expanded={panel === 'duration'} aria-label="Duration" onClick={() => togglePanel('duration')}>
+              <Clock strokeWidth={1.5} />{formatDuration(duration)}
+            </button>
+            <button type="button" className="paper-meta" data-active={panel === 'due'} aria-expanded={panel === 'due'} data-state-tone={dueBadge?.overdue ? 'warning' : dueDate ? 'set' : 'empty'} aria-label="Due date" onClick={() => togglePanel('due')}>
+              <CalendarDays strokeWidth={1.5} />{dueBadge ? dueBadge.text : 'Due'}
+            </button>
+            <button type="button" className="paper-meta" data-active={panel === 'tag'} aria-expanded={panel === 'tag'} data-state-tone={category ? 'set' : 'empty'} aria-label="Tag" onClick={() => togglePanel('tag')}>
+              <Tag strokeWidth={1.5} />{catLabel || 'Tag'}
+            </button>
+            {icon && (() => { const SetIcon = getIconByName(icon); return SetIcon ? <span className="paper-meta" data-state-tone="set" aria-label="Icon set"><SetIcon strokeWidth={1.5} /></span> : null; })()}
+            {isUrgent && <span className="paper-meta" data-state-tone="set"><Clock strokeWidth={1.5} />Urgent</span>}
+            {isImportant && <span className="paper-meta" data-state-tone="set"><AlertTriangle strokeWidth={1.5} />Important</span>}
+            <button type="button" className="paper-meta paper-meta-icon" data-active={panel === 'attachment'} aria-expanded={panel === 'attachment'}
+              aria-label={isUploading ? 'Uploading attachment' : attachments.length ? `Attachments (${attachments.length})` : 'Attachments'} title="Attachments"
+              onClick={() => togglePanel('attachment')}>
+              {isUploading ? <Upload strokeWidth={1.5} className="animate-pulse" /> : <Paperclip strokeWidth={1.5} />}
+              {attachments.length > 0 && attachments.length}
+            </button>
+            <button type="button" className="paper-meta paper-meta-more" data-active={panel === 'more'} aria-expanded={panel === 'more'} aria-label="More options" title="More options" onClick={() => togglePanel('more')}>
+              <MoreHorizontal strokeWidth={1.5} />
+            </button>
           </div>
 
+          <AnimatePresence mode="wait" initial={false}>
+            {panel === 'tag' ? (
+              <SheetSwap id="tag"><TagPanel value={category} onChange={setCategory} onDone={closePanel} /></SheetSwap>
+            ) : panel === 'duration' ? (
+              <SheetSwap id="duration"><DurationPanel value={duration} onChange={setDuration} onDone={closePanel} /></SheetSwap>
+            ) : panel === 'due' ? (
+              <SheetSwap id="due"><DuePanel value={dueDate} onChange={setDueDate} onDone={closePanel} /></SheetSwap>
+            ) : panel === 'attachment' ? (
+              <SheetSwap id="attachment">
+                <PanelList onDone={closePanel}>
+          {/* ─── Attachments ─── */}
+          {attachments.length > 0 && (
+            <div className="paper-panel-attachments">
+              {attachments.some(a => a.type.startsWith('image/')) && (
+                <div className="flex flex-wrap gap-2 mb-2">
+                  {attachments.map((att, i) => {
+                    if (!att.type.startsWith('image/')) return null;
+                    return (
+                      <div key={i} className="relative group">
+                        <AttachmentThumb att={att as any} onClick={() => setLightboxIndex(i)} />
+                        <button onClick={() => removeAttachment(i)} className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-card border border-border/50 flex items-center justify-center text-muted-foreground/40 hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity">
+                          <X size={8} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {attachments.filter(a => !a.type.startsWith('image/')).map((att, i) => {
+                const realIndex = attachments.indexOf(att);
+                return (
+                  <div key={i} className="flex items-center gap-2 py-1.5 group">
+                    <FileText size={11} className="text-muted-foreground/40 shrink-0" />
+                    <button onClick={(e) => { e.stopPropagation(); setLightboxIndex(realIndex); }} className="flex-1 text-left text-[10px] font-mono text-foreground/60 hover:text-foreground truncate">
+                      {att.name}
+                    </button>
+                    <button onClick={() => removeAttachment(realIndex)} className="p-0.5 text-muted-foreground/20 hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity">
+                      <X size={10} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+                  <button type="button" className="paper-panel-option" disabled={isUploading} onClick={() => fileInputRef.current?.click()}>
+                    <Paperclip strokeWidth={1.5} />{isUploading ? 'Uploading…' : attachments.length ? 'Add another file' : 'Choose a file'}
+                  </button>
+                </PanelList>
+              </SheetSwap>
+            ) : panel === 'more' ? (
+              <SheetSwap id="more">
+                {showIconPicker ? (
+                  <PanelList onDone={() => setShowIconPicker(false)}>
+                    <IconPicker
+                      value={icon}
+                      suggestFor={`${title} ${catLabel}`}
+                      clearLabel={resolveCategoryIcon(category, categories) ? 'Inherit from tag' : 'No icon'}
+                      onChange={(name) => setIcon(name)}
+                      onClose={() => { setShowIconPicker(false); closePanel(); }}
+                    />
+                  </PanelList>
+                ) : (
+                  <PanelList onDone={closePanel}>
+                    <button type="button" className="paper-panel-option" onClick={() => setShowIconPicker(true)}>
+                      <Sparkles strokeWidth={1.5} />{icon ? 'Change icon' : 'Choose icon'}
+                    </button>
+                    <button type="button" className="paper-panel-option" aria-pressed={isUrgent} onClick={() => setIsUrgent(!isUrgent)}>
+                      <Clock strokeWidth={1.5} />Urgent{isUrgent && <Check strokeWidth={1.75} aria-hidden="true" />}
+                    </button>
+                    <button type="button" className="paper-panel-option" aria-pressed={isImportant} onClick={() => setIsImportant(!isImportant)}>
+                      <AlertTriangle strokeWidth={1.5} />Important{isImportant && <Check strokeWidth={1.75} aria-hidden="true" />}
+                    </button>
+                    <button type="button" className="paper-panel-option is-destructive" onClick={(e) => { e.stopPropagation(); handleDelete(); }}>
+                      <Trash2 strokeWidth={1.5} />Delete
+                    </button>
+                  </PanelList>
+                )}
+              </SheetSwap>
+            ) : (
+              <SheetSwap id="body">
           {/* ─── Subtitle / Notes (always fully visible) ─── */}
           <DescriptionWithLinks
             value={note}
@@ -468,40 +425,9 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
             />
           </div>
 
-          {/* ─── Attachments ─── */}
-          {attachments.length > 0 && (
-            <div className="mb-3">
-              {attachments.some(a => a.type.startsWith('image/')) && (
-                <div className="flex flex-wrap gap-2 mb-2">
-                  {attachments.map((att, i) => {
-                    if (!att.type.startsWith('image/')) return null;
-                    return (
-                      <div key={i} className="relative group">
-                        <AttachmentThumb att={att as any} onClick={() => setLightboxIndex(i)} />
-                        <button onClick={() => removeAttachment(i)} className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-card border border-border/50 flex items-center justify-center text-muted-foreground/40 hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity">
-                          <X size={8} />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-              {attachments.filter(a => !a.type.startsWith('image/')).map((att, i) => {
-                const realIndex = attachments.indexOf(att);
-                return (
-                  <div key={i} className="flex items-center gap-2 py-1.5 group">
-                    <FileText size={11} className="text-muted-foreground/40 shrink-0" />
-                    <button onClick={(e) => { e.stopPropagation(); setLightboxIndex(realIndex); }} className="flex-1 text-left text-[10px] font-mono text-foreground/60 hover:text-foreground truncate">
-                      {att.name}
-                    </button>
-                    <button onClick={() => removeAttachment(realIndex)} className="p-0.5 text-muted-foreground/20 hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity">
-                      <X size={10} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+              </SheetSwap>
+            )}
+          </AnimatePresence>
           <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileUpload} />
         </div>
       </motion.div>

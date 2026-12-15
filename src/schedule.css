@@ -295,9 +295,8 @@
   background: none; border: 0; padding: 0;
 }
 .paper-meta svg { width: 15px; height: 15px; flex: none; color: var(--paper-dim); }
-/* Missing duration, due date or tag: a faint red nudge, clearly weaker than an overdue warning. */
-.paper-meta[data-state-tone=empty], .paper-meta[data-state-tone=empty] svg { color: color-mix(in srgb, hsl(var(--destructive)) 45%, var(--paper-sheet)); }
-button.paper-meta[data-state-tone=empty]:hover, button.paper-meta[data-state-tone=empty]:hover svg { color: color-mix(in srgb, hsl(var(--destructive)) 75%, var(--paper-sheet)); }
+/* Unset values stay quiet; red is kept for something that is genuinely overdue. */
+.paper-meta[data-state-tone=empty] { color: var(--paper-dim); }
 .paper-meta[data-state-tone=warning], .paper-meta[data-state-tone=warning] svg { color: hsl(var(--destructive)); }
 button.paper-meta:hover, button.paper-meta:hover svg { color: var(--paper-ink); }
 .paper-meta-icon { min-width: 36px; justify-content: center; }
@@ -388,3 +387,67 @@ button.paper-meta:hover, button.paper-meta:hover svg { color: var(--paper-ink); 
 :is(.paper-sheet, .paper-library) [role=switch][data-state=checked],
 :is(.paper-sheet, .paper-library) .bg-primary.justify-end { background-color: color-mix(in srgb, var(--paper-ink) 78%, transparent); }
 :is(.paper-sheet, .paper-library) .bg-primary\/10 { background-color: color-mix(in srgb, var(--paper-ink) 7%, transparent); }
+
+/* ── One surface, one decision at a time ───────────────────────────────────
+   A metadata control swaps the sheet's body for a panel. Large, unboxed,
+   left-aligned options; the title and metadata row stay anchored above. */
+button.paper-meta[data-active=true], button.paper-meta[data-active=true] svg { color: var(--paper-ink); }
+button.paper-meta[data-active=true] { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 6px; }
+.paper-panel { padding: 4px 0 6px; }
+.paper-panel-head { min-height: 40px; display: flex; align-items: center; margin-bottom: 6px; }
+.paper-panel-filter {
+  width: 100%; background: transparent; border: 0; padding: 6px 0;
+  font: 400 var(--paper-body)/1.4 var(--paper-font); letter-spacing: -.015em; color: var(--paper-ink);
+}
+.paper-panel-back { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font: 400 var(--paper-body) var(--paper-font); color: var(--paper-dim); }
+.paper-panel-back svg { width: 16px; height: 16px; }
+.paper-panel-back:hover { color: var(--paper-ink); }
+.paper-panel-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
+.paper-panel-grid.is-four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.paper-panel-foot { margin-top: 8px; }
+.paper-panel-cell { display: flex; align-items: center; min-width: 0; }
+.paper-panel-option {
+  display: inline-flex; align-items: center; gap: 9px; min-height: 44px; min-width: 0; text-align: left;
+  font: 400 var(--paper-body)/1.3 var(--paper-font); letter-spacing: -.018em; color: var(--paper-ink);
+  background: none; border: 0; padding: 0;
+}
+.paper-panel-option svg { width: 16px; height: 16px; flex: none; color: var(--paper-dim); }
+.paper-panel-option:hover { color: var(--paper-dim); }
+.paper-panel-option[aria-pressed=true] { font-weight: 500; }
+.paper-panel-option[aria-pressed=true] svg { color: var(--paper-ink); }
+.paper-panel-option.is-quiet { color: var(--paper-dim); }
+.paper-panel-option.is-quiet:hover { color: var(--paper-ink); }
+.paper-panel-option.is-destructive, .paper-panel-option.is-destructive svg { color: hsl(var(--destructive)); }
+.paper-panel-option:disabled { opacity: .45; }
+.paper-panel-drill { display: grid; place-items: center; width: 36px; height: 44px; color: var(--paper-dim); }
+.paper-panel-drill svg { width: 16px; height: 16px; }
+.paper-panel-drill:hover { color: var(--paper-ink); }
+.paper-panel-empty { grid-column: 1 / -1; padding: 10px 0; color: var(--paper-dim); font-size: var(--paper-small); }
+.paper-panel-custom { display: flex; align-items: center; gap: 14px; margin-top: 6px; font-size: var(--paper-small); color: var(--paper-dim); }
+.paper-panel-custom input {
+  width: 96px; background: transparent; border: 0; border-bottom: 1px solid var(--paper-line); padding: 6px 0;
+  font: 400 var(--paper-body) var(--paper-font); color: var(--paper-ink);
+}
+.paper-panel-list { display: flex; flex-direction: column; }
+.paper-panel-list > .paper-panel-option { width: 100%; }
+.paper-panel-list > .paper-panel-option.is-destructive { margin-top: 6px; }
+.paper-panel-attachments { margin-bottom: 6px; }
+.paper-panel-attachments button { font-size: var(--paper-small); }
+.paper-panel-presets { display: flex; flex-wrap: wrap; gap: 0 22px; margin-bottom: 4px; }
+/* Minimal calendar: sans type, no boxes, graphite selection, orange today. */
+.paper-calendar { padding: 0 !important; font-family: var(--paper-font); }
+.paper-calendar :is(button, th, td, .text-sm, .text-xs) { font-family: var(--paper-font) !important; }
+.paper-calendar [role=gridcell], .paper-calendar td button, .paper-calendar th { font-size: 15px !important; }
+.paper-calendar :is(button[name=day], td button) { border-radius: 50%; font-weight: 400; }
+.paper-calendar :is(button[aria-selected=true], [aria-selected=true] > button, .bg-primary) {
+  background: var(--paper-ink) !important; color: var(--paper-sheet) !important;
+}
+.paper-calendar button:hover { background: color-mix(in srgb, var(--paper-ink) 6%, transparent) !important; color: var(--paper-ink) !important; }
+.paper-calendar td:has([aria-selected]) { background: transparent !important; }
+.paper-calendar .paper-day-today:not([aria-selected=true]) { color: var(--paper-now) !important; font-weight: 500; }
+.paper-calendar :is(.border, [class*="border-input"]) { border-color: transparent !important; box-shadow: none !important; }
+.paper-calendar .text-muted-foreground { color: var(--paper-dim) !important; }
+@media (max-width: 767px) {
+  .paper-panel-grid.is-four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) { .paper-panel * { transition: none !important; } }
