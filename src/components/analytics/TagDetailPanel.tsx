@@ -1,359 +1,269 @@
-import { useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
-import { X, Clock, CheckCircle, Calendar, TrendingUp, Tag as TagIcon, CheckCircle2, DollarSign, Receipt } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
+import { ChevronLeft, MoreHorizontal } from 'lucide-react';
+import { addDays, endOfWeek, format, parseISO, startOfWeek, subWeeks } from 'date-fns';
 import { useTaskStore, type Task } from '@/store/taskStore';
-
 import { useLibraryStore } from '@/store/libraryStore';
+import { useBillingStore } from '@/store/billingStore';
+import { useAnalyticsTasks } from '@/hooks/useAnalyticsData';
+import { useGoalsProgress } from '@/hooks/useGoalsProgress';
+import { useCurrentTime } from '@/hooks/useCurrentTime';
 import { TagPickerMenu } from '@/components/TagPickerMenu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { TagGoalEditor } from '@/components/analytics/TagGoalEditor';
+import { GoalsModule } from '@/components/analytics/GoalsModule';
 import { TagBillingEditor } from '@/components/analytics/TagBillingEditor';
 import { TagNotesEditor } from '@/components/analytics/TagNotesEditor';
-import { useBillingStore } from '@/store/billingStore';
+import { TaskHistory, clockLabel, type HistoryEntry } from '@/components/history/TaskHistory';
 import { formatCurrency } from '@/lib/billingFormat';
-import { DIRECT_TAG_SUFFIX, formatMinutes as formatTime, tagMatches, taskTotals } from '@/lib/analytics';
-import { parseISO } from 'date-fns';
+import { DIRECT_TAG_SUFFIX, formatMinutes, tagMatches, taskTotals } from '@/lib/analytics';
+
+/*
+ * One tag, inside Insights: its name, the period, what was scheduled and
+ * completed, a restrained look at recent weeks, goals, the tasks themselves
+ * in order, and private notes. Billing and retagging live in the ••• menu.
+ */
 
 interface Props {
   tag: string;
   tasks: Task[];
   rangeLabel: string;
   onClose: () => void;
+  /** The same tag's tasks in the previous equivalent period, for a quiet comparison. */
+  previousTasks?: Task[];
+  previousLabel?: string;
+  /** Previous / next period controls, shared with the overview. */
+  nav?: ReactNode;
+  /** Opens Archive narrowed to this tag and period. */
+  onShowInArchive?: () => void;
 }
 
-export function TagDetailPanel({ tag, tasks, rangeLabel, onClose }: Props) {
-  const allTasks = useTaskStore(s => s.tasks);
+export function TagDetailPanel({ tag, tasks, rangeLabel, onClose, previousTasks, previousLabel = 'the period before', nav, onShowInArchive }: Props) {
   const setEditingTask = useTaskStore(s => s.setEditingTask);
   const updateTask = useTaskStore(s => s.updateTask);
+  const allTasks = useTaskStore(s => s.tasks);
   const categories = useLibraryStore(s => s.categories);
   const billingSettings = useBillingStore(s => s.settings.find(x => x.tagValue === tag));
   const allInvoices = useBillingStore(s => s.invoices);
+  const analyticsTasks = useAnalyticsTasks();
+  const goals = useGoalsProgress().filter(p => p.goal.tag === tag);
+  const { dateStr: today } = useCurrentTime();
+  const reduce = useReducedMotion();
+
   const isUntagged = tag === 'untagged';
-  const isUncategorizedDirect = tag.endsWith(DIRECT_TAG_SUFFIX);
-  const parentTag = tag.slice(0, -DIRECT_TAG_SUFFIX.length);
-  const label = isUntagged
-    ? 'UNTAGGED'
-    : isUncategorizedDirect
-      ? `${(categories.find(c => c.value === parentTag)?.label || parentTag)!} / Uncategorized`
-      : (categories.find(c => c.value === tag)?.label || tag);
+  const isDirect = tag.endsWith(DIRECT_TAG_SUFFIX);
+  const parentTag = isDirect ? tag.slice(0, -DIRECT_TAG_SUFFIX.length) : tag;
+  const realTag = !isUntagged && !isDirect;
+  const labelOf = (value: string) => value.split('/').map((part, i, path) => {
+    const label = categories.find(c => c.value === path.slice(0, i + 1).join('/'))?.label;
+    return label?.split('/').pop()?.trim() || part;
+  }).join(' / ');
+  const label = isUntagged ? 'Untagged' : isDirect ? `${labelOf(parentTag)} without a subtag` : labelOf(tag);
 
-  const PAGE_SIZE = 20;
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
-  const [batchMode, setBatchMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [showTagPicker, setShowTagPicker] = useState(false);
-  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const longPressFired = useRef(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [showBilling, setShowBilling] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [pickerOpen, setPickerOpen] = useState(false);
 
-  const startLongPress = (taskId: string) => {
-    longPressFired.current = false;
-    if (longPressTimer.current) clearTimeout(longPressTimer.current);
-    longPressTimer.current = setTimeout(() => {
-      longPressFired.current = true;
-      setBatchMode(true);
-      setSelectedIds(prev => {
-        const next = new Set(prev);
-        next.add(taskId);
-        return next;
-      });
-    }, 450);
-  };
-  const cancelLongPress = () => {
-    if (longPressTimer.current) { clearTimeout(longPressTimer.current); longPressTimer.current = null; }
-  };
+  const matches = (t: Task) => isDirect ? t.category === parentTag : tagMatches(t.category, isUntagged ? '' : tag);
+  const tagTasks = useMemo(() => tasks.filter(matches)
+    .sort((a, b) => b.date.localeCompare(a.date) || (b.time || '').localeCompare(a.time || '')),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tasks, tag]);
+  const totals = taskTotals(tagTasks);
+  const before = previousTasks ? taskTotals(previousTasks.filter(matches)) : undefined;
+  const ahead = tagTasks.filter(t => !t.completed && t.date >= today).reduce((s, t) => s + (t.duration || 30), 0);
 
-  const toggleSelected = (taskId: string) => {
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(taskId)) next.delete(taskId); else next.add(taskId);
-      return next;
+  // Recent weeks, ending with the week this period ends in. Planned time, not tracked time.
+  const weeks = useMemo(() => {
+    const end = tagTasks[0]?.date ? parseISO(tagTasks[0].date) : parseISO(today);
+    const last = startOfWeek(end, { weekStartsOn: 1 });
+    return Array.from({ length: 8 }, (_, i) => {
+      const start = subWeeks(last, 7 - i);
+      const from = format(start, 'yyyy-MM-dd');
+      const to = format(endOfWeek(start, { weekStartsOn: 1 }), 'yyyy-MM-dd');
+      const inWeek = analyticsTasks.filter(t => t.date >= from && t.date <= to && matches(t));
+      return { start, ...taskTotals(inWeek) };
     });
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [analyticsTasks, tagTasks, tag, today]);
+  const weekMax = Math.max(1, ...weeks.map(w => w.scheduledMinutes));
+  const [hoverWeek, setHoverWeek] = useState<number | null>(null);
 
-  const exitBatchMode = () => {
-    setBatchMode(false);
-    setSelectedIds(new Set());
-    setShowTagPicker(false);
-  };
-
-  const applyTagToSelected = (newTag: string) => {
-    selectedIds.forEach(id => {
-      // Skip synthetic calendar entries (id prefixed with cal-)
-      if (id.startsWith('cal-')) return;
-      updateTask(id, { category: newTag });
-    });
-    exitBatchMode();
-  };
-
-  const stats = useMemo(() => {
-    const tagTasks = tasks.filter(t => isUncategorizedDirect
-      ? t.category === parentTag
-      : tagMatches(t.category, isUntagged ? '' : tag));
-
-    // Top days
-    const dayMap = new Map<string, number>();
-    tagTasks.forEach(t => {
-      const dow = parseISO(t.date).toLocaleDateString('en', { weekday: 'short' });
-      dayMap.set(dow, (dayMap.get(dow) || 0) + (t.duration || 30));
-    });
-    const topDays = [...dayMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
-
-    return {
-      ...taskTotals(tagTasks),
-      topDays,
-      recentTasks: tagTasks.sort((a, b) => b.date.localeCompare(a.date)),
-    };
-  }, [tasks, tag, isUntagged, isUncategorizedDirect, parentTag]);
-
-  // Billing roll-up for this exact tag (does not roll up children — matches BillingModule)
+  // Billing for this exact tag across all time, as before.
   const billing = useMemo(() => {
-    if (!billingSettings?.billable || isUntagged || isUncategorizedDirect) return null;
-    const tagInvoices = allInvoices.filter(inv => inv.items.some(it => it.tagValue === tag));
-    const billed = tagInvoices.reduce((sum, inv) => {
-      return sum + inv.items
-        .filter(it => it.tagValue === tag)
-        .reduce((s, it) => s + Number(it.amount || 0), 0);
-    }, 0);
-    const invoicedHours = tagInvoices.reduce((sum, inv) => {
-      return sum + inv.items
-        .filter(it => it.tagValue === tag)
-        .reduce((s, it) => s + Number(it.hours || 0), 0);
-    }, 0);
-    // Invoices cover all dates and the exact tag, independently of chart filters.
+    if (!billingSettings?.billable || !realTag) return null;
+    const items = allInvoices.flatMap(inv => inv.items.filter(it => it.tagValue === tag).map(it => ({ ...it, currency: inv.currency })));
+    const billed = items.reduce((s, it) => s + Number(it.amount || 0), 0);
+    const invoicedHours = items.reduce((s, it) => s + Number(it.hours || 0), 0);
     const completed = allTasks.filter(t => t.completed && t.archiveReason !== 'deleted' && t.category === tag)
       .sort((a, b) => a.date.localeCompare(b.date));
-    const completedHours = taskTotals(completed).completedMinutes / 60;
-    const unbilledHours = Math.max(0, completedHours - invoicedHours);
+    const unbilledHours = Math.max(0, taskTotals(completed).completedMinutes / 60 - invoicedHours);
     const unbilled = billingSettings.rateType === 'hourly'
       ? unbilledHours * (billingSettings.hourlyRate || 0)
       : unbilledHours > 0 ? (billingSettings.flatRate || 0) : 0;
-    const currency = billingSettings.currency || tagInvoices[0]?.currency || 'USD';
-    return { billed, unbilled, invoicedHours, unbilledHours, currency, completed };
-  }, [billingSettings, allInvoices, tag, allTasks, isUntagged, isUncategorizedDirect]);
-
-  // Allocate invoiced hours chronologically (oldest completed task first) to determine which tasks are "invoiced"
-  const invoicedTaskIds = useMemo(() => {
-    if (!billing) return new Set<string>();
     const ids = new Set<string>();
-    let remaining = billing.invoicedHours;
-    for (const t of billing.completed) {
+    let remaining = invoicedHours;
+    for (const t of completed) {
       if (remaining <= 0.0001) break;
       ids.add(t.id);
       remaining -= (t.duration || 30) / 60;
     }
-    return ids;
-  }, [billing]);
+    return { billed, unbilled, unbilledHours, ids, currency: billingSettings.currency || items[0]?.currency || 'USD' };
+  }, [billingSettings, allInvoices, allTasks, tag, realTag]);
+
+  const entries: HistoryEntry[] = tagTasks.map(t => {
+    const status = t.completed ? 'completed' : 'open';
+    const when = t.time ? ` at ${clockLabel(t.time)}` : '';
+    const day = format(parseISO(t.date), 'EEE, MMM d');
+    const notes: string[] = [];
+    if (billing?.ids.has(t.id)) notes.push('invoiced');
+    if (t.id.startsWith('cal-')) notes.push('calendar');
+    const stamp = t.completed
+      ? `Completed · scheduled ${day}${when}.`
+      : t.date >= today ? `Scheduled for ${day}${when}.` : `Scheduled ${day}${when}, not marked done.`;
+    return {
+      id: t.id, title: t.title, day: t.date, time: clockLabel(t.time), duration: t.duration || 30, status,
+      tagLabel: t.category && t.category !== tag ? labelOf(t.category) : undefined, notes,
+      description: t.description || undefined,
+      subtasks: t.subtasks?.map(s => ({ title: s.title, completed: s.completed })), stamp,
+      readOnly: t.id.startsWith('cal-'),
+    };
+  });
+
+  const change = before && before.scheduledMinutes !== totals.scheduledMinutes
+    ? before.scheduledMinutes === 0 ? `nothing scheduled ${previousLabel}`
+      : `${formatMinutes(Math.abs(totals.scheduledMinutes - before.scheduledMinutes))} ${totals.scheduledMinutes > before.scheduledMinutes ? 'more' : 'less'} than ${previousLabel}`
+    : '';
+
+  const finishSelecting = () => { setSelecting(false); setSelected(new Set()); setPickerOpen(false); };
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: 20 }}
-      transition={{ duration: 0.2 }}
-      className="fixed inset-0 z-50 bg-background/95 backdrop-blur-sm overflow-y-auto"
-    >
-      <div className="max-w-lg mx-auto px-4 py-6">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h2 className="paper-library-heading">{label}</h2>
-            <p className="text-[9px] font-mono text-foreground/70 tracking-wide mt-0.5">
-              {batchMode ? `${selectedIds.size} SELECTED` : rangeLabel}
-            </p>
-          </div>
-          <div className="flex items-center gap-1">
-            {batchMode && (
-              <>
-                <Popover open={showTagPicker} onOpenChange={setShowTagPicker}>
-                  <PopoverTrigger asChild>
-                    <button
-                      disabled={selectedIds.size === 0}
-                      className="px-2.5 py-1.5 rounded-md text-[10px] font-mono tracking-[0.12em] border border-primary/40 text-primary hover:bg-primary/10 transition-colors flex items-center gap-1.5 disabled:opacity-40"
-                    >
-                      <TagIcon size={11} /> Assign tag
-                    </button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-44 p-1 z-[70]" align="end">
-                    <TagPickerMenu
-                      value=""
-                      onChange={(v) => applyTagToSelected(v)}
-                      onClose={() => setShowTagPicker(false)}
-                    />
-                  </PopoverContent>
-                </Popover>
-                <button
-                  onClick={exitBatchMode}
-                  className="px-2.5 py-1.5 rounded-md text-[10px] font-mono tracking-[0.12em] text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
-                >
-                  Cancel
-                </button>
-              </>
-            )}
-            {!batchMode && (
-              <button aria-label="Close tag details" onClick={onClose} className="p-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors">
-                <X size={18} />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Summary cards */}
-        <div className="grid grid-cols-2 gap-3 mb-6">
-          {[
-            { icon: Clock, label: 'TOTAL SCHEDULED', value: formatTime(stats.scheduledMinutes) },
-            { icon: CheckCircle, label: 'TOTAL COMPLETED', value: formatTime(stats.completedMinutes) },
-            { icon: Calendar, label: 'TASKS', value: stats.taskCount },
-            { icon: TrendingUp, label: 'COMPLETION', value: `${stats.completionRate}%` },
-          ].map(card => (
-            <div key={card.label} className="border border-border/30 rounded-md p-3 bg-card/50">
-              <div className="flex items-center gap-1.5 mb-1">
-                <card.icon size={10} className="text-muted-foreground/40" />
-                <span className="text-[10px] font-mono text-foreground/70 tracking-wide">{card.label}</span>
-              </div>
-              <span className="text-base font-display font-bold text-foreground">{card.value}</span>
-            </div>
-          ))}
-        </div>
-
-        {/* Billing roll-up — only when this tag is billable */}
-        {billing && (
-          <div className="grid grid-cols-2 gap-3 mb-6">
-            <div className="border border-border/30 rounded-md p-3 bg-card/50">
-              <div className="flex items-center gap-1.5 mb-1">
-                <Receipt size={10} className="text-muted-foreground/40" />
-                <span className="text-[10px] font-mono text-foreground/70 tracking-wide">Billed · exact tag · all time</span>
-              </div>
-              <span className="text-base font-display font-bold text-foreground tabular-nums">
-                {formatCurrency(billing.billed, billing.currency)}
-              </span>
-              <span className="text-[9px] font-mono text-muted-foreground/40 block mt-0.5 tabular-nums">
-                {billing.invoicedHours.toFixed(2)}h invoiced
-              </span>
-            </div>
-            <div className={`border rounded-md p-3 ${billing.unbilled > 0 ? 'border-primary/40 bg-primary/5' : 'border-border/30 bg-card/50'}`}>
-              <div className="flex items-center gap-1.5 mb-1">
-                <DollarSign size={10} className={billing.unbilled > 0 ? 'text-primary/70' : 'text-muted-foreground/40'} />
-                <span className={`text-[8px] font-mono tracking-[0.12em] ${billing.unbilled > 0 ? 'text-primary/80' : 'text-muted-foreground/40'}`}>Unbilled · exact tag · all time</span>
-              </div>
-              <span className={`text-base font-display font-bold tabular-nums ${billing.unbilled > 0 ? 'text-primary' : 'text-foreground'}`}>
-                {formatCurrency(billing.unbilled, billing.currency)}
-              </span>
-              <span className="text-[9px] font-mono text-muted-foreground/40 block mt-0.5 tabular-nums">
-                {billing.unbilledHours.toFixed(2)}h pending
-              </span>
-            </div>
-          </div>
+    <motion.div className="paper-tag-detail"
+      initial={reduce ? false : { opacity: 0, x: 18 }} animate={{ opacity: 1, x: 0 }} exit={reduce ? { opacity: 0 } : { opacity: 0, x: 18 }}
+      transition={{ duration: 0.2, ease: [0.25, 0.1, 0.25, 1] }}>
+      <header className="paper-column-head">
+        <button type="button" className="paper-back" aria-label="Close tag details" onClick={onClose}>
+          <ChevronLeft size={18} strokeWidth={1.5} aria-hidden /> Insights
+        </button>
+        {!selecting && (
+          <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+            <PopoverTrigger asChild>
+              <button type="button" className="paper-icon-button" aria-label={`More for ${label}`}><MoreHorizontal size={18} strokeWidth={1.5} /></button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="paper-pop paper-menu-pop w-60 p-1.5 z-[70]">
+              {onShowInArchive && <button type="button" className="paper-pop-option" onClick={() => { setMenuOpen(false); onShowInArchive(); }}>Show completed in Archive</button>}
+              <button type="button" className="paper-pop-option" disabled={!tagTasks.some(t => !t.id.startsWith('cal-'))}
+                onClick={() => { setMenuOpen(false); setSelecting(true); }}>Change tag on tasks…</button>
+              {realTag && <button type="button" className="paper-pop-option" onClick={() => { setMenuOpen(false); setShowBilling(v => !v); }}>
+                {showBilling ? 'Hide billing settings' : 'Billing settings'}</button>}
+            </PopoverContent>
+          </Popover>
         )}
+      </header>
 
-        {/* Top days */}
-        {stats.topDays.length > 0 && (
-          <div className="mb-6">
-            <h3 className="text-[9px] font-mono text-foreground/70 tracking-[0.15em] mb-2">Top days</h3>
-            <div className="flex gap-2">
-              {stats.topDays.map(([day, mins]) => (
-                <div key={day} className="border border-border/30 rounded px-3 py-2 bg-card/30 flex-1 text-center">
-                  <span className="text-[11px] font-mono text-foreground/80 block">{day}</span>
-                  <span className="text-[9px] font-mono text-muted-foreground/50">{formatTime(mins)}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Goals — only for real tags (not the synthetic untagged / uncategorized buckets) */}
-        {!isUntagged && !isUncategorizedDirect && (
-          <>
-            <TagBillingEditor tag={tag} tagLabel={label} />
-            <TagGoalEditor tag={tag} />
-            <TagNotesEditor tag={tag} />
-          </>
-        )}
-
-        {/* Recent tasks */}
-        <div>
-          <h3 className="text-[9px] font-mono text-foreground/70 tracking-[0.15em] mb-2">
-            Recent tasks <span className="text-muted-foreground/30">({stats.recentTasks.length})</span>
-          </h3>
-          {batchMode ? (
-            <p className="text-[9px] font-mono text-primary/70 mb-2 leading-relaxed">
-              Tap tasks to select, then ASSIGN TAG. Long-press already enabled batch mode.
-            </p>
-          ) : (isUntagged || isUncategorizedDirect) && stats.recentTasks.length > 0 && (
-            <p className="text-[9px] font-mono text-muted-foreground/50 mb-2 leading-relaxed">
-              Click a task to open it. Long-press to batch-assign a tag to multiple tasks.
-            </p>
-          )}
-          <div className="space-y-1">
-            {stats.recentTasks.slice(0, visibleCount).map(t => {
-              const isSynthetic = t.id.startsWith('cal-');
-              const selected = selectedIds.has(t.id);
-              return (
-                <button
-                  key={t.id}
-                  disabled={isSynthetic}
-                  onPointerDown={() => { if (!isSynthetic) startLongPress(t.id); }}
-                  onPointerUp={cancelLongPress}
-                  onPointerLeave={cancelLongPress}
-                  onPointerCancel={cancelLongPress}
-                  onClick={() => {
-                    if (longPressFired.current) { longPressFired.current = false; return; }
-                    if (batchMode) {
-                      if (!isSynthetic) toggleSelected(t.id);
-                    } else {
-                      setEditingTask(t.id);
-                    }
-                  }}
-                  onContextMenu={(e) => {
-                    if (isSynthetic) return;
-                    e.preventDefault();
-                    setBatchMode(true);
-                    setSelectedIds(prev => { const n = new Set(prev); n.add(t.id); return n; });
-                  }}
-                  className={`w-full flex items-center gap-2 py-1.5 px-2 rounded border transition-colors text-left cursor-pointer select-none ${
-                    selected
-                      ? 'border-primary/50 bg-primary/10'
-                      : 'border-border/20 bg-card/30 hover:bg-card/60'
-                  } ${isSynthetic ? 'cursor-default' : ''}`}
-                >
-                  {batchMode && (
-                    <div className={`w-3 h-3 rounded-sm border shrink-0 flex items-center justify-center ${
-                      selected ? 'bg-primary border-primary' : 'border-muted-foreground/40'
-                    }`}>
-                      {selected && <div className="w-1.5 h-1.5 bg-primary-foreground rounded-[1px]" />}
-                    </div>
-                  )}
-                  <div className={`w-1.5 h-1.5 rounded-full ${t.completed ? 'bg-green-500/60' : 'bg-muted-foreground/30'}`} />
-                  <span className="text-[10px] font-mono text-foreground/70 flex-1 truncate flex items-center gap-1.5">
-                    <span className="truncate">{t.title}</span>
-                    {invoicedTaskIds.has(t.id) && (
-                      <CheckCircle2
-                        size={10}
-                        className="text-primary/70 shrink-0"
-                        aria-label="Invoiced"
-                      />
-                    )}
-                  </span>
-                  <span className="text-[8px] font-mono text-foreground/70 shrink-0">{t.date}</span>
-                  <span className="text-[8px] font-mono text-muted-foreground/60 tabular-nums shrink-0 ml-1 min-w-[28px] text-right">
-                    {formatTime(t.duration || 30)}
-                  </span>
-                </button>
-              );
-            })}
-            {stats.recentTasks.length === 0 && (
-              <p className="text-[10px] font-mono text-muted-foreground/40 text-center py-4">No tasks</p>
-            )}
-          </div>
-          {visibleCount < stats.recentTasks.length && (
-            <button
-              onClick={() => setVisibleCount(c => c + PAGE_SIZE)}
-              className="w-full mt-3 py-2 text-[9px] font-mono text-muted-foreground/60 hover:text-foreground tracking-[0.15em] border border-border/30 rounded hover:bg-muted/40 transition-colors"
-            >
-              LOAD MORE ({stats.recentTasks.length - visibleCount} REMAINING)
-            </button>
-          )}
-        </div>
+      <h2 className="paper-tag-heading">{label}</h2>
+      <div className="paper-tag-range">
+        <span>{rangeLabel}</span>
+        {nav}
       </div>
+
+      <div className="paper-summary">
+        <p><span className="paper-summary-num">{formatMinutes(totals.scheduledMinutes)}</span> scheduled</p>
+        <p data-dim><span className="paper-summary-num">{formatMinutes(totals.completedMinutes)}</span> completed</p>
+      </div>
+      <p className="paper-summary-sub">
+        {[
+          totals.taskCount ? `${totals.completedCount} of ${totals.taskCount} ${totals.taskCount === 1 ? 'task' : 'tasks'} done` : 'No tasks in this period',
+          ahead > 0 ? `${formatMinutes(ahead)} still ahead` : '',
+          change,
+        ].filter(Boolean).join(' · ')}
+      </p>
+
+      {billing && (
+        <p className="paper-summary-sub">
+          {formatCurrency(billing.billed, billing.currency)} billed
+          {billing.unbilled > 0 ? ` · ${formatCurrency(billing.unbilled, billing.currency)} not yet invoiced (${billing.unbilledHours.toFixed(1)}h)` : ''}
+          {' '}· all time, this tag only
+        </p>
+      )}
+
+      {weeks.some(w => w.scheduledMinutes > 0) && (
+        <section className="paper-section" aria-label="Recent weeks">
+          <h3 className="paper-section-title">Recent weeks</h3>
+          <div className="paper-weeks" onMouseLeave={() => setHoverWeek(null)}>
+            {weeks.map((w, i) => (
+              <div key={i} className="paper-weeks-col" onMouseEnter={() => setHoverWeek(i)}
+                aria-label={`Week of ${format(w.start, 'MMM d')}: ${formatMinutes(w.completedMinutes)} completed of ${formatMinutes(w.scheduledMinutes)} scheduled`} role="img">
+                <span className="paper-weeks-bar" style={{ height: `${(w.scheduledMinutes / weekMax) * 100}%` }}>
+                  <span style={{ height: w.scheduledMinutes ? `${(w.completedMinutes / w.scheduledMinutes) * 100}%` : 0 }} />
+                </span>
+                <span className="paper-weeks-label">{i === 0 || i === 7 || w.start.getDate() <= 7 ? format(w.start, 'MMM d') : ''}</span>
+              </div>
+            ))}
+          </div>
+          <p className="paper-chart-caption" aria-hidden>
+            {hoverWeek !== null
+              ? `${format(weeks[hoverWeek].start, 'MMM d')} – ${format(addDays(weeks[hoverWeek].start, 6), 'MMM d')} · ${formatMinutes(weeks[hoverWeek].completedMinutes)} completed of ${formatMinutes(weeks[hoverWeek].scheduledMinutes)} scheduled`
+              : 'Scheduled each week, with the completed part darker'}
+          </p>
+        </section>
+      )}
+
+      {realTag && (
+        <section className="paper-section" aria-label="Goals and limits">
+          {goals.length > 0 && <h3 className="paper-section-title">Goals and limits</h3>}
+          <GoalsModule tag={tag} />
+        </section>
+      )}
+
+      {showBilling && realTag && (
+        <section className="paper-section">
+          <h3 className="paper-section-title">Billing</h3>
+          <TagBillingEditor tag={tag} tagLabel={label} />
+        </section>
+      )}
+
+      <section className="paper-section" aria-label="Tasks">
+        <div className="paper-section-head">
+          <h3 className="paper-section-title">Tasks</h3>
+          {selecting ? (
+            <span className="paper-section-actions">
+              <span>{selected.size} selected</span>
+              <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+                <PopoverTrigger asChild>
+                  <button type="button" disabled={selected.size === 0}>Change tag</button>
+                </PopoverTrigger>
+                <PopoverContent className="w-48 p-1 z-[70]" align="end">
+                  <TagPickerMenu value="" onClose={() => setPickerOpen(false)} onChange={value => {
+                    selected.forEach(id => { if (!id.startsWith('cal-')) updateTask(id, { category: value }); });
+                    finishSelecting();
+                  }} />
+                </PopoverContent>
+              </Popover>
+              <button type="button" onClick={finishSelecting}>Cancel</button>
+            </span>
+          ) : onShowInArchive && totals.completedCount > 0 && (
+            <button type="button" className="paper-quiet-button" onClick={onShowInArchive}>Show in Archive</button>
+          )}
+        </div>
+        <TaskHistory
+          entries={entries}
+          showTag
+          emptyText={<p>Nothing with this tag in this period.</p>}
+          onOpen={entry => setEditingTask(entry.id)}
+          selection={selecting ? {
+            selected,
+            toggle: id => setSelected(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; }),
+          } : undefined}
+        />
+      </section>
+
+      {realTag && (
+        <section className="paper-section">
+          <TagNotesEditor tag={tag} />
+        </section>
+      )}
     </motion.div>
   );
 }

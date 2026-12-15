@@ -25,6 +25,9 @@ export interface AnalyticsFilters {
   routinesOnly: boolean;
   recurringOnly: boolean;
   compareMode: 'none' | 'previous-period' | 'planned-vs-completed';
+  /** Optional explicit comparison range (yyyy-MM-dd); defaults to the same number of days before. */
+  compareStart?: string;
+  compareEnd?: string;
 }
 
 export const defaultFilters: AnalyticsFilters = {
@@ -106,7 +109,10 @@ export interface DayBreakdown {
 
 export interface HeatmapCell {
   date: string;
+  /** Scheduled minutes. */
   value: number;
+  /** Completed minutes. */
+  completed: number;
   dayOfWeek: number;
   weekIndex: number;
 }
@@ -139,9 +145,15 @@ export interface AnalyticsData {
 
 function buildDayBreakdown(tasks: Task[], start: Date, end: Date): DayBreakdown[] {
   const days = eachDayOfInterval({ start, end });
+  // Index once so long ranges and large histories stay linear.
+  const byDate = new Map<string, Task[]>();
+  for (const t of tasks) {
+    const list = byDate.get(t.date);
+    if (list) list.push(t); else byDate.set(t.date, [t]);
+  }
   return days.map(d => {
     const dateStr = format(d, 'yyyy-MM-dd');
-    const dayTasks = tasks.filter(t => t.date === dateStr);
+    const dayTasks = byDate.get(dateStr) ?? [];
     return {
       date: dateStr,
       label: format(d, 'EEE dd'),
@@ -183,7 +195,14 @@ export function useAnalyticsData(filters: AnalyticsFilters): AnalyticsData {
 
   return useMemo(() => {
     const range = getDateRange(filters, parseISO(dateStr));
-    const prevRange = getPreviousPeriodRange(range.start, range.end);
+    if (filters.timeRange === 'all-time') {
+      // All time begins with the first scheduled day, not an arbitrary year.
+      const first = combinedTasks.reduce<string | null>((min, t) => t.date && (!min || t.date < min) ? t.date : min, null);
+      if (first && parseISO(first) > range.start && parseISO(first) <= range.end) range.start = parseISO(first);
+    }
+    const prevRange = filters.compareStart && filters.compareEnd
+      ? { start: parseISO(filters.compareStart), end: parseISO(filters.compareEnd) }
+      : getPreviousPeriodRange(range.start, range.end);
 
     const tasks = filterTasks(combinedTasks, filters, range.start, range.end);
     const prevTasks = filterTasks(combinedTasks, filters, prevRange.start, prevRange.end);
@@ -222,12 +241,18 @@ export function useAnalyticsData(filters: AnalyticsFilters): AnalyticsData {
     const heatmapStart = startOfWeek(subDays(range.end, 77), { weekStartsOn: 1 });
     const heatmapTasks = filterTasks(combinedTasks, filters, heatmapStart, range.end);
     const heatmapDays = eachDayOfInterval({ start: heatmapStart, end: range.end });
+    const heatmapByDate = new Map<string, Task[]>();
+    for (const t of heatmapTasks) {
+      const list = heatmapByDate.get(t.date);
+      if (list) list.push(t); else heatmapByDate.set(t.date, [t]);
+    }
     const heatmap: HeatmapCell[] = heatmapDays.map(d => {
       const dateStr = format(d, 'yyyy-MM-dd');
-      const dayTasks = heatmapTasks.filter(t => t.date === dateStr);
+      const dayTasks = heatmapByDate.get(dateStr) ?? [];
       return {
         date: dateStr,
         value: dayTasks.reduce((sum, t) => sum + (t.duration || 30), 0),
+        completed: dayTasks.reduce((sum, t) => sum + (t.completed ? t.duration || 30 : 0), 0),
         dayOfWeek: d.getDay() === 0 ? 6 : d.getDay() - 1,
         weekIndex: Math.floor(differenceInDays(d, heatmapStart) / 7),
       };

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { Lock } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 
 interface Props {
@@ -51,25 +50,21 @@ export function TagNotesEditor({ tag }: Props) {
   };
 
   return (
-    <div className="border border-border/40 rounded-md p-4 bg-card/30">
-      <div className="flex items-center justify-between mb-2">
-        <div className="flex items-center gap-1.5">
-          <Lock size={10} className="text-muted-foreground/40" />
-          <h3 className="text-[9px] font-mono text-muted-foreground/60 tracking-[0.15em]">
-            Private notes
-          </h3>
-        </div>
-        <span className="text-[9px] font-mono text-muted-foreground/40">
-          {saving === 'saving' ? 'SAVING…' : saving === 'saved' ? 'SAVED' : 'ONLY YOU'}
+    <div className="paper-notes">
+      <div className="paper-section-head">
+        <h3 className="paper-section-title">Private notes</h3>
+        <span className="paper-notes-status" aria-live="polite">
+          {saving === 'saving' ? 'Saving…' : saving === 'saved' ? 'Saved' : loaded && !userIdRef.current ? 'Sign in to keep notes' : 'Only you can see these'}
         </span>
       </div>
       <textarea
         value={notes}
         disabled={!loaded}
         onChange={e => { setNotes(e.target.value); scheduleSave(e.target.value); }}
-        placeholder="Notes for your eyes only — context, reminders, ideas about this tag…"
-        rows={4}
-        className="w-full bg-transparent text-[12px] font-mono text-foreground/90 placeholder:text-muted-foreground/30 focus:outline-none resize-y leading-relaxed"
+        placeholder="Context, reminders, ideas about this tag"
+        aria-label="Private notes"
+        rows={3}
+        className="paper-notes-text"
       />
     </div>
   );

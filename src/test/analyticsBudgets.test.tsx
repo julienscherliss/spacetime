@@ -73,7 +73,7 @@ it('keeps parent, nested and direct-only rows aligned with dates, filter and det
   }
   fireEvent.click(screen.getByLabelText('Close tag details'));
   fireEvent.click(screen.getByLabelText('Subtags of Projects'));
-  fireEvent.click(screen.getByText('Uncategorized'));
+  fireEvent.click(screen.getByText('No subtag'));
   expect(screen.getByText('Direct')).toBeInTheDocument();
   expect(screen.queryByText('Nested')).toBeNull();
   fireEvent.click(screen.getByLabelText('Close tag details'));

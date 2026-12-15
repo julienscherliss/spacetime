@@ -80,13 +80,13 @@ export function TagBillingEditor({ tag, tagLabel }: Props) {
   const flatTotal = flatItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
 
   return (
-    <div className="mb-6 border border-border/30 rounded-md bg-card/40 overflow-hidden">
-      <div className="px-3 py-2 border-b border-border/20 flex items-center justify-between">
-        <span className="text-[9px] font-mono text-muted-foreground/50 tracking-[0.15em]">BILLING</span>
+    <div className="paper-billing">
+      <div className="py-1 flex items-center justify-between">
+        <span className="text-[9px] font-mono text-muted-foreground/50 ">Billing for this tag</span>
         <div className="flex items-center gap-4">
           {hasSubtags && (
             <div className="flex items-center gap-2">
-              <span className="text-[9px] font-mono text-muted-foreground/50 tracking-wide">PARENT</span>
+              <span className="text-[9px] font-mono text-muted-foreground/50 ">Bills its subtags</span>
               <TooltipProvider delayDuration={150}>
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -94,7 +94,7 @@ export function TagBillingEditor({ tag, tagLabel }: Props) {
                       type="button"
                       onClick={(e) => e.preventDefault()}
                       className="inline-flex items-center justify-center text-muted-foreground/40 hover:text-muted-foreground cursor-help"
-                      aria-label="What does PARENT do?"
+                      aria-label="What does bills its subtags mean?"
                     >
                       <Info size={11} strokeWidth={2} />
                     </button>
@@ -116,7 +116,7 @@ export function TagBillingEditor({ tag, tagLabel }: Props) {
             </div>
           )}
           <div className="flex items-center gap-2">
-            <span className="text-[9px] font-mono text-muted-foreground/50 tracking-wide">BILLABLE</span>
+            <span className="text-[9px] font-mono text-muted-foreground/50 ">Billable</span>
             <Switch
               checked={billable}
               onCheckedChange={(v) => {
@@ -130,10 +130,10 @@ export function TagBillingEditor({ tag, tagLabel }: Props) {
       </div>
 
       {billable && (
-        <div className="p-3 space-y-3 min-w-0">
+        <div className="py-3 space-y-3 min-w-0">
           {/* Client */}
           <div className="flex items-center gap-2 relative min-w-0">
-            <label className="text-[9px] font-mono text-muted-foreground/50 tracking-wide w-16 shrink-0">CLIENT</label>
+            <label className="text-[9px] font-mono text-muted-foreground/50 w-16 shrink-0">Client</label>
             <div className="flex-1 min-w-0">
               <ClientPicker
               clientId={clientId}
@@ -159,7 +159,7 @@ export function TagBillingEditor({ tag, tagLabel }: Props) {
                       : 'border-border/30 text-muted-foreground hover:text-foreground'
                   }`}
                 >
-                  {rt.toUpperCase()}
+                  {rt === 'hourly' ? 'Hourly' : 'Flat fee'}
                 </button>
               ))}
             </div>
@@ -184,7 +184,7 @@ export function TagBillingEditor({ tag, tagLabel }: Props) {
           {rateType === 'flat' && (
             <div className="space-y-1.5 min-w-0">
               <div className="flex items-center gap-2 min-w-0">
-                <label className="text-[9px] font-mono text-muted-foreground/50 tracking-wide w-16 shrink-0">FLAT FEE</label>
+                <label className="text-[9px] font-mono text-muted-foreground/50 w-16 shrink-0">Flat fee</label>
                 <span className="flex-1 min-w-0 text-[9px] font-mono text-muted-foreground/60 tabular-nums">
                   {flatItems.length === 0 ? 'No items yet' : `${flatItems.length} item${flatItems.length === 1 ? '' : 's'} · ${symbol}${flatTotal.toFixed(2)}`}
                 </span>
@@ -192,9 +192,9 @@ export function TagBillingEditor({ tag, tagLabel }: Props) {
 
               <div className="pl-0 sm:pl-[72px] space-y-1.5 min-w-0">
                 <div className="hidden sm:flex items-center gap-1.5 px-1">
-                  <span className="flex-1 text-[8px] font-mono text-muted-foreground/40 tracking-[0.15em]">DESCRIPTION</span>
-                  <span className="w-14 text-[8px] font-mono text-muted-foreground/40 tracking-[0.15em] text-right">QTY</span>
-                  <span className="w-24 text-[8px] font-mono text-muted-foreground/40 tracking-[0.15em] text-right">AMOUNT</span>
+                  <span className="flex-1 text-[8px] font-mono text-muted-foreground/40 ">Description</span>
+                  <span className="w-14 text-[8px] font-mono text-muted-foreground/40 text-right">Qty</span>
+                  <span className="w-24 text-[8px] font-mono text-muted-foreground/40 text-right">Amount</span>
                   <span className="w-5" />
                 </div>
                 {flatItems.map((it, idx) => (
@@ -211,7 +211,7 @@ export function TagBillingEditor({ tag, tagLabel }: Props) {
                       type="number"
                       min={1}
                       step={1}
-                      placeholder="QTY"
+                      placeholder="Qty"
                       value={Number.isFinite(it.quantity) && it.quantity ? it.quantity : 1}
                       onChange={(e) => updateItem(idx, { quantity: Math.max(1, parseInt(e.target.value, 10) || 1) })}
                       onBlur={() => commitFlatItems(flatItems)}
@@ -222,7 +222,7 @@ export function TagBillingEditor({ tag, tagLabel }: Props) {
                       type="number"
                       min={0}
                       step={10}
-                      placeholder="AMT"
+                      placeholder="Amount"
                       value={Number.isFinite(it.amount) ? it.amount : 0}
                       onChange={(e) => updateItem(idx, { amount: parseFloat(e.target.value) || 0 })}
                       onBlur={() => commitFlatItems(flatItems)}
@@ -245,14 +245,14 @@ export function TagBillingEditor({ tag, tagLabel }: Props) {
                   className="flex items-center gap-1 px-2 py-1 rounded border border-dashed border-border/40 text-[10px] font-mono text-muted-foreground hover:text-primary hover:border-primary/50 transition-colors"
                 >
                   <Plus className="w-3 h-3" />
-                  ADD LINE
+                  Add line
                 </button>
               </div>
             </div>
           )}
 
           <p className="text-[9px] font-mono text-muted-foreground/40 leading-relaxed pt-1">
-            {tagLabel} time appears in the BILLING module on Analytics.
+            Completed {tagLabel} time appears in Billing, ready to invoice.
           </p>
         </div>
       )}

@@ -23,7 +23,7 @@ import { DailyCompletionModal } from '@/components/DailyCompletionModal';
 
 import { LibraryPanel } from '@/components/LibraryPanel';
 import { WaitingRoom } from '@/components/WaitingRoom';
-import { ArchivePanel } from '@/components/ArchivePanel';
+import { ArchivePanel, type ArchiveFocus } from '@/components/ArchivePanel';
 import { TouchDragGhost } from '@/components/TouchDragGhost';
 import { SettingsPanel } from '@/components/SettingsPanel';
 import { HelpPanel } from '@/components/HelpPanel';
@@ -55,6 +55,7 @@ const Index = () => {
   const [waitingOpen, setWaitingOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiveFocus, setArchiveFocus] = useState<ArchiveFocus | null>(null);
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [billingOpen, setBillingOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -127,9 +128,15 @@ const Index = () => {
 
   // Listen for archive toggle from nav
   useEffect(() => {
-    const handler = () => setArchiveOpen((o) => !o);
+    const handler = () => { setArchiveFocus(null); setArchiveOpen((o) => !o); };
+    // Insights opens Archive narrowed to a tag and period, above itself.
+    const focus = (e: Event) => { setArchiveFocus({ ...(e as CustomEvent<ArchiveFocus>).detail }); setArchiveOpen(true); };
     window.addEventListener('toggle-archive', handler);
-    return () => window.removeEventListener('toggle-archive', handler);
+    window.addEventListener('open-archive', focus);
+    return () => {
+      window.removeEventListener('toggle-archive', handler);
+      window.removeEventListener('open-archive', focus);
+    };
   }, []);
 
   // Listen for analytics toggle from nav
@@ -257,8 +264,8 @@ const Index = () => {
       <InventoryDropZones />
       <ReflectionSheet />
       <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
-      <ArchivePanel open={archiveOpen} onClose={() => setArchiveOpen(false)} />
       <AnalyticsPanel open={analyticsOpen} onClose={() => setAnalyticsOpen(false)} />
+      <ArchivePanel open={archiveOpen} focus={archiveFocus} onClose={() => setArchiveOpen(false)} />
       <BillingPanel open={billingOpen} onClose={() => setBillingOpen(false)} />
       <SubtagBillingPrompt />
       <HelpPanel open={helpOpen} onClose={() => { setHelpOpen(false); setHelpSection(undefined); }} initialSection={helpSection} />
