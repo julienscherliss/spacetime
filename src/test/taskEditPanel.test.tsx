@@ -264,3 +264,34 @@ it('parses natural-language attributes added to an existing task title and lets 
   expect(current().duration).toBe(45);
   expect(current().category).toBe('work');
 });
+
+it('keeps header burger menu fixed on mobile and hides unset metadata chips until added', () => {
+  const prevWidth = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+  try {
+    useLibraryStore.setState({ categories: [{ value: 'film', label: 'Film' }] });
+    useTaskStore.setState({
+      tasks: [{
+        id: 'mobile-empty', title: 'New ideas', date: '2026-10-10', time: '14:00', duration: 30,
+        priority: 0, type: 'one-time', createdAt: '2026-10-01T12:00:00Z', completed: false, moveCount: 0, originalPriority: 0,
+      }],
+      editingTaskId: 'mobile-empty',
+    });
+    render(<TaskEditPanel />);
+    const settingsBtn = screen.getByLabelText('Open task settings');
+    expect(settingsBtn.closest('.task-editor-header')).not.toBeNull();
+    expect(document.querySelector('.task-editor-attributes')).toBeNull();
+    expect(screen.queryByLabelText('Edit due date')).toBeNull();
+    expect(screen.queryByLabelText('Edit tag')).toBeNull();
+    expect(screen.queryByLabelText('Edit task icon')).toBeNull();
+
+    // Selecting a tag inside Task settings surfaces it in the attribute bar once added.
+    fireEvent.click(settingsBtn);
+    fireEvent.click(document.querySelector('button[data-setting="tag"]')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Film' }));
+    fireEvent.click(screen.getByLabelText('Back to task'));
+    expect(screen.getByLabelText('Edit tag')).toHaveTextContent('Film');
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevWidth });
+  }
+});

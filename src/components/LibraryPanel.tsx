@@ -716,6 +716,20 @@ export function LibraryPanel() {
   // Desktop 3-panel vs mobile full-screen
   const isDesktop = !isMobile;
 
+  // Lock background page scroll while Library occupies the screen (fullscreen/mobile),
+  // leaving the Week/Day canvas scrollable when pinned as a desktop sidebar.
+  useEffect(() => {
+    if (!panelOpen || (isDesktop && sidebarMode)) return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+    };
+  }, [panelOpen, isDesktop, sidebarMode]);
+
   return (
     <>
       <AnimatePresence>
@@ -731,7 +745,9 @@ export function LibraryPanel() {
             className={
               isDesktop && sidebarMode
                 ? 'paper-library fixed top-0 left-0 bottom-0 z-50 bg-background flex flex-col border-r border-border/50 w-[var(--library-sidebar-width)] max-w-[90vw]'
-                : 'paper-library fixed inset-0 z-50 bg-background flex flex-col'
+                : isMobile
+                  ? 'paper-library fixed inset-x-0 top-0 bottom-[calc(64px+env(safe-area-inset-bottom,0px))] z-[35] bg-background flex flex-col overscroll-contain safe-pt'
+                  : 'paper-library fixed inset-0 z-50 bg-background flex flex-col overscroll-contain'
             }
           >
             {isDesktop ? (
@@ -1412,7 +1428,7 @@ export function LibraryPanel() {
                 </div>
 
                 {/* Items list */}
-                <div className="flex-1 overflow-y-auto px-3 py-2" style={{ WebkitOverflowScrolling: 'touch' }}>
+                <div className="flex-1 overflow-y-auto overscroll-contain px-3 py-2" style={{ WebkitOverflowScrolling: 'touch' }}>
                   {items.length === 0 ? (
                     <div className="text-center py-16 px-6">
                       <CalendarClock size={28} className="mx-auto text-muted-foreground/15 mb-4" />

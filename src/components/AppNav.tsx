@@ -29,8 +29,18 @@ const views: { mode: ViewMode; icon: typeof Focus; label: string }[] = [
 ];
 
 export function AppNav() {
-  const { viewMode, setViewMode, daySubMode, setDaySubMode, weekSubMode, setWeekSubMode, dayToggleTarget, routinesEnabled, toggleRoutines, tasks } = useTaskStore();
-  const { panelOpen: libPanelOpen, setPanelOpen: setLibPanelOpen, setSidebarMode: setLibSidebarMode } = useLibraryStore();
+  const viewMode = useTaskStore((s) => s.viewMode);
+  const setViewMode = useTaskStore((s) => s.setViewMode);
+  const daySubMode = useTaskStore((s) => s.daySubMode);
+  const setDaySubMode = useTaskStore((s) => s.setDaySubMode);
+  const weekSubMode = useTaskStore((s) => s.weekSubMode);
+  const setWeekSubMode = useTaskStore((s) => s.setWeekSubMode);
+  const dayToggleTarget = useTaskStore((s) => s.dayToggleTarget);
+  const routinesEnabled = useTaskStore((s) => s.routinesEnabled);
+  const toggleRoutines = useTaskStore((s) => s.toggleRoutines);
+  const libPanelOpen = useLibraryStore((s) => s.panelOpen);
+  const setLibPanelOpen = useLibraryStore((s) => s.setPanelOpen);
+  const setLibSidebarMode = useLibraryStore((s) => s.setSidebarMode);
   const toggleLibraryFullScreen = () => {
     if (!libPanelOpen) setLibSidebarMode(false);
     setLibPanelOpen(!libPanelOpen);
@@ -72,7 +82,7 @@ export function AppNav() {
   const { signOut } = useAuth();
   const { subscription, trialDaysLeft, cancellingDaysLeft, isAdmin } = useSubscription();
   const [newUserCount, setNewUserCount] = useState(0);
-  const waitingCount = tasks.filter(isLimboTask).length;
+  const waitingCount = useTaskStore((s) => s.tasks.filter(isLimboTask).length);
   const isMobile = useIsMobile();
   const [moreOpen, setMoreOpen] = useState(false);
   const [titleReviewOpen, setTitleReviewOpen] = useState(false);
@@ -231,6 +241,11 @@ export function AppNav() {
                 <button
                   key={mode}
                   onClick={() => {
+                    if (libPanelOpen) {
+                      setLibPanelOpen(false);
+                      if (viewMode !== mode) setViewMode(mode);
+                      return;
+                    }
                     if (mode === 'day' && viewMode === 'day') {
                       setDaySubMode(daySubMode === 'timeline' ? dayToggleTarget : 'timeline');
                       return;
@@ -241,7 +256,7 @@ export function AppNav() {
                     }
                     setViewMode(mode);
                   }}
-                  aria-current={viewMode === mode ? 'page' : undefined}
+                  aria-current={!libPanelOpen && viewMode === mode ? 'page' : undefined}
                   className="paper-tab"
                 >
                   <Icon size={19} strokeWidth={1.5} />

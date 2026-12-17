@@ -6,6 +6,7 @@ import { useTimezoneStore } from '@/store/timezoneStore';
 
 const original = useTaskStore.getState();
 const originalTimezone = useTimezoneStore.getState().timezone;
+const originalShowCompleted = useTimezoneStore.getState().showCompletedTasks;
 beforeEach(() => {
   vi.useFakeTimers();
   // UTC has advanced to October 11, but it is still October 10 in Los Angeles.
@@ -16,7 +17,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   useTaskStore.setState(original);
-  useTimezoneStore.setState({ timezone: originalTimezone });
+  useTimezoneStore.setState({ timezone: originalTimezone, showCompletedTasks: originalShowCompleted });
   vi.useRealTimers();
 });
 
@@ -87,5 +88,26 @@ describe('view entry defaults', () => {
     fireEvent.click(oct9Btn);
     expect(screen.getByText('September 2026')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /^Saturday\s*October 10$/ })).toBeInTheDocument();
+  });
+
+  it('excludes deleted, archived, and limbo tasks from Month counts and agenda', () => {
+    const base = { duration: 30, priority: 0 as const, type: 'one-time' as const, createdAt: '2026-10-01T12:00:00Z', completed: false, moveCount: 0, originalPriority: 0 as const };
+    useTimezoneStore.setState({ showCompletedTasks: false });
+    useTaskStore.setState({
+      tasks: [
+        { ...base, id: 'active-1', title: 'Keep task', date: '2026-10-10', time: '09:00' },
+        { ...base, id: 'deleted-1', title: 'Deleted task', date: '2026-10-10', time: '10:00', archivedAt: '2026-10-10T10:05:00Z', archiveReason: 'deleted' },
+        { ...base, id: 'archived-1', title: 'Archived task', date: '2026-10-10', time: '11:00', archivedAt: '2026-10-10T11:05:00Z', archiveReason: 'archived' },
+        { ...base, id: 'limbo-1', title: 'Limbo task', date: '2026-10-10', inWaitingRoom: true },
+        { ...base, id: 'done-arch-1', title: 'Completed archive', date: '2026-10-10', completed: true, archivedAt: '2026-10-10T12:00:00Z', archiveReason: 'completed' },
+      ],
+    });
+    render(<CalendarView />);
+    expect(screen.getByRole('button', { name: 'Saturday, October 10, 1 task' })).toBeInTheDocument();
+    expect(screen.getByText('Keep task')).toBeInTheDocument();
+    expect(screen.queryByText('Deleted task')).toBeNull();
+    expect(screen.queryByText('Archived task')).toBeNull();
+    expect(screen.queryByText('Limbo task')).toBeNull();
+    expect(screen.queryByText('Completed archive')).toBeNull();
   });
 });

@@ -344,7 +344,7 @@
   background: var(--paper-sheet); color: var(--paper-ink);
   border: 0; border-radius: 7px; box-shadow: var(--paper-sheet-shadow);
 }
-@media (max-width: 639px) { .paper-library-editor { border-radius: 12px 12px 0 0; } }
+/* Mobile library editor sits centered like TaskEditPanel rather than flush on the bottom edge. */
 
 .paper-sheet, .paper-library { font-family: var(--paper-font); letter-spacing: -.012em; }
 .paper-sheet :is(.font-mono, .font-display),
@@ -2396,7 +2396,9 @@ button.paper-pricing-status:not(:disabled):hover { text-decoration-color: curren
     min-height: 32px;
     font-size: var(--paper-small);
   }
-  html:not(.comfort) .paper-sheet .task-editor-menu { width: 34px; height: 34px; margin-left: -8px; }
+  html:not(.comfort) .paper-sheet .task-editor-menu { width: 34px; height: 34px; }
+  html:not(.comfort) .paper-sheet .task-editor-header-left .task-editor-menu { margin-left: -8px; }
+  html:not(.comfort) .paper-sheet .task-editor-menu-right { margin-right: -4px; }
   html:not(.comfort) .paper-sheet .task-editor-scroll { padding-bottom: 12px; }
   html:not(.comfort) .paper-sheet.task-editor-card .task-editor-title-wrap input { margin-bottom: 4px; }
   html:not(.comfort) .paper-sheet.task-editor-card .task-editor-attributes {

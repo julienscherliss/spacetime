@@ -39,7 +39,7 @@ import { SubtagBillingPrompt } from '@/components/billing/SubtagBillingPrompt';
 import { useBillingSubtagWatcher } from '@/hooks/useBillingSubtagWatcher';
 import { Paywall } from '@/components/Paywall';
 import { useSubscription } from '@/hooks/useSubscription';
-import { motion, AnimatePresence } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useNativeNotifications } from '@/hooks/useNativeNotifications';
 import { useForegroundReminders } from '@/hooks/useForegroundReminders';
 import { useLiveActivities } from '@/hooks/useLiveActivities';
@@ -49,7 +49,10 @@ import { FeedbackModal } from '@/components/FeedbackModal';
 import { installUndoShortcuts } from '@/lib/undoHistory';
 
 const Index = () => {
-  const { viewMode, daySubMode, weekSubMode, routinesEnabled, moveOverdueToWaitingRoom } = useTaskStore();
+  const viewMode = useTaskStore((s) => s.viewMode);
+  const daySubMode = useTaskStore((s) => s.daySubMode);
+  const weekSubMode = useTaskStore((s) => s.weekSubMode);
+  const moveOverdueToWaitingRoom = useTaskStore((s) => s.moveOverdueToWaitingRoom);
   const librarySidebarOpen = useLibraryStore((s) => s.panelOpen && s.sidebarMode);
   const checkInsRollout = useTimezoneStore((s) => s.checkInsRollout);
   useNativeNotifications();
@@ -251,27 +254,18 @@ const Index = () => {
       <TutorialRoot />
 
 
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={viewMode}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-          style={{ willChange: 'opacity' }}
-        >
-          {viewMode === 'focus' && <FocusView />}
-          {viewMode === 'day' && (
-            daySubMode === 'list'
-              ? <DayListView />
-              : daySubMode === 'sequencer'
-                ? <Sequencer embedded />
-                : <DayView />
-          )}
-          {viewMode === 'week' && (weekSubMode === 'list' ? <WeekListView /> : <WeekView />)}
-          {viewMode === 'calendar' && <CalendarView />}
-        </motion.div>
-      </AnimatePresence>
+      <div key={viewMode}>
+        {viewMode === 'focus' && <FocusView />}
+        {viewMode === 'day' && (
+          daySubMode === 'list'
+            ? <DayListView />
+            : daySubMode === 'sequencer'
+              ? <Sequencer embedded />
+              : <DayView />
+        )}
+        {viewMode === 'week' && (weekSubMode === 'list' ? <WeekListView /> : <WeekView />)}
+        {viewMode === 'calendar' && <CalendarView />}
+      </div>
 
       <TaskEditPanel />
       <GroupEditPanel />
