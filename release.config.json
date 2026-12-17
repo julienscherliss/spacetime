@@ -1,8 +1,8 @@
 {
-  "mac": "1.0.30",
-  "ios": 30,
-  "webBaseSource": "99dac9c04e31fc25906c2a71ffd32112eafefb5c",
+  "mac": "1.0.31",
+  "ios": 31,
+  "webBaseSource": "2b0c210aba6e187567647672f440c61ac8c1752a",
   "repo": "julienscherliss/spacetime",
   "website": "https://launchspacetime.com",
-  "notes": "Fix tags and due dates when saving Library, Quick Add and timeline tasks; save pending Library edits when closing details. Add an optional >10d Library visibility toggle with a remembered preference and hidden count. Moving a linked recurring task now moves only that occurrence by default; drag to the right edge to move the linked series. Existing account data is retained."
+  "notes": "Paper-style redesign across Week, Library, Focus, Insights, and Billing; local title AI and Hide until in Library; connected transactional client invoicing ledger; Day window and task persistence fixes. Existing account data is retained."
 }
