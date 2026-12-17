@@ -269,7 +269,7 @@ it('hides a Library task and returns it from the collapsed Hidden section', asyn
   const { LibraryPanel } = await import('@/components/LibraryPanel');
   const { LibraryDetailPane } = await import('@/components/LibraryDetailPane');
   const editor = render(<LibraryDetailPane item={store.getState().items.find(item => item.id === id)!} onClose={() => {}} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Hide until', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: /^Hide until$/ }));
   fireEvent.click(screen.getByRole('menuitem', { name: /Tomorrow/ }));
   expect(store.getState().items.find(item => item.id === id)?.hiddenUntil).toBeTruthy();
   // Close the editor before examining the collapsed section.
