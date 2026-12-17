@@ -21,10 +21,12 @@ export function ClientProjectSetup({ client, onDone }: { client: Client; onDone:
   const [amount, setAmount] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const normalized = query.trim().toLowerCase();
-  const options = clientProjectOptions(categories, settings, invoices, clients).filter(o => !normalized || o.label.toLowerCase().includes(normalized));
+  const normalizeSearch = (value: string) => value.toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const normalized = normalizeSearch(query);
+  const options = clientProjectOptions(categories, settings, invoices, clients).filter(o =>
+    !normalized || normalizeSearch(o.label).includes(normalized) || normalizeSearch(o.value).includes(normalized));
   const duplicate = !selected && !!normalized && [...categories.map(c => c.value), ...settings.map(s => s.tagValue)]
-    .some(value => segmentNames(value, categories).at(-1)?.trim().toLowerCase() === normalized);
+    .some(value => normalizeSearch(segmentNames(value, categories).at(-1) ?? '') === normalized);
   const create = async () => {
     if (busy) return;
     setError('');
@@ -58,14 +60,14 @@ export function ClientProjectSetup({ client, onDone }: { client: Client; onDone:
           const group = options.filter(o => o.kind === kind);
           return group.length > 0 && <div key={kind} className="paper-client-project-group">
             <div className="paper-client-project-group-label">{kind === 'project' ? 'Unassigned projects' : 'Existing tags'}</div>
-            {group.map(o => <button key={o.value} type="button" aria-label={`${o.label} ${kind === 'project' ? 'Unassigned project' : 'Existing tag'}`} disabled={busy} onClick={() => { setSelected(o); setError(''); }}>
-              {o.label}
+            {group.map(o => <button key={o.value} type="button" aria-label={`${o.label} ${kind === 'project' ? 'Unassigned project' : 'Existing tag'}${o.archived ? ' (archived)' : ''}`} disabled={busy} onClick={() => { setSelected(o); setError(''); }}>
+              {o.label}{o.archived && <span className="paper-billing-meta"> · Archived</span>}
             </button>)}
           </div>;
         })}
       </div>}
       {duplicate && <p className="paper-setup-hint">Choose a matching tag above if available, or use a different project name.</p>}
-      {selected?.kind === 'project' ? <p className="paper-setup-hint">Assign to {client.name}. Existing prices, tasks and invoices stay unchanged.</p> : <>
+      {selected?.kind === 'project' ? <p className="paper-setup-hint">Assign to {client.name}. Existing prices, tasks and invoices stay unchanged.{selected.archived && ' This tag stays archived.'}</p> : <>
         {selected && <p className="paper-setup-hint">Use this tag as a billable project for {client.name}. Its existing tasks stay tagged and completed work will count toward the project.</p>}
         <label className="paper-setup-field">Billing
           <select value={pricing} disabled={busy} onChange={e => setPricing(e.target.value as typeof pricing)}>

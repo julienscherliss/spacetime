@@ -354,7 +354,7 @@ function ProjectItem({ project, client, unassigned, archived, open, onToggle, on
   return (
     <ProjectCharges project={project} client={client} name={name} open={open} onToggle={onToggle} onOpen={onOpen} onMessage={onMessage}
       renderMenu={actions => <>
-        {unassigned && !archived && clientSetupAllowed() && <AssignProjectClient project={project} name={name} onMessage={onMessage} />}
+        {unassigned && clientSetupAllowed() && <AssignProjectClient project={project} name={name} onMessage={onMessage} />}
         {billingMode() !== 'read-only' && <ProjectMenu project={project} name={name} client={client} actions={actions} onMessage={onMessage} archived={archived} unassigned={unassigned} />}
       </>} />
   );

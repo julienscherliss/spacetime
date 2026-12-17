@@ -23,10 +23,34 @@ describe('client project setup', () => {
     expect(validateClientProjectSetup({ tagValue: 'owned', clientId: 'c', mode: 'project' }, categories, settings, [], [client])).toBeTruthy();
     expect(validateClientProjectSetup({ tagValue: 'old', clientId: 'c', mode: 'new', pricing: { kind: 'later' } }, categories, settings, [], [client])).toBeTruthy();
   });
-  it('does not offer an independently priced child or grouping tag for conversion', () => {
-    const tags = [...categories, { value: 'old/sub', label: 'Old / Sub' }];
+  it('offers independently priced projects even in a nested branch, without offering conversion of an inherited tag', () => {
+    const tags = [...categories, { value: 'old/sub', label: 'Old / Sub' }, { value: 'old/sub/included', label: 'Included' }];
     const rows = [...settings, project('old/sub')];
-    expect(clientProjectOptions(tags, rows, [], [client]).map(o => o.value)).toEqual(['new-tag']);
+    const options = clientProjectOptions(tags, rows, [], [client]);
+    expect(options.map(o => [o.value, o.kind])).toEqual([['old', 'project'], ['old/sub', 'project'], ['new-tag', 'tag']]);
+    expect(validateClientProjectSetup({ tagValue: 'old/sub', clientId: 'c', mode: 'project' }, tags, rows, [], [client])).toBeNull();
+    expect(validateClientProjectSetup({ tagValue: 'old/sub/included', clientId: 'c', mode: 'tag', pricing: { kind: 'later' } }, tags, rows, [], [client])).toBeTruthy();
+  });
+  it('offers archived existing projects without changing archive state, but not archived ordinary tags', () => {
+    const tags = [...categories, { value: 'gritworks_install', label: 'Gritworks Install', archived: true }, { value: 'unused', label: 'Unused', archived: true }];
+    const rows = [...settings, project('gritworks_install')];
+    expect(clientProjectOptions(tags, rows, [], [client])).toContainEqual({ value: 'gritworks_install', kind: 'project', label: 'Gritworks Install', archived: true });
+    expect(clientProjectOptions(tags, rows, [], [client]).map(o => o.value)).not.toContain('unused');
+    expect(validateClientProjectSetup({ tagValue: 'gritworks_install', clientId: 'c', mode: 'project' }, tags, rows, [], [client])).toBeNull();
+  });
+  it('finds and assigns a nested archived project by its existing name, without creating a tag or changing pricing', async () => {
+    const setup = vi.fn(async () => ({ ok: true as const })); const add = vi.fn(); const done = vi.fn();
+    const tags = [{ value: 'projects', label: 'Projects' }, { value: 'projects/gritworks-install', label: 'Gritworks Install', archived: true }];
+    useBillingStore.setState({ setupClientProject: setup, settings: [project('projects', { clientId: 'other', clientName: 'Other' }), project('projects/gritworks-install')], invoices: [] });
+    useClientStore.setState({ clients: [client] }); useLibraryStore.setState({ categories: tags, addCategory: add } as never);
+    render(<ClientProjectSetup client={client} onDone={done} />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Project' }), { target: { value: 'gritworks_install' } });
+    fireEvent.click(screen.getByRole('button', { name: /Gritworks Install Unassigned project \(archived\)/i }));
+    expect(screen.getByText(/This tag stays archived/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Assign project' }));
+    await waitFor(() => expect(done).toHaveBeenCalledWith('projects/gritworks-install'));
+    expect(setup).toHaveBeenCalledWith({ tagValue: 'projects/gritworks-install', clientId: 'c', mode: 'project', pricing: undefined });
+    expect(add).not.toHaveBeenCalled();
   });
   it('assigns an existing project without submitting any pricing or creating a second tag', async () => {
     const setup = vi.fn(async () => ({ ok: true as const })); const add = vi.fn(); const done = vi.fn();
