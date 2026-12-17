@@ -10,7 +10,7 @@ import { formatMinutes } from '@/lib/analytics';
  * appear on hover or focus (always visible on touch screens).
  */
 
-export type HistoryStatus = 'completed' | 'deleted' | 'open';
+export type HistoryStatus = 'completed' | 'deleted' | 'open' | 'archived';
 
 export interface HistoryEntry {
   id: string;
@@ -88,7 +88,7 @@ export function TaskHistory({ entries, pageSize = 60, onOpen, actions, selection
     <div className="paper-history">
       {groups.map(group => {
         const heading = dayHeading(group.day);
-        const total = group.items.reduce((sum, e) => sum + (e.status === 'deleted' ? 0 : e.duration || 0), 0);
+        const total = group.items.reduce((sum, e) => sum + (e.status === 'deleted' || e.status === 'archived' ? 0 : e.duration || 0), 0);
         return (
           <section key={group.day} aria-label={`${heading.name}, ${heading.date}`}>
             <h3 className="paper-list-day" aria-current={heading.name === 'Today' ? 'date' : undefined}>
@@ -111,7 +111,7 @@ export function TaskHistory({ entries, pageSize = 60, onOpen, actions, selection
                     </span>
                     <button type="button" className="paper-history-main" disabled={entry.readOnly}
                       aria-expanded={!selection && hasDetails ? expanded : undefined}
-                      aria-label={`${entry.title}${entry.status === 'completed' ? ', completed' : entry.status === 'deleted' ? ', deleted' : ''}${meta.length ? `, ${meta.join(', ')}` : ''}${entry.duration ? `, ${formatMinutes(entry.duration)}` : ''}`}
+                      aria-label={`${entry.title}${entry.status === 'completed' ? ', completed' : entry.status === 'deleted' ? ', deleted' : entry.status === 'archived' ? ', archived' : ''}${meta.length ? `, ${meta.join(', ')}` : ''}${entry.duration != null ? `, ${formatMinutes(entry.duration)}` : ''}`}
                       onClick={() => {
                         if (selection) selection.toggle(entry.id);
                         else if (hasDetails) toggle(entry.id);
@@ -120,7 +120,7 @@ export function TaskHistory({ entries, pageSize = 60, onOpen, actions, selection
                       <span className="paper-history-title">{entry.title}</span>
                       {meta.length > 0 && <span className="paper-history-meta">{meta.join(' · ')}</span>}
                     </button>
-                    {entry.duration ? <span className="paper-history-duration paper-num">{formatMinutes(entry.duration)}</span> : <span />}
+                    {entry.duration != null ? <span className="paper-history-duration paper-num">{formatMinutes(entry.duration)}</span> : <span />}
                     {!selection && actions && !entry.readOnly && <span className="paper-history-actions">{actions(entry)}</span>}
                     <AnimatePresence initial={false}>
                       {expanded && (

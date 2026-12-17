@@ -90,22 +90,93 @@ describe('failed-save and account recovery guards', () => {
 
   it('restores Library view preferences on real owned startup without restoring stale items or leaking preferences across accounts', async () => {
     const h = await harness(false, true);
-    act(() => { h.library.getState().setShowDetails(true); h.library.getState().setHideFutureTasks(true); });
+    act(() => { h.library.getState().setShowDetails(true); h.library.getState().setDueHorizon('30d'); });
     h.rows.library_items[0].title = 'Fresh server library';
     h.unmount();
     const cache = await import('@/lib/ownedDeviceCache'); cache.closeOwnedCache();
-    h.library.setState({ showDetails: false, hideFutureTasks: false, items: [] });
+    h.library.setState({ showDetails: false, dueHorizon: 'all', items: [] });
     await h.restart();
     expect(h.library.getState().showDetails).toBe(true);
-    expect(h.library.getState().hideFutureTasks).toBe(true);
+    expect(h.library.getState().dueHorizon).toBe('30d');
     expect(h.library.getState().items[0].title).toBe('Fresh server library');
     expect(h.writes.library_items).not.toHaveBeenCalled();
     h.rows.tasks = []; h.rows.library_items = []; h.rows.library_categories = [];
     act(() => h.switchUser());
     await waitFor(() => expect(h.ranges.library_items).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(h.library.getState().showDetails).toBe(false));
-    expect(h.library.getState().hideFutureTasks).toBe(false);
+    expect(h.library.getState().dueHorizon).toBe('all');
     expect(h.library.getState().items).toEqual([]);
+  });
+
+  it('restores shifted Day window and task view preferences on real owned refresh without stale task overwrite or cross-account leak', async () => {
+    const h = await harness(false, true);
+    act(() => {
+      h.tasks.getState().setDayHours(8, 19);
+      h.tasks.getState().setViewMode('week');
+    });
+    expect(h.tasks.getState().dayStartHour).toBe(8);
+    expect(h.tasks.getState().dayEndHour).toBe(19);
+    h.rows.tasks[0].title = 'Fresh server task';
+
+    // Simulate full browser reload: memory starts back at defaults while owned cache stays on disk.
+    h.unmount();
+    const cache = await import('@/lib/ownedDeviceCache');
+    cache.closeOwnedCache();
+    h.tasks.setState({ dayStartHour: 6, dayEndHour: 21, viewMode: 'day', tasks: [] });
+    await h.restart();
+
+    expect(h.tasks.getState().dayStartHour).toBe(8);
+    expect(h.tasks.getState().dayEndHour).toBe(19);
+    expect(h.tasks.getState().viewMode).toBe('week');
+    expect(h.tasks.getState().tasks[0].title).toBe('Fresh server task');
+    expect(h.writes.tasks).not.toHaveBeenCalled();
+
+    // Switching to another account isolates back to default preferences; returning restores account A.
+    h.rows.tasks = []; h.rows.library_items = []; h.rows.library_categories = [];
+    act(() => h.switchUser(h.userB));
+    await waitFor(() => expect(h.ranges.tasks).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(h.tasks.getState().dayStartHour).toBe(6));
+    expect(h.tasks.getState().dayEndHour).toBe(21);
+    expect(h.tasks.getState().viewMode).toBe('day');
+
+    act(() => h.switchUser(h.userA));
+    await waitFor(() => expect(h.ranges.tasks).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(h.tasks.getState().dayStartHour).toBe(8));
+    expect(h.tasks.getState().dayEndHour).toBe(19);
+  });
+
+  it('keeps non-owned local Day window intact across authLoading boot and refresh', async () => {
+    vi.stubEnv('VITE_AUTH_BACKEND', 'lovable');
+    localStorage.setItem('task-storage', JSON.stringify({
+      state: { tasks: [], dayStartHour: 7, dayEndHour: 20, viewMode: 'day' },
+      version: 0,
+    }));
+    vi.doMock('@/integrations/supabase/client', () => ({ supabase: {
+      from: () => ({ select: () => ({ eq: () => ({ order: () => ({ range: async () => ({ data: [], error: null }) }) }) }) }),
+      auth: { getUser: vi.fn(async () => ({ data: { user: { id: 'user-1' } }, error: null })), getSession: async () => ({ data: { session: null } }),
+        onAuthStateChange: () => ({ data: { subscription: { unsubscribe: vi.fn() } } }) },
+      channel: () => ({ on: function () { return this; }, subscribe: function () { return this; } }),
+      removeChannel: vi.fn(),
+    } }));
+    const React = await import('react');
+    const sync = await import('@/hooks/useDataSync');
+    const { useTaskStore: tasks } = await import('@/store/taskStore');
+    function BootHarness({ user, loading }: { user: any; loading: boolean }) {
+      sync.useDataSync(user, loading);
+      return null;
+    }
+    const view = render(React.createElement(BootHarness, { user: null, loading: true }));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(localStorage.getItem('task-storage')).toContain('"dayStartHour":7');
+    expect(tasks.getState().dayStartHour).toBe(7);
+    expect(tasks.getState().dayEndHour).toBe(20);
+
+    view.rerender(React.createElement(BootHarness, { user: { id: 'user-1' }, loading: false }));
+    await waitFor(() => expect(sync.isInitialSyncComplete()).toBe(true));
+    expect(tasks.getState().dayStartHour).toBe(7);
+    expect(tasks.getState().dayEndHour).toBe(20);
+    expect(localStorage.getItem('task-storage')).toContain('"dayStartHour":7');
+    expect(localStorage.getItem('task-storage')).toContain('"dayEndHour":20');
   });
 
   it('desktop restart awaits acknowledged task/library/category saves and blocks a failed save', async () => {

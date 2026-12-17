@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { accountCacheStorage } from '@/lib/ownedDeviceCache';
+import { changeCalendarEventCategory } from '@/lib/calendarEventTags';
 import { supabase } from '@/integrations/supabase/client';
 import { useTimezoneStore } from '@/store/timezoneStore';
 import { isNativePlatform, isElectron } from '@/utils/nativePlatform';
@@ -49,6 +50,8 @@ export interface GoogleCalendar {
 export interface CalendarEvent {
   id: string;
   calendarId: string;
+  /** Original Google series ID. Older edge responses may omit it. */
+  recurringEventId?: string | null;
   title: string;
   date: string;
   /** Inclusive end date for multi-day events, null for single-day */
@@ -91,7 +94,7 @@ interface CalendarState {
   uncompleteEvent: (eventId: string) => void;
   deleteEvent: (eventId: string) => void;
   reviveEvent: (eventId: string) => void;
-  setEventCategory: (eventId: string, category: string) => void;
+  setEventCategory: (eventId: string, category: string, scope?: 'instance' | 'series') => void;
   setEditingEvent: (eventId: string | null) => void;
   isEventCompleted: (eventId: string) => boolean;
   isEventDeleted: (eventId: string) => boolean;
@@ -411,10 +414,15 @@ export const useCalendarStore = create<CalendarState>()(
         }));
       },
 
-      setEventCategory: (eventId, category) => {
-        set((s) => ({
-          eventCategories: { ...s.eventCategories, [eventId]: category },
-        }));
+      setEventCategory: (eventId, category, scope = 'instance') => {
+        set((s) => {
+          const event = s.events.find(e => e.id === eventId);
+          return {
+            eventCategories: event
+              ? changeCalendarEventCategory(s.eventCategories, event, category, scope)
+              : { ...s.eventCategories, [eventId]: category },
+          };
+        });
       },
 
       setEditingEvent: (eventId) => set({ editingEventId: eventId }),

@@ -23,6 +23,8 @@ const pickupOrDropoff = /^(pick up|drop off) (?:(?:my|our|the|a|an|some) )?([\p{
 const caseWithOrganization = /^(open|file|start) (?:(?:a|the) )?(case|claim|complaint|ticket) (?:with(?: the)?|at(?: the)?|the the) (.+?)\.?$/i;
 const organizationName = /^(?:[A-Z][A-Z0-9]{1,9}|\p{Lu}[\p{L}’'-]+(?: \p{Lu}[\p{L}’'-]+)?)$/u;
 const ambiguousPerson = /\b(?:a|an|the|it|you|your|my|our|him|her|them|me|someone|somebody|who|what|to|with|or|and|back|off|about|regarding|for|on|at|that|this|there|when|if|now|today|tomorrow)\b/i;
+const fillerPrefix = /^do (?:a (?:little )?bit of|some) (.+)$/i;
+const vagueTarget = /^(?:work|stuff|things|tasks|items|it|that|this)$/i;
 const actions = /^(?:arrange|book|buy|check|clean|complete|confirm|create|draft|edit|file|find|finish|fix|make|order|organize|pay|pick up|plan|prepare|print|read|renew|repair|research|review|schedule|send|submit|update|write)\s/i;
 
 function actionText(title: string) {
@@ -50,6 +52,16 @@ function ruleTitle(text: string) {
     const [, action, type, organization] = request;
     return capitalize(action) + ' ' + organization + ' ' + type.toLowerCase();
   }
+  // Explicit context after a subject can live in notes, leaving the action readable.
+  const chat = /^(chat|talk) with ([\p{L}’'-]+) (?:about|regarding|concerning) \S/iu.exec(text);
+  if (chat && !ambiguousPerson.test(chat[2])) return capitalize(chat[1]) + ' with ' + capitalize(chat[2]);
+  const setup = /^(?:(?:finish|complete) )?(?:setting up|set up) (?:the )?([\p{L}’'-]+)\s*:\s*\S/iu.exec(text);
+  if (setup) return 'Set up ' + setup[1];
+  const filler = fillerPrefix.exec(text);
+  if (filler) {
+    const rest = filler[1].trim();
+    if (!vagueTarget.test(rest) && rest.split(' ').length <= 3) return capitalize(rest);
+  }
   if (text.length < 32 || text.split(' ').length < 6) return;
   const direct = contact.exec(text);
   const reverse = recipientFirst.exec(text);
@@ -67,17 +79,22 @@ function ruleTitle(text: string) {
   return capitalize(core);
 }
 
-function withOriginal(original: string, details: string, title: string) {
+export function withOriginal(original: string, details: string, title: string) {
   return {
     title,
     details: !details || details.includes(original) ? details || original : details + '\n\n' + original,
   };
 }
 
+function fitsTitleWordBudget(words: string[], text: string) {
+  if (words.length <= 3) return words.length >= 1;
+  return words.length === 4 && text.length <= 22 && words.every(w => w.length <= 7);
+}
+
 export function captureTitle(title: string, details = '') {
   if (useTitlePreference.getState().enabled) {
     const short = ruleTitle(actionText(title));
-    // Titles stay at three words or fewer; longer rule results fall through to the model.
+    // Rule results stay at three words or fewer; longer ones fall through to the model.
     if (short && short.split(' ').length <= 3 && short.length <= 40 && short.length <= title.length * 0.75) {
       return withOriginal(title, details, short);
     }
@@ -85,27 +102,61 @@ export function captureTitle(title: string, details = '') {
   return { title, details };
 }
 
-// The model may only select one to three words from one clear action, in order.
+// The model aims for one to three words copied in order (up to four if all are short).
 // Reject invented words, reordering, a bare verb, explanations and partial clauses.
-export async function suggestTitle(title: string, details: string, suggest: (text: string) => Promise<string | undefined>, tryShortPhrases = false) {
-  if (!useTitlePreference.getState().enabled || title.length < (tryShortPhrases ? 20 : 32)) return;
+export async function suggestTitle(
+  title: string,
+  details: string,
+  suggest: (text: string) => Promise<string | undefined>,
+  tryShortPhrases = false,
+  onReject?: (reason: string, raw?: string) => void,
+) {
+  if (!useTitlePreference.getState().enabled) {
+    onReject?.('disabled');
+    return;
+  }
+  if (title.length < (tryShortPhrases ? 20 : 32)) {
+    onReject?.('too-short');
+    return;
+  }
   const text = actionText(title);
   if ((!tryShortPhrases && !actions.test(text)) || text.split(' ').length < (tryShortPhrases ? 4 : 5) ||
-      /\b(?:him|her|them|it|someone|somebody)\b/i.test(text)) return;
-  const result = (await suggest(text))?.trim();
-  if (!result || result.length > 40 || result.length > title.length * (tryShortPhrases ? 0.85 : 0.7) ||
-      !/^[\p{L}\d’'-]+(?: [\p{L}\d’'-]+){0,2}$/u.test(result) ||
-      /\b(?:the|a|an|to|for|it|this|that|them|and|with|on|of|before|after|by)$/i.test(result)) return;
-  const source = text.toLowerCase().replace(/[,.]/g, '').split(' ');
+      /\b(?:him|her|them|it|someone|somebody)\b/i.test(text)) {
+    onReject?.('precheck-skipped');
+    return;
+  }
+  const raw = (await suggest(text))?.trim();
+  const result = raw?.replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').replace(/[.,!]+$/, '').trim();
+  if (!result) {
+    onReject?.('empty-model-response', raw);
+    return;
+  }
   const words = result.toLowerCase().split(' ');
-  if (words.length === 1 && words[0] === source[0]) return;
+  if (result.length > 40 || result.length > title.length * (tryShortPhrases ? 0.85 : 0.7) ||
+      !/^[\p{L}\d’'-]+(?: [\p{L}\d’'-]+){0,3}$/u.test(result) ||
+      !fitsTitleWordBudget(words, result) ||
+      /\b(?:the|a|an|to|for|it|this|that|them|and|with|on|of|before|after|by)$/i.test(result)) {
+    onReject?.('format-or-length', raw);
+    return;
+  }
+  const source = text.toLowerCase().replace(/[,.!:]/g, '').split(' ');
+  if (words.length === 1 && words[0] === source[0]) {
+    onReject?.('bare-verb', raw);
+    return;
+  }
   let index = -1;
   for (const word of words) {
     const previous = index;
     index = source.indexOf(word, index + 1);
-    if (index < 0) return;
+    if (index < 0) {
+      onReject?.('non-verbatim-word', raw);
+      return;
+    }
     // "Make friend" from "make a friend" reads as broken English; keep the original.
-    if (previous >= 0 && index === previous + 2 && /^(?:a|an)$/.test(source[previous + 1])) return;
+    if (previous >= 0 && index === previous + 2 && /^(?:a|an)$/.test(source[previous + 1])) {
+      onReject?.('dropped-article', raw);
+      return;
+    }
   }
   return withOriginal(title, details, capitalize(result));
 }

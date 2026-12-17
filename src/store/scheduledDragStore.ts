@@ -26,6 +26,16 @@ export interface ScheduledDragState {
   relinkTargetId: string | null;
   /** When the pointer is hovering over a Group block, dropping adds the task to that Group */
   dropTargetGroupId: string | null;
+  /** When hovering over another loose task, dropping bundles both into a named Group */
+  bundleTargetId: string | null;
+  /** Target groupOrder index when dragging a Group child within its own Group */
+  reorderGroupOrder: number | null;
+  /** Temporary start hour expansion during an active drag above configured dayStartHour */
+  expandedStartHour: number | null;
+  /** Temporary end hour expansion during an active drag below configured dayEndHour */
+  expandedEndHour: number | null;
+  /** Timestamp of last upward 1-hour drag expansion (prevents feedback loop) */
+  lastTopExpandAt: number;
 }
 
 interface ScheduledDragActions {
@@ -45,6 +55,10 @@ interface ScheduledDragActions {
   setCopyMode: (copy: boolean) => void;
   setRelinkMode: (relink: boolean, targetId?: string | null) => void;
   setDropTargetGroup: (groupId: string | null) => void;
+  setBundleTarget: (targetId: string | null) => void;
+  setReorderGroupOrder: (order: number | null) => void;
+  setExpandedStartHour: (hour: number | null) => void;
+  setExpandedEndHour: (hour: number | null) => void;
   endDrag: () => ScheduledDragState;
   cancel: () => void;
 }
@@ -65,6 +79,11 @@ const initial: ScheduledDragState = {
   relinkMode: false,
   relinkTargetId: null,
   dropTargetGroupId: null,
+  bundleTargetId: null,
+  reorderGroupOrder: null,
+  expandedStartHour: null,
+  expandedEndHour: null,
+  lastTopExpandAt: 0,
 };
 
 export const useScheduledDragStore = create<ScheduledDragState & ScheduledDragActions>((set, get) => ({
@@ -81,6 +100,9 @@ export const useScheduledDragStore = create<ScheduledDragState & ScheduledDragAc
       targetDate: params.sourceDate,
       isLinkedTask: !!params.isLinkedTask,
       unlinkMode: !!params.isLinkedTask,
+      expandedStartHour: null,
+      expandedEndHour: null,
+      lastTopExpandAt: 0,
     }),
   activate: () => set({ active: true }),
   updatePosition: (minutes) => set({ currentMinutes: minutes }),
@@ -90,6 +112,11 @@ export const useScheduledDragStore = create<ScheduledDragState & ScheduledDragAc
   setCopyMode: (copyMode) => set({ copyMode }),
   setRelinkMode: (relinkMode, targetId = null) => set({ relinkMode, relinkTargetId: targetId }),
   setDropTargetGroup: (groupId) => set({ dropTargetGroupId: groupId }),
+  setBundleTarget: (bundleTargetId) => set({ bundleTargetId }),
+  setReorderGroupOrder: (reorderGroupOrder) => set({ reorderGroupOrder }),
+  setExpandedStartHour: (expandedStartHour) =>
+    set({ expandedStartHour, lastTopExpandAt: expandedStartHour !== null ? Date.now() : 0 }),
+  setExpandedEndHour: (expandedEndHour) => set({ expandedEndHour }),
   endDrag: () => {
     const state = { ...get() };
     set(initial);

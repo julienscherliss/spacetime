@@ -331,6 +331,7 @@ async function fetchEvents(userId: string, deviceId: string | undefined, jwtEmai
       allEvents.push({
         id: event.id,
         calendarId: calId,
+        recurringEventId: event.recurringEventId || null,
         title: event.summary || "(No title)",
         date: startDate,
         endDate,

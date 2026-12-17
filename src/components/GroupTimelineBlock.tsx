@@ -4,6 +4,7 @@ import { Layers, Check } from 'lucide-react';
 import { Task, useTaskStore } from '@/store/taskStore';
 import { formatTime12h } from '@/hooks/useCurrentTime';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
+import { isInsideTimelineViewport, scrollTimelineAtDragEdge } from '@/lib/scheduleViewport';
 import { START_HOUR } from '@/components/TimelineColumn';
 import { getOccupiedSlots, findValidPosition } from '@/utils/collisionDetection';
 
@@ -22,6 +23,7 @@ interface GroupTimelineBlockProps {
     task: Task,
     edge: 'top' | 'bottom',
   ) => void;
+  onZoomIn?: () => void;
 }
 
 const LEFT_INSET_WITH_LABELS = '3.25rem';
@@ -32,6 +34,7 @@ const DRAG_THRESHOLD = 8;
 function findColumnAtPoint(x: number, y: number): { date: string; element: HTMLElement } | null {
   const cols = document.querySelectorAll<HTMLElement>('[data-timeline-column]');
   for (const col of cols) {
+    if (!isInsideTimelineViewport(col, x, y)) continue;
     const rect = col.getBoundingClientRect();
     if (x >= rect.left && x <= rect.right && y >= rect.top - 50 && y <= rect.bottom + 50) {
       const date = col.getAttribute('data-column-date');
@@ -64,6 +67,7 @@ export function GroupTimelineBlock({
   isResizingThis,
   resizePreview,
   handleResizeStart,
+  onZoomIn,
 }: GroupTimelineBlockProps) {
   const setEditingTask = useTaskStore((s) => s.setEditingTask);
   const completeGroup = useTaskStore((s) => s.completeGroup);
@@ -131,6 +135,7 @@ export function GroupTimelineBlock({
 
       const col = findColumnAtPoint(e.clientX, e.clientY);
       if (col) {
+        scrollTimelineAtDragEdge(col.element, e.clientY);
         const colRect = col.element.getBoundingClientRect();
         const yInCol = e.clientY - colRect.top - useScheduledDragStore.getState().grabOffsetY;
         const rawMinutes = START_HOUR * 60 + (yInCol / hourHeight) * 60;
@@ -195,7 +200,11 @@ export function GroupTimelineBlock({
     }
     clickTimer.current = window.setTimeout(() => {
       clickTimer.current = null;
-      setEditingTask(task.id);
+      if (childCount > 0 && onZoomIn) {
+        onZoomIn();
+      } else {
+        setEditingTask(task.id);
+      }
     }, 220);
   };
 
@@ -222,6 +231,9 @@ export function GroupTimelineBlock({
       data-task-block
       data-group-block
       data-group-id={task.id}
+      data-paper-task="minimal"
+      data-current={isActive && !task.completed ? 'true' : undefined}
+      data-completed={task.completed ? 'true' : undefined}
       onPointerDown={handlePointerDown}
       onContextMenu={(e) => e.preventDefault()}
       className={`absolute right-1 group select-none ${
@@ -235,18 +247,6 @@ export function GroupTimelineBlock({
         WebkitUserSelect: 'none',
       }}
     >
-      {/* Stacked layer hints behind the main block */}
-      <div
-        className="absolute inset-0 rounded-sm border border-border/30 bg-card/40 pointer-events-none"
-        style={{ transform: 'translate(4px, 4px)' }}
-        aria-hidden
-      />
-      <div
-        className="absolute inset-0 rounded-sm border border-border/40 bg-card/60 pointer-events-none"
-        style={{ transform: 'translate(2px, 2px)' }}
-        aria-hidden
-      />
-
       {/* Main block — div (not button) so pointer drag works cleanly */}
       <motion.div
         role="button"
@@ -255,56 +255,42 @@ export function GroupTimelineBlock({
         onDoubleClick={handleDoubleClick}
         animate={confirming ? { scale: 0.96 } : { scale: 1 }}
         transition={{ duration: 0.15 }}
-        className={`absolute inset-0 rounded-sm border text-left overflow-hidden transition-colors ${
-          confirming
-            ? 'bg-primary text-primary-foreground border-primary'
+        className="paper-block absolute inset-0 rounded-[5px] text-left overflow-hidden transition-colors"
+        style={{
+          paddingLeft: 'var(--ui-space-md)',
+          paddingRight: 'var(--ui-space-md)',
+          ...(confirming
+            ? { background: 'var(--paper-ink)', color: 'var(--paper-fill)' }
             : isDropHover
-            ? 'bg-primary/10 border-primary'
-            : isActive
-            ? 'bg-card border-primary/40'
-            : 'bg-card border-border hover:border-foreground/30'
-        }`}
-        title={`${task.title} — double-click to complete the whole Group, drag tasks here to add them`}
+            ? { outline: '2px solid var(--paper-now)' }
+            : {}),
+        }}
+        title={`${task.title} — click to zoom in, double-click to complete, drag tasks here to add`}
       >
-        <div className="h-full w-full px-2 py-1.5 flex flex-col justify-between">
-          <div className="flex items-start gap-1.5 min-w-0">
+        <div className={`h-full w-full flex ${isShort ? 'items-center justify-between gap-2' : 'items-start justify-between gap-2 py-1.5'}`}>
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <Layers
-              size={11}
-              strokeWidth={1.5}
-              className={`mt-0.5 shrink-0 ${confirming ? '' : 'text-foreground/50'}`}
+              size={14}
+              strokeWidth={1.6}
+              className={`shrink-0 ${confirming ? '' : 'opacity-55'}`}
               aria-hidden
             />
-            <div className="min-w-0 flex-1">
-              <div
-                className={`paper-label font-display font-bold leading-tight ${
-                  isShort ? 'text-[10px]' : 'text-[11px]'
-                }`}
-              >
-                {task.title}
-              </div>
-              {!isShort && (
-                <div
-                  className={`text-[9px] font-mono tracking-wide mt-0.5 ${
-                    confirming ? 'text-primary-foreground/80' : 'text-muted-foreground/60'
-                  }`}
-                >
-                  {childCount === 0
-                    ? 'Empty Group'
-                    : `${completedCount}/${childCount} task${childCount === 1 ? '' : 's'}`}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {showTimeLabels && !isShort && task.time && task.duration && (
-            <div
-              className={`text-[9px] font-mono tracking-wider self-end ${
-                confirming ? 'text-primary-foreground/70' : 'text-muted-foreground/50'
-              }`}
+            <span
+              className="paper-title paper-label min-w-0 flex-1"
+              style={{
+                fontSize: 'var(--ui-task-title)',
+                lineHeight: 'var(--ui-leading-tight)',
+              }}
             >
-              {formatTime12h(task.time)} · {formatDuration(task.duration)}
-            </div>
-          )}
+              {task.title}
+            </span>
+          </div>
+          <span
+            className="shrink-0 tabular-nums font-mono"
+            style={{ fontSize: '12px', color: confirming ? 'var(--paper-fill)' : 'var(--paper-dim)', opacity: confirming ? 0.8 : 1 }}
+          >
+            {childCount === 0 ? 'Empty' : `${completedCount}/${childCount}`}
+          </span>
         </div>
 
         {confirming && (

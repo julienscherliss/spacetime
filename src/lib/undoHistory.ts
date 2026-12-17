@@ -1,6 +1,7 @@
 import { toast } from 'sonner';
 import { useTaskStore, type Task } from '@/store/taskStore';
 import { useLibraryStore, type LibraryTask, type CategoryDef } from '@/store/libraryStore';
+import { useCheckInsStore } from '@/store/checkInsStore';
 
 /*
  * Ctrl+Z / ⌘Z undo for tasks, Library items and tags.
@@ -143,7 +144,13 @@ function describe(step: Step) {
 export function undo() {
   const step = undoStack.pop();
   if (!step) return false;
+  const revertedLaterMoveIds = step.tasks
+    .filter((c) => c.before && c.after && c.after.date > c.before.date)
+    .map((c) => c.before!.logicalTaskId || c.before!.id);
   apply(step, 'before');
+  if (revertedLaterMoveIds.length > 0) {
+    useCheckInsStore.getState().revertCycleMoveOnUndo(revertedLaterMoveIds);
+  }
   redoStack.push(step);
   toast(`Undid ${describe(step)}`, { action: { label: 'Redo', onClick: () => redo() }, duration: 3500 });
   return true;

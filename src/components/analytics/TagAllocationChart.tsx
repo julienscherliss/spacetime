@@ -1,13 +1,14 @@
 import { Fragment, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import type { TagBreakdown } from '@/hooks/useAnalyticsData';
+import type { Goal } from '@/store/goalsStore';
 import { DIRECT_TAG_SUFFIX, formatMinutes, progressPercent } from '@/lib/analytics';
 
 /*
  * Time by tag. One bar per tag on a shared scale: light gray for everything
  * scheduled, graphite for the part that was completed. Names on the left,
- * the chosen measure on the right, and a quiet change against the previous
- * equivalent period. Exact values appear on hover, focus or a first tap.
+ * the chosen measure on the right, and markers for applicable goals. Exact
+ * values and comparisons appear on hover, focus or a first tap.
  */
 
 type Row = TagBreakdown;
@@ -80,12 +81,21 @@ export function formatChange(now: number, before: number | undefined, dataType: 
   return `${sign}${formatMinutes(abs)}`;
 }
 
-function exactLine(item: Row, before?: Row) {
+function exactLine(item: Row, dataType: string, goals: Goal[], change: string) {
   const parts = [
     `${formatMinutes(item.completedMinutes)} completed of ${formatMinutes(item.scheduledMinutes)} scheduled`,
     `${item.completedCount} of ${item.taskCount} ${item.taskCount === 1 ? 'task' : 'tasks'} done`,
   ];
-  if (before) parts.push(`${formatMinutes(before.scheduledMinutes)} scheduled the period before`);
+  if (change) parts.push(change === 'new' ? 'New this period' : `${change} vs. the period before`);
+  for (const goal of goals) {
+    const current = goal.metric === 'completed-tasks' ? item.completedCount
+      : goal.metric === 'completed-minutes' ? item.completedMinutes : item.scheduledMinutes;
+    const format = goal.metric === 'completed-tasks' ? (value: number) => `${value} tasks` : formatMinutes;
+    const metric = goal.metric === 'scheduled-minutes' ? 'scheduled' : 'completed';
+    const limit = goal.mode === 'limit';
+    const excess = limit && current > goal.target ? ` (${format(current - goal.target)} over)` : '';
+    parts.push(`${format(current)} of ${format(goal.target)} ${metric} ${limit ? 'limit' : 'target'}${excess}`);
+  }
   return parts.join(' · ');
 }
 
@@ -94,10 +104,11 @@ interface Props {
   dataType: string;
   /** The previous equivalent period, at the same level of detail as `data`. */
   previous?: Row[];
+  goals?: Goal[];
   onTagClick?: (tag: string) => void;
 }
 
-export function TagAllocationChart({ data, dataType, previous, onTagClick }: Props) {
+export function TagAllocationChart({ data, dataType, previous, goals = [], onTagClick }: Props) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Mouse hover fills the legend line; touch and keyboard reveal values under the row.
   const [hover, setHover] = useState<string | null>(null);
@@ -110,9 +121,23 @@ export function TagAllocationChart({ data, dataType, previous, onTagClick }: Pro
   const rows = aggregateToParent(data);
   const prevRows = previous ? aggregateToParent(previous) : undefined;
   const rate = dataType === 'completion-rate';
-  // One scale for every row, parents and subtags alike, so lengths compare honestly.
-  const scale = rate ? 100 : Math.max(1, ...rows.map(r => dataType === 'scheduled-time' || dataType === 'completed-time'
-    ? r.scheduledMinutes : r.taskCount));
+  const time = dataType === 'scheduled-time' || dataType === 'completed-time';
+  const compatibleGoals = goals.filter(g => g.target > 0 && (
+    time ? g.metric !== 'completed-tasks' : dataType === 'task-count' && g.metric === 'completed-tasks'
+  ));
+  const goalsFor = (tag: string) => compatibleGoals.filter(g => (g.tag || 'untagged') === tag);
+  // One scale for every row, including visible targets beyond the scheduled bars.
+  const visibleGoals = compatibleGoals.filter(g =>
+    rows.some(row => row.tag === (g.tag || 'untagged')) ||
+    [...expanded].some(parent => getSubtags(data, parent).some(row => row.tag === g.tag))
+  );
+  const scale = rate ? 100 : Math.max(1,
+    ...rows.map(r => time ? r.scheduledMinutes : r.taskCount),
+    ...visibleGoals.map(g => g.target),
+  );
+
+  const comparison = (value: number, before?: Row) =>
+    previous ? formatChange(value, before ? measureValue(before, dataType) : 0, dataType) : '';
 
   const toggle = (tag: string) => setExpanded(prev => {
     const next = new Set(prev);
@@ -122,12 +147,12 @@ export function TagAllocationChart({ data, dataType, previous, onTagClick }: Pro
 
   const renderRow = (item: Row, before: Row | undefined, depth: number) => {
     const value = measureValue(item, dataType);
-    const time = dataType === 'scheduled-time' || dataType === 'completed-time';
     const total = rate ? 100 : time ? item.scheduledMinutes : item.taskCount;
     const done = rate ? value : time ? item.completedMinutes : item.completedCount;
     const subs = depth === 0 && hasSubtags(data, item.tag);
     const open = expanded.has(item.tag);
-    const change = previous ? formatChange(value, before ? measureValue(before, dataType) : 0, dataType) : '';
+    const markers = goalsFor(item.tag);
+    const details = exactLine(item, dataType, markers, comparison(value, before));
     const isPinned = pinned === item.tag;
     const readOnly = item.tag.endsWith(DIRECT_TAG_SUFFIX) && !onTagClick;
 
@@ -135,9 +160,9 @@ export function TagAllocationChart({ data, dataType, previous, onTagClick }: Pro
       <div key={item.tag} className="paper-tagbar" data-depth={depth || undefined}
         onMouseEnter={() => setHover(item.tag)} onMouseLeave={() => setHover(h => h === item.tag ? null : h)}>
         <button type="button" className="paper-tagbar-hit" disabled={readOnly}
-          aria-label={`${item.label}: ${formatMeasure(value, dataType)}${change === 'new' ? ', new this period' : change ? `, ${change} on the period before` : ''}. ${exactLine(item, before)}`}
+          aria-label={`${item.label}: ${formatMeasure(value, dataType)}. ${details}`}
           onPointerDown={e => { pointer.current = e.pointerType; }}
-          onKeyUp={e => { if (e.key === 'Tab') setPinned(item.tag); }}
+          onFocus={e => { if (e.currentTarget.matches(':focus-visible')) setPinned(item.tag); }}
           onBlur={() => setPinned(p => p === item.tag ? null : p)}
           onClick={() => {
             // On touch, the first tap reveals the exact values; the second opens the tag.
@@ -152,9 +177,11 @@ export function TagAllocationChart({ data, dataType, previous, onTagClick }: Pro
             <motion.span className="paper-tagbar-done" initial={false}
               animate={{ width: `${Math.min(100, (done / scale) * 100)}%` }}
               transition={{ duration: reduce ? 0 : 0.35, ease: [0.25, 0.1, 0.25, 1] }} />
+            {markers.map(goal => (
+              <span key={goal.id} className="paper-tagbar-marker" style={{ left: `${(goal.target / scale) * 100}%` }} />
+            ))}
           </span>
           <span className="paper-tagbar-value paper-num" aria-hidden>{formatMeasure(value, dataType)}</span>
-          <span className="paper-tagbar-change paper-num" aria-hidden>{change}</span>
         </button>
         {subs && (
           <button type="button" className="paper-tagbar-more" aria-label={`Subtags of ${item.label}`} aria-expanded={open}
@@ -162,7 +189,7 @@ export function TagAllocationChart({ data, dataType, previous, onTagClick }: Pro
             {open ? 'Hide subtags' : 'Subtags'}
           </button>
         )}
-        {isPinned && <p className="paper-tagbar-exact" aria-hidden>{exactLine(item, before)}</p>}
+        {isPinned && <p className="paper-tagbar-exact" aria-hidden>{details}</p>}
       </div>
     );
   };
@@ -174,7 +201,7 @@ export function TagAllocationChart({ data, dataType, previous, onTagClick }: Pro
     const parent = tag.split('/')[0].replace(DIRECT_TAG_SUFFIX, '');
     return getSubtags(list, parent).find(r => r.tag === tag);
   };
-  const hovered = hover ? lookup(hover, data) : undefined;
+  const hovered = hover && hover !== pinned ? lookup(hover, data) : undefined;
 
   return (
     <div className="paper-tagbars">
@@ -194,8 +221,11 @@ export function TagAllocationChart({ data, dataType, previous, onTagClick }: Pro
       })}
       <p className="paper-tagbar-legend" aria-hidden>
         {hovered
-          ? <><span className="text-foreground">{hovered.label}</span> · {exactLine(hovered, lookup(hovered.tag, previous))}</>
-          : <><i data-done /> completed <i /> scheduled · planned durations, not tracked time</>}
+          ? <><span className="text-foreground">{hovered.label}</span> · {exactLine(hovered, dataType, goalsFor(hovered.tag),
+            comparison(measureValue(hovered, dataType), lookup(hovered.tag, previous)))}</>
+          : <><i data-done /> Completed{!rate && <> <i /> Scheduled</>}
+              {visibleGoals.length > 0 && <><span className="paper-tagbar-legend-marker" /> Goal or limit</>}
+              {time && <span className="paper-tagbar-estimate">Based on planned durations</span>}</>}
       </p>
     </div>
   );

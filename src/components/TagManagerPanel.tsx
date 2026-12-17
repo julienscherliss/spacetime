@@ -1,4 +1,6 @@
 import { useState, useRef, useCallback } from 'react';
+import { canMoveToPersonal } from '@/lib/billing/workTree';
+import { useMoveToPersonal, useMoveToWork, useWorkData } from '@/components/tagTree';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useLibraryStore, CategoryDef } from '@/store/libraryStore';
 import {
@@ -45,6 +47,9 @@ export function TagManagerPanel({ open, onClose }: TagManagerPanelProps) {
   const moveCategory = useLibraryStore((s) => s.moveCategory);
   const reparentTag = useLibraryStore((s) => s.reparentTag);
   const setCategoryIcon = useLibraryStore((s) => s.setCategoryIcon);
+  const { tree: { tags: workTags }, settings: billingSettings } = useWorkData();
+  const moveToWork = useMoveToWork();
+  const moveToPersonal = useMoveToPersonal();
 
   const [columnPath, setColumnPath] = useState<(string | null)[]>([null]);
   const [editingTag, setEditingTag] = useState<string | null>(null);
@@ -401,6 +406,24 @@ export function TagManagerPanel({ open, onClose }: TagManagerPanelProps) {
                               <span className="text-[10px] font-mono text-muted-foreground/30 shrink-0 tabular-nums">
                                 {count}
                               </span>
+
+                              {/* Work is a virtual folder: top-level tags move in and out of it here. */}
+                              {!cat.value.includes('/') && (workTags.has(cat.value)
+                                ? canMoveToPersonal(cat.value, billingSettings) && (
+                                    <button type="button" onClick={(e) => { e.stopPropagation(); void moveToPersonal(cat.value); }}
+                                      className="shrink-0 px-1 text-[10px] font-mono text-muted-foreground/40 hover:text-foreground opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity">
+                                      Move to Personal
+                                    </button>
+                                  )
+                                : (
+                                    <button type="button" onClick={(e) => { e.stopPropagation(); void moveToWork(cat.value); }}
+                                      className="shrink-0 px-1 text-[10px] font-mono text-muted-foreground/40 hover:text-foreground opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity">
+                                      Move to Work
+                                    </button>
+                                  ))}
+                              {!cat.value.includes('/') && workTags.has(cat.value) && (
+                                <span className="shrink-0 text-[10px] font-mono text-muted-foreground/40">Work</span>
+                              )}
 
                               {/* Archive - prominent when count==0, hover-revealed otherwise */}
                               <div className={`flex items-center shrink-0 transition-opacity ${

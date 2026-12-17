@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { NotificationLevel } from '@/utils/notificationService';
+import type { CheckInThreshold } from '@/lib/checkIns/types';
 
 export type MobilityMode = 'disabled' | 'normal' | 'elite';
 
@@ -10,6 +11,10 @@ interface TimezoneState {
   autoDetect: boolean;
   darkMode: boolean;
   mobilityMode: MobilityMode;
+  checkInsRollout: boolean;
+  checkInsEnabled: boolean;
+  checkInThreshold: CheckInThreshold;
+  checkInsMigratedFromMobility: boolean;
   notificationLevel: NotificationLevel;
   persistentOverdue: boolean;
   showCompletedTasks: boolean;
@@ -21,6 +26,9 @@ interface TimezoneState {
   setAutoDetect: (v: boolean) => void;
   setDarkMode: (v: boolean) => void;
   setMobilityMode: (mode: MobilityMode) => void;
+  setCheckInsRollout: (v: boolean) => void;
+  setCheckInsEnabled: (v: boolean) => void;
+  setCheckInThreshold: (n: CheckInThreshold) => void;
   setNotificationLevel: (level: NotificationLevel) => void;
   setPersistentOverdue: (v: boolean) => void;
   setShowCompletedTasks: (v: boolean) => void;
@@ -37,6 +45,10 @@ export const useTimezoneStore = create<TimezoneState>()(
       autoDetect: true,
       darkMode: false,
       mobilityMode: 'normal',
+      checkInsRollout: false,
+      checkInsEnabled: true,
+      checkInThreshold: 3,
+      checkInsMigratedFromMobility: false,
       notificationLevel: 'important',
       persistentOverdue: false,
       showCompletedTasks: true,
@@ -51,6 +63,20 @@ export const useTimezoneStore = create<TimezoneState>()(
         set({ darkMode: v });
       },
       setMobilityMode: (mode: MobilityMode) => set({ mobilityMode: mode }),
+      setCheckInsRollout: (v: boolean) =>
+        set((s) => {
+          if (v && !s.checkInsMigratedFromMobility) {
+            // Map Disabled -> off, Normal/Elite -> on once, preserving stored mobilityMode for rollback.
+            return {
+              checkInsRollout: true,
+              checkInsEnabled: s.mobilityMode !== 'disabled',
+              checkInsMigratedFromMobility: true,
+            };
+          }
+          return { checkInsRollout: v };
+        }),
+      setCheckInsEnabled: (v: boolean) => set({ checkInsEnabled: v }),
+      setCheckInThreshold: (n: CheckInThreshold) => set({ checkInThreshold: n }),
       setNotificationLevel: (level: NotificationLevel) => set({ notificationLevel: level }),
       setPersistentOverdue: (v: boolean) => set({ persistentOverdue: v }),
       setShowCompletedTasks: (v: boolean) => set({ showCompletedTasks: v }),

@@ -6,6 +6,8 @@ import { useLibraryStore } from '@/store/libraryStore';
 import { Calendar as CalendarPicker } from '@/components/ui/calendar';
 import { formatLocalDate, parseLocalDate } from '@/lib/dateOnly';
 import { formatMinutes } from '@/lib/analytics';
+import { TagPanel as WorkTagPanel } from './TagPanel';
+import { hideUntilOptions } from './HideUntilPicker';
 
 /*
  * One surface, one decision at a time. A metadata control in a sheet swaps the
@@ -14,7 +16,7 @@ import { formatMinutes } from '@/lib/analytics';
  * Escape returns without a change.
  */
 
-export type SheetPanelName = 'duration' | 'due' | 'tag' | 'attachment' | 'more';
+export type SheetPanelName = 'duration' | 'due' | 'hide' | 'tag' | 'attachment' | 'more';
 
 /** Fades between the task body and a panel, keeping the top of the sheet anchored. */
 export function SheetSwap({ id, children }: { id: string; children: ReactNode }) {
@@ -47,114 +49,9 @@ function useEscape(onDone: () => void) {
   }, []);
 }
 
-const isDirectChild = (child: string, parent: string) =>
-  child.startsWith(parent + '/') && !child.slice(parent.length + 1).includes('/');
-const lastSegment = (label: string) => label.split(' / ').pop() || label;
-const slug = (text: string) => text.trim().toLowerCase().replace(/\s+/g, '-');
-
-export function TagPanel({ value, onChange, onDone }: { value: string; onChange: (value: string) => void; onDone: () => void }) {
-  const categories = useLibraryStore((s) => s.categories).filter((c) => !c.archived);
-  const addCategory = useLibraryStore((s) => s.addCategory);
-  const [path, setPath] = useState<string[]>([]);
-  const [query, setQuery] = useState('');
-  const [creating, setCreating] = useState(false);
-  const [draft, setDraft] = useState('');
-  const parent = path[path.length - 1] ?? null;
-  useEscape(() => {
-    if (creating) setCreating(false);
-    else if (query) setQuery('');
-    else if (path.length) setPath(path.slice(0, -1));
-    else onDone();
-  });
-
-  const items = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    // Filtering searches every level, so a subtag can be chosen directly.
-    if (q) return categories.filter((c) => c.label.toLowerCase().includes(q));
-    return parent ? categories.filter((c) => isDirectChild(c.value, parent)) : categories.filter((c) => !c.value.includes('/'));
-  }, [categories, parent, query]);
-
-  const choose = (next: string) => {
-    onChange(next);
-    onDone();
-  };
-  const create = () => {
-    const name = draft.trim();
-    if (!name) { setCreating(false); return; }
-    if (parent) {
-      const parentLabel = categories.find((c) => c.value === parent)?.label || parent;
-      const sub = `${parent}/${slug(name)}`;
-      addCategory(`${parentLabel} / ${name}`, sub);
-      choose(sub);
-    } else {
-      addCategory(name);
-      choose(slug(name));
-    }
-  };
-
-  return (
-    <div className="paper-panel" role="group" aria-label="Choose a tag">
-      <div className="paper-panel-head">
-        {parent && !query ? (
-          <button type="button" className="paper-panel-back" onClick={() => setPath(path.slice(0, -1))}>
-            <ArrowLeft strokeWidth={1.5} />{lastSegment(categories.find((c) => c.value === parent)?.label || parent)}
-          </button>
-        ) : (
-          <input
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && items.length === 1) choose(items[0].value); }}
-            placeholder="Type to filter tags"
-            aria-label="Filter tags"
-            className="paper-panel-filter"
-          />
-        )}
-      </div>
-      <div className="paper-panel-grid">
-        {items.map((cat) => {
-          const nested = !query && categories.some((c) => isDirectChild(c.value, cat.value));
-          const selected = value === cat.value;
-          return (
-            <div key={cat.value} className="paper-panel-cell">
-              <button type="button" className="paper-panel-option" aria-pressed={selected} onClick={() => choose(cat.value)}>
-                {query ? cat.label : lastSegment(cat.label)}
-                {selected && <Check strokeWidth={1.75} aria-hidden="true" />}
-              </button>
-              {nested && (
-                <button type="button" className="paper-panel-drill" aria-label={`Show tags inside ${lastSegment(cat.label)}`}
-                  onClick={() => { setPath([...path, cat.value]); setQuery(''); }}>
-                  <ChevronRight strokeWidth={1.5} />
-                </button>
-              )}
-            </div>
-          );
-        })}
-        {items.length === 0 && query && <p className="paper-panel-empty">No tag called “{query.trim()}”</p>}
-      </div>
-      <div className="paper-panel-grid paper-panel-foot">
-        {creating ? (
-          <input
-            autoFocus
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); create(); } }}
-            onBlur={create}
-            placeholder={parent ? 'New subtag' : 'New tag'}
-            aria-label={parent ? 'New subtag name' : 'New tag name'}
-            className="paper-panel-filter"
-          />
-        ) : (
-          <button type="button" className="paper-panel-option is-quiet" onClick={() => { setDraft(query); setCreating(true); }}>
-            + {parent ? 'New subtag' : 'New tag'}
-          </button>
-        )}
-        <button type="button" className="paper-panel-option is-quiet" aria-pressed={!value} onClick={() => choose('')}>
-          No tag
-        </button>
-      </div>
-    </div>
-  );
+/** Tags, with Work as a folder of clients and projects; see TagPanel.tsx. */
+export function TagPanel(props: { value: string; onChange: (value: string) => void; onDone: () => void }) {
+  return <WorkTagPanel {...props} useEscape={useEscape} />;
 }
 
 const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240];
@@ -215,6 +112,38 @@ export function DuePanel({ value, onChange, onDone }: { value: string; onChange:
         selected={value ? parseLocalDate(value) : undefined}
         defaultMonth={value ? parseLocalDate(value) : undefined}
         onSelect={(d) => choose(d ? formatLocalDate(d) : '')}
+        className="paper-calendar"
+        classNames={{ day_today: 'paper-day-today' }}
+      />
+    </div>
+  );
+}
+
+/**
+ * Hide until: when a Library task comes back into view. Never past its due
+ * date; "Show now" brings it back immediately.
+ */
+export function HideUntilPanel({ value, dueDate, onChange, onDone }: { value: string; dueDate: string; onChange: (day: string | null) => void; onDone: () => void }) {
+  useEscape(onDone);
+  const choose = (day: string | null) => { onChange(day); onDone(); };
+  const options = hideUntilOptions();
+  const tomorrow = options[0].day;
+  const allowed = (day: string) => day >= tomorrow && (!dueDate || day <= dueDate);
+  return (
+    <div className="paper-panel paper-panel-due" role="group" aria-label="Hide until">
+      <div className="paper-panel-presets">
+        {options.map(({ label, day }) => (
+          <button key={label} type="button" className="paper-panel-option" disabled={!allowed(day)} aria-pressed={value === day} onClick={() => choose(day)}>{label}</button>
+        ))}
+        {value && <button type="button" className="paper-panel-option is-quiet" onClick={() => choose(null)}>Show now</button>}
+        {dueDate && <p className="paper-panel-note">Not past its due date</p>}
+      </div>
+      <CalendarPicker
+        mode="single"
+        selected={value ? parseLocalDate(value) : undefined}
+        defaultMonth={value ? parseLocalDate(value) : undefined}
+        disabled={(d) => !allowed(formatLocalDate(d))}
+        onSelect={(d) => { if (d) choose(formatLocalDate(d)); }}
         className="paper-calendar"
         classNames={{ day_today: 'paper-day-today' }}
       />

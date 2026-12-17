@@ -8,7 +8,7 @@ import { REASON_LABELS, type ReflectionReason } from '@/utils/reflectionTips';
 import { aggregateToParent } from './TagAllocationChart';
 
 /*
- * The quieter sections under the tag bars. Each returns nothing when it has
+ * Charts and optional context for the Insights overview. Each returns nothing when it has
  * nothing to say, so Insights never shows an empty heading or a placeholder.
  */
 
@@ -46,10 +46,11 @@ export function DailyDistribution({ days, today }: { days: DayBreakdown[]; today
   const max = Math.max(1, ...buckets.map(b => b.scheduled));
   const every = Math.ceil(buckets.length / 10);
   const shown = hover !== null ? buckets[hover] : undefined;
+  const title = days.length <= 31 ? 'By day' : days.length <= 7 * 26 ? 'By week' : 'By month';
 
   return (
-    <section className="paper-section" aria-label="Over the period">
-      <h2 className="paper-section-title">Over the period</h2>
+    <section className="paper-section paper-insights-distribution" aria-label={title}>
+      <h2 className="paper-section-title">{title}</h2>
       <div className="paper-columns" onMouseLeave={() => setHover(null)} data-dense={buckets.length > 14 || undefined}>
         {buckets.map((b, i) => (
           <div key={b.key} className="paper-columns-col" role="img" onMouseEnter={() => setHover(i)}
@@ -62,7 +63,7 @@ export function DailyDistribution({ days, today }: { days: DayBreakdown[]; today
         ))}
       </div>
       <p className="paper-chart-caption" aria-hidden>
-        {shown ? `${shown.title} · ${formatMinutes(shown.completed)} completed of ${formatMinutes(shown.scheduled)} scheduled` : 'Scheduled time, with the completed part darker'}
+        {shown && `${shown.title} · ${formatMinutes(shown.completed)} completed of ${formatMinutes(shown.scheduled)} scheduled`}
       </p>
     </section>
   );
@@ -82,10 +83,10 @@ export function ActivityHeatmap({ data, today }: { data: HeatmapCell[]; today: s
     const d = addDays(first, w * 7);
     return w === 0 || d.getDate() <= 7 ? format(d, 'MMM') : '';
   });
-  const busiest = [...data].sort((a, b) => b.value - a.value)[0];
 
   return (
-    <section className="paper-section" aria-label="Last twelve weeks">
+    <section className="paper-section paper-insights-heatmap" aria-label="Last twelve weeks"
+      aria-description="Larger dots show more scheduled time. Darker dots show a greater share completed.">
       <h2 className="paper-section-title">Last twelve weeks</h2>
       <div className="paper-dots" style={{ gridTemplateColumns: `1.6em repeat(${weeks}, minmax(0, 1fr))` }} onMouseLeave={() => setHover(null)}>
         <span />
@@ -110,42 +111,41 @@ export function ActivityHeatmap({ data, today }: { data: HeatmapCell[]; today: s
         ))}
       </div>
       <p className="paper-chart-caption" aria-hidden>
-        {hover
-          ? `${format(parseISO(hover.date), 'EEE, MMM d')} · ${hover.value ? `${formatMinutes(hover.completed)} completed of ${formatMinutes(hover.value)} scheduled` : 'nothing scheduled'}`
-          : `Larger dots are fuller days, darker ones more completed. Fullest: ${format(parseISO(busiest.date), 'EEE, MMM d')}, ${formatMinutes(busiest.value)}.`}
+        {hover && `${format(parseISO(hover.date), 'EEE, MMM d')} · ${hover.value ? `${formatMinutes(hover.completed)} completed of ${formatMinutes(hover.value)} scheduled` : 'nothing scheduled'}`}
       </p>
     </section>
   );
 }
 
-/** Notable changes against the previous equivalent period, in plain sentences. */
-export function Shifts({ now, before, previousLabel }: { now: TagBreakdown[]; before: TagBreakdown[]; previousLabel: string }) {
-  const lines = useMemo(() => {
-    const a = aggregateToParent(now);
-    const b = aggregateToParent(before);
-    if (b.length === 0) return [];
+/** The largest notable change in scheduled time against the previous period. */
+export function usePeriodObservation(now: TagBreakdown[], before: TagBreakdown[] | undefined, previousLabel: string) {
+  return useMemo(() => {
+    if (!before?.length) return '';
     const tags = new Map<string, { label: string; now: number; before: number }>();
-    for (const r of b) tags.set(r.tag, { label: r.label, now: 0, before: r.scheduledMinutes });
-    for (const r of a) tags.set(r.tag, { label: r.label, before: tags.get(r.tag)?.before ?? 0, now: r.scheduledMinutes });
-    const out: { weight: number; text: string }[] = [];
-    for (const { label, now: n, before: p } of tags.values()) {
-      const diff = n - p;
-      if (p >= 60 && n === 0) out.push({ weight: p, text: `${label} had nothing scheduled, after ${formatMinutes(p)} ${previousLabel}.` });
-      else if (p === 0 && n >= 120) out.push({ weight: n, text: `${label} is new: ${formatMinutes(n)} scheduled, none ${previousLabel}.` });
-      else if (p > 0 && Math.abs(diff) >= 120 && (n >= p * 1.5 || n <= p * 0.67)) {
-        out.push({ weight: Math.abs(diff), text: `${label} went from ${formatMinutes(p)} to ${formatMinutes(n)}.` });
-      }
+    for (const row of aggregateToParent(before)) {
+      tags.set(row.tag, { label: row.label, now: 0, before: row.scheduledMinutes });
     }
-    return out.sort((x, y) => y.weight - x.weight).slice(0, 4).map(o => o.text);
+    for (const row of aggregateToParent(now)) {
+      tags.set(row.tag, { label: row.label, now: row.scheduledMinutes, before: tags.get(row.tag)?.before ?? 0 });
+    }
+    let observation = '';
+    let largest = 0;
+    for (const { label, now: current, before: prior } of tags.values()) {
+      const difference = Math.abs(current - prior);
+      if (difference <= largest) continue;
+      if (current === 0 && prior >= 60) {
+        observation = `No ${label} time scheduled, down from ${formatMinutes(prior)} ${previousLabel}.`;
+      } else if (current >= 120 && prior === 0) {
+        observation = `${formatMinutes(current)} scheduled for ${label}, up from none ${previousLabel}.`;
+      } else if (difference >= 120 && (current >= prior * 1.5 || current <= prior * 0.67)) {
+        observation = `${label} went from ${formatMinutes(prior)} to ${formatMinutes(current)} scheduled.`;
+      } else {
+        continue;
+      }
+      largest = difference;
+    }
+    return observation;
   }, [now, before, previousLabel]);
-
-  if (lines.length === 0) return null;
-  return (
-    <section className="paper-section" aria-label="What changed">
-      <h2 className="paper-section-title">What changed</h2>
-      <ul className="paper-sentences">{lines.map(l => <li key={l}>{l}</li>)}</ul>
-    </section>
-  );
 }
 
 function reasonLabel(id: string) {
@@ -184,9 +184,9 @@ export function Reflection({ range }: { range: { start: Date; end: Date } }) {
 
   if (lines.length === 0) return null;
   return (
-    <section className="paper-section" aria-label="Reflection">
-      <h2 className="paper-section-title">Reflection</h2>
+    <details className="paper-section paper-insights-reflection">
+      <summary>Reflection</summary>
       <ul className="paper-sentences">{lines.map(l => <li key={l}>{l}</li>)}</ul>
-    </section>
+    </details>
   );
 }

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 /**
- * Lightweight global state for the "click-and-drag from Library" interaction.
+ * Global drag preview shared by Library and Limbo rows.
  *
  * Unlike the normal carry flow (carryStore), this drag never enters carry mode
  * — the library panel stays visible and the task is only materialized at the
@@ -24,8 +24,10 @@ interface LibraryDragState {
   y: number;
   /** True when the pointer is currently inside a drop-eligible surface. */
   overSurface: boolean;
+  /** Date column (`YYYY-MM-DD`) under the pointer when hovering a timeline column. */
+  targetDate: string | null;
   start: (item: LibraryDragItem, x: number, y: number) => void;
-  move: (x: number, y: number, overSurface: boolean) => void;
+  move: (x: number, y: number, overSurface: boolean, targetDate?: string | null) => void;
   end: () => void;
 }
 
@@ -35,7 +37,8 @@ export const useLibraryDragStore = create<LibraryDragState>((set) => ({
   x: 0,
   y: 0,
   overSurface: false,
-  start: (item, x, y) => set({ active: true, item, x, y, overSurface: false }),
-  move: (x, y, overSurface) => set({ x, y, overSurface }),
-  end: () => set({ active: false, item: null, overSurface: false }),
+  targetDate: null,
+  start: (item, x, y) => set({ active: true, item, x, y, overSurface: false, targetDate: null }),
+  move: (x, y, overSurface, targetDate = null) => set({ x, y, overSurface, targetDate }),
+  end: () => set({ active: false, item: null, overSurface: false, targetDate: null }),
 }));

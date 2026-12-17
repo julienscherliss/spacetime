@@ -11,10 +11,14 @@ import { useCurrentTime } from '@/hooks/useCurrentTime';
 import { TagPickerMenu } from '@/components/TagPickerMenu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { GoalsModule } from '@/components/analytics/GoalsModule';
-import { TagBillingEditor } from '@/components/analytics/TagBillingEditor';
+import { TagBillingSection } from '@/components/billing/BillingSetup';
+import { arrangementOf, canMoveToPersonal, isWorkTag, settingsKey } from '@/lib/billing';
+import { useMoveToPersonal } from '@/components/tagTree';
 import { TagNotesEditor } from '@/components/analytics/TagNotesEditor';
 import { TaskHistory, clockLabel, type HistoryEntry } from '@/components/history/TaskHistory';
-import { formatCurrency } from '@/lib/billingFormat';
+import { formatMinor } from '@/lib/billing';
+import { segmentNames } from '@/lib/billing/labels';
+import { useProjectSummary } from '@/hooks/useBillingData';
 import { DIRECT_TAG_SUFFIX, formatMinutes, tagMatches, taskTotals } from '@/lib/analytics';
 
 /*
@@ -43,7 +47,10 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose, previousTasks,
   const allTasks = useTaskStore(s => s.tasks);
   const categories = useLibraryStore(s => s.categories);
   const billingSettings = useBillingStore(s => s.settings.find(x => x.tagValue === tag));
+  const billingSettingsAll = useBillingStore(s => s.settings);
   const allInvoices = useBillingStore(s => s.invoices);
+  const upsertSettings = useBillingStore(s => s.upsertSettings);
+  const moveToPersonal = useMoveToPersonal();
   const analyticsTasks = useAnalyticsTasks();
   const goals = useGoalsProgress().filter(p => p.goal.tag === tag);
   const { dateStr: today } = useCurrentTime();
@@ -53,10 +60,7 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose, previousTasks,
   const isDirect = tag.endsWith(DIRECT_TAG_SUFFIX);
   const parentTag = isDirect ? tag.slice(0, -DIRECT_TAG_SUFFIX.length) : tag;
   const realTag = !isUntagged && !isDirect;
-  const labelOf = (value: string) => value.split('/').map((part, i, path) => {
-    const label = categories.find(c => c.value === path.slice(0, i + 1).join('/'))?.label;
-    return label?.split('/').pop()?.trim() || part;
-  }).join(' / ');
+  const labelOf = (value: string) => segmentNames(value, categories).join(' / ');
   const label = isUntagged ? 'Untagged' : isDirect ? `${labelOf(parentTag)} without a subtag` : labelOf(tag);
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -72,7 +76,7 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose, previousTasks,
     [tasks, tag]);
   const totals = taskTotals(tagTasks);
   const before = previousTasks ? taskTotals(previousTasks.filter(matches)) : undefined;
-  const ahead = tagTasks.filter(t => !t.completed && t.date >= today).reduce((s, t) => s + (t.duration || 30), 0);
+  const ahead = tagTasks.filter(t => !t.completed && t.date >= today).reduce((s, t) => s + (t.duration ?? 30), 0);
 
   // Recent weeks, ending with the week this period ends in. Planned time, not tracked time.
   const weeks = useMemo(() => {
@@ -90,40 +94,28 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose, previousTasks,
   const weekMax = Math.max(1, ...weeks.map(w => w.scheduledMinutes));
   const [hoverWeek, setHoverWeek] = useState<number | null>(null);
 
-  // Billing for this exact tag across all time, as before.
+  // Billing comes from the shared calculation: exact task claims, and older
+  // invoices that cover earlier work without guessing which tasks they were.
+  const project = useProjectSummary(tag);
   const billing = useMemo(() => {
-    if (!billingSettings?.billable || !realTag) return null;
-    const items = allInvoices.flatMap(inv => inv.items.filter(it => it.tagValue === tag).map(it => ({ ...it, currency: inv.currency })));
-    const billed = items.reduce((s, it) => s + Number(it.amount || 0), 0);
-    const invoicedHours = items.reduce((s, it) => s + Number(it.hours || 0), 0);
-    const completed = allTasks.filter(t => t.completed && t.archiveReason !== 'deleted' && t.category === tag)
-      .sort((a, b) => a.date.localeCompare(b.date));
-    const unbilledHours = Math.max(0, taskTotals(completed).completedMinutes / 60 - invoicedHours);
-    const unbilled = billingSettings.rateType === 'hourly'
-      ? unbilledHours * (billingSettings.hourlyRate || 0)
-      : unbilledHours > 0 ? (billingSettings.flatRate || 0) : 0;
-    const ids = new Set<string>();
-    let remaining = invoicedHours;
-    for (const t of completed) {
-      if (remaining <= 0.0001) break;
-      ids.add(t.id);
-      remaining -= (t.duration || 30) / 60;
-    }
-    return { billed, unbilled, unbilledHours, ids, currency: billingSettings.currency || items[0]?.currency || 'USD' };
-  }, [billingSettings, allInvoices, allTasks, tag, realTag]);
+    if (!billingSettings?.billable || !realTag || !project) return null;
+    const billed = allInvoices.filter(inv => inv.status !== 'void' && inv.status !== 'draft')
+      .flatMap(inv => inv.items.filter(it => it.tagValue === tag)).reduce((s, it) => s + Math.round(Number(it.amount || 0) * 100), 0);
+    return { billed, project };
+  }, [billingSettings, allInvoices, tag, realTag, project]);
+
 
   const entries: HistoryEntry[] = tagTasks.map(t => {
     const status = t.completed ? 'completed' : 'open';
     const when = t.time ? ` at ${clockLabel(t.time)}` : '';
     const day = format(parseISO(t.date), 'EEE, MMM d');
     const notes: string[] = [];
-    if (billing?.ids.has(t.id)) notes.push('invoiced');
     if (t.id.startsWith('cal-')) notes.push('calendar');
     const stamp = t.completed
       ? `Completed · scheduled ${day}${when}.`
       : t.date >= today ? `Scheduled for ${day}${when}.` : `Scheduled ${day}${when}, not marked done.`;
     return {
-      id: t.id, title: t.title, day: t.date, time: clockLabel(t.time), duration: t.duration || 30, status,
+      id: t.id, title: t.title, day: t.date, time: clockLabel(t.time), duration: t.duration ?? 30, status,
       tagLabel: t.category && t.category !== tag ? labelOf(t.category) : undefined, notes,
       description: t.description || undefined,
       subtasks: t.subtasks?.map(s => ({ title: s.title, completed: s.completed })), stamp,
@@ -156,7 +148,15 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose, previousTasks,
               <button type="button" className="paper-pop-option" disabled={!tagTasks.some(t => !t.id.startsWith('cal-'))}
                 onClick={() => { setMenuOpen(false); setSelecting(true); }}>Change tag on tasks…</button>
               {realTag && <button type="button" className="paper-pop-option" onClick={() => { setMenuOpen(false); setShowBilling(v => !v); }}>
-                {showBilling ? 'Hide billing settings' : 'Billing settings'}</button>}
+                {showBilling ? 'Hide billing' : arrangementOf(tag, billingSettingsAll).kind === 'none' ? 'Make billable' : 'Billing'}</button>}
+              {/* Work is a virtual folder: moving a tag in gives it non-billable settings; moving it
+                  out removes them again. Billable projects leave Work only by ending billing first. */}
+              {realTag && !tag.includes('/') && !isWorkTag(tag, settingsKey(billingSettingsAll)) && label.trim().toLowerCase() !== 'work' && (
+                <button type="button" className="paper-pop-option" onClick={() => { setMenuOpen(false); void upsertSettings(tag, { billable: false, parentOnly: false }); }}>Move to Work</button>
+              )}
+              {realTag && canMoveToPersonal(tag, billingSettingsAll) && (
+                <button type="button" className="paper-pop-option" onClick={() => { setMenuOpen(false); void moveToPersonal(tag); }}>Move to Personal</button>
+              )}
             </PopoverContent>
           </Popover>
         )}
@@ -169,8 +169,8 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose, previousTasks,
       </div>
 
       <div className="paper-summary">
-        <p><span className="paper-summary-num">{formatMinutes(totals.scheduledMinutes)}</span> scheduled</p>
-        <p data-dim><span className="paper-summary-num">{formatMinutes(totals.completedMinutes)}</span> completed</p>
+        <p><span className="paper-summary-num">{formatMinutes(totals.scheduledMinutes)}</span>{' '}<span>scheduled</span></p>
+        <p data-dim><span className="paper-summary-num">{formatMinutes(totals.completedMinutes)}</span>{' '}<span>completed</span></p>
       </div>
       <p className="paper-summary-sub">
         {[
@@ -182,8 +182,9 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose, previousTasks,
 
       {billing && (
         <p className="paper-summary-sub">
-          {formatCurrency(billing.billed, billing.currency)} billed
-          {billing.unbilled > 0 ? ` · ${formatCurrency(billing.unbilled, billing.currency)} not yet invoiced (${billing.unbilledHours.toFixed(1)}h)` : ''}
+          {formatMinor(billing.billed, billing.project.currency)} billed
+          {billing.project.amountMinor > 0 ? ` · ${formatMinor(billing.project.amountMinor, billing.project.currency)} ready to invoice` : ''}
+          {billing.project.heldMinutes > 0 ? ` · ${formatMinutes(billing.project.heldMinutes)} to review against earlier invoices` : ''}
           {' '}· all time, this tag only
         </p>
       )}
@@ -220,7 +221,7 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose, previousTasks,
       {showBilling && realTag && (
         <section className="paper-section">
           <h3 className="paper-section-title">Billing</h3>
-          <TagBillingEditor tag={tag} tagLabel={label} />
+          <TagBillingSection tag={tag} onClose={() => setShowBilling(false)} />
         </section>
       )}
 

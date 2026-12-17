@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Calendar } from '@/components/ui/calendar';
+import { weekdayOptions } from '@/lib/titleMeta';
 
 interface DateOption {
   label: string;
@@ -60,7 +61,7 @@ export function DateAutocomplete({ inputValue, inputRef, onSelectDate, onSubmitA
   }, [inputValue]);
 
   const filtered = query
-    ? quickDates.filter(d => d.label.toLowerCase().includes(query))
+    ? [...quickDates.filter(d => d.label.toLowerCase().includes(query)), ...weekdayOptions(query)]
     : quickDates;
 
   // Add "Pick from calendar" option
@@ -91,7 +92,9 @@ export function DateAutocomplete({ inputValue, inputRef, onSelectDate, onSubmitA
             setShowCalendar(true);
           } else {
             const cleaned = inputValue.replace(/@\S*$/, '').trim();
-            onSelectDate(opt.date, cleaned);
+            // Space picks the date and keeps typing, so keep the space it typed
+            // ("Scout @fri #coast" stays two words apart).
+            onSelectDate(opt.date, e.key === ' ' && cleaned ? `${cleaned} ` : cleaned);
             setShowMenu(false);
             if (e.key === 'Enter' && onSubmitAfterSelect) {
               onSubmitAfterSelect({ dueDate: opt.date, title: cleaned });
@@ -126,14 +129,14 @@ export function DateAutocomplete({ inputValue, inputRef, onSelectDate, onSubmitA
               setShowCalendar(false);
             }
           }}
-          className="p-3 pointer-events-auto"
+          className="paper-calendar p-3 pointer-events-auto"
         />
       </div>
     );
   }
 
   return (
-    <div ref={menuRef} data-date-autocomplete className="absolute left-0 right-0 top-full mt-1 z-[9999] bg-card border border-border rounded-md shadow-lg py-1 max-h-64 overflow-y-auto">
+    <div ref={menuRef} data-date-autocomplete data-autocomplete-list className="absolute left-0 right-0 top-full mt-1 z-[9999] bg-card border border-border rounded-md shadow-lg py-1 max-h-64 overflow-y-auto">
       {options.map((opt, i) => (
         <button
           key={opt.date}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useBillingStore, type FlatLineItem } from '@/store/billingStore';
+import { useBillingStore, type FlatLineItem, flatItemsTotal } from '@/store/billingStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useInvoiceStyleStore } from '@/store/invoiceStyleStore';
 import { currencySymbol } from '@/lib/billingFormat';
@@ -77,7 +77,8 @@ export function TagBillingEditor({ tag, tagLabel }: Props) {
     setFlatItems(next);
   };
 
-  const flatTotal = flatItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
+  // Quantity × price, the same total Billing shows (2 × $750 is $1,500).
+  const flatTotal = flatItemsTotal(flatItems);
 
   return (
     <div className="paper-billing">

@@ -15,7 +15,11 @@ import {
 import { useQuickAddStore } from '@/store/quickAddStore';
 import { Plus, Check } from 'lucide-react';
 import { useBillingStore } from '@/store/billingStore';
-import { SampleTitleAI } from '@/sample/SampleTitleAI';
+import { TitleAIStatus } from '@/components/TitleAIStatus';
+import { TitleReviewDialog } from '@/components/TitleReviewDialog';
+import { openLimbo } from './LimboPreview';
+import { isLimboTask } from '@/utils/taskVisibility';
+import { SpacetimeMark } from '@/components/SpacetimeMark';
 
 const views: { mode: ViewMode; icon: typeof Focus; label: string }[] = [
   { mode: 'focus', icon: Focus, label: 'Focus' },
@@ -26,8 +30,12 @@ const views: { mode: ViewMode; icon: typeof Focus; label: string }[] = [
 
 export function AppNav() {
   const { viewMode, setViewMode, daySubMode, setDaySubMode, weekSubMode, setWeekSubMode, dayToggleTarget, routinesEnabled, toggleRoutines, tasks } = useTaskStore();
-  const { panelOpen: libPanelOpen, setPanelOpen: setLibPanelOpen } = useLibraryStore();
-  const hasScheduleRail = (viewMode === 'week' && weekSubMode === 'timeline') ||
+  const { panelOpen: libPanelOpen, setPanelOpen: setLibPanelOpen, setSidebarMode: setLibSidebarMode } = useLibraryStore();
+  const toggleLibraryFullScreen = () => {
+    if (!libPanelOpen) setLibSidebarMode(false);
+    setLibPanelOpen(!libPanelOpen);
+  };
+  const hasTimelineLayout = (viewMode === 'week' && weekSubMode === 'timeline') ||
     (viewMode === 'day' && daySubMode === 'timeline');
   const showBillingPref = useTimezoneStore(s => s.showBilling);
   const billingSettings = useBillingStore(s => s.settings);
@@ -64,9 +72,10 @@ export function AppNav() {
   const { signOut } = useAuth();
   const { subscription, trialDaysLeft, cancellingDaysLeft, isAdmin } = useSubscription();
   const [newUserCount, setNewUserCount] = useState(0);
-  const waitingCount = tasks.filter((t) => t.inWaitingRoom && !t.completed && !t.archivedAt).length;
+  const waitingCount = tasks.filter(isLimboTask).length;
   const isMobile = useIsMobile();
   const [moreOpen, setMoreOpen] = useState(false);
+  const [titleReviewOpen, setTitleReviewOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
 
   // Admin: check for new users
@@ -113,10 +122,6 @@ export function AppNav() {
 
   const menu = (
     <div className="py-1">
-      {!isMobile && (
-        <OverflowItem icon={<Archive size={18} />} label="Library" badge={String(libCount)}
-          onClick={() => { setLibPanelOpen(true); setMoreOpen(false); }} />
-      )}
       {!isMobile && (viewMode === 'week' || viewMode === 'day') && (
         <div className="paper-formats">
           {(viewMode === 'week' ? ['timeline', 'list'] as const : ['timeline', 'list', 'sequencer'] as const).map(mode => (
@@ -134,12 +139,6 @@ export function AppNav() {
         label={routinesEnabled ? 'Routines on' : 'Routines off'}
         active={routinesEnabled}
         onClick={() => { toggleRoutines(); }}
-      />
-      <OverflowItem
-        icon={<PauseCircle size={18} strokeWidth={1.5} />}
-        label="Limbo"
-        badge={waitingCount > 0 ? String(waitingCount) : undefined}
-        onClick={() => { window.dispatchEvent(new CustomEvent('toggle-waiting-room')); setMoreOpen(false); }}
       />
       <OverflowItem
         icon={<ArchiveRestore size={18} strokeWidth={1.5} />}
@@ -179,6 +178,9 @@ export function AppNav() {
         onClick={() => { window.dispatchEvent(new CustomEvent('toggle-settings')); setMoreOpen(false); }}
       />
       <div className="border-t border-border/40 my-1" />
+      <TitleAIStatus />
+      <OverflowItem icon={<List size={18} strokeWidth={1.5} />} label="Review upcoming titles" onClick={() => { setMoreOpen(false); setTitleReviewOpen(true); }} />
+      <div className="border-t border-border/40 my-1" />
       <OverflowItem
         icon={<LogOut size={18} strokeWidth={1.5} />}
         label="Sign out"
@@ -191,6 +193,7 @@ export function AppNav() {
   if (isMobile) {
     return (
       <>
+        <TitleReviewDialog open={titleReviewOpen} onOpenChange={setTitleReviewOpen} />
 
         {/* Overflow menu — opens upward from bottom nav */}
         <AnimatePresence>
@@ -214,11 +217,13 @@ export function AppNav() {
           ref={moreRef}
         >
           <div className="flex items-center justify-between px-2 py-1.5">
-            {/* Fit/scan button with long-press menu — hidden on focus, calendar, and list sub-modes */}
-            {viewMode !== 'focus' && viewMode !== 'calendar'
-              && !(viewMode === 'day' && daySubMode !== 'timeline')
-              && !(viewMode === 'week' && weekSubMode === 'list')
-              ? <ScanButton /> : <div className="w-[40px]" />}
+            {hasTimelineLayout ? <ScanButton /> : waitingCount > 0 ? (
+              <button className="paper-tab paper-nav-limbo" type="button" onClick={openLimbo}
+                aria-label={`Open Limbo, ${waitingCount} overdue`}>
+                <PauseCircle size={18} strokeWidth={1.5} />
+                <span>Limbo</span>
+              </button>
+            ) : <div className="w-[40px]" />}
 
             {/* View tabs — primary action */}
             <div className="paper-tabbar flex items-center">
@@ -247,7 +252,7 @@ export function AppNav() {
               <button
                 data-library-nav-btn
                 data-tutorial="library-button"
-                onClick={() => setLibPanelOpen(!libPanelOpen)}
+                onClick={toggleLibraryFullScreen}
                 aria-current={libPanelOpen ? 'page' : undefined}
                 aria-label={libUrgentCount > 0 ? `Library, ${libUrgentCount} due soon` : 'Library'}
                 className="paper-tab"
@@ -267,7 +272,6 @@ export function AppNav() {
               className="paper-tab paper-tab-more"
             >
               {moreOpen ? <X size={20} strokeWidth={1.5} /> : <MoreHorizontal size={20} strokeWidth={1.5} />}
-              {waitingCount > 0 && !moreOpen && <span className="paper-count" aria-hidden="true">{waitingCount}</span>}
             </button>
           </div>
         </nav>
@@ -276,14 +280,11 @@ export function AppNav() {
   }
 
   return (
+    <>
+    <TitleReviewDialog open={titleReviewOpen} onOpenChange={setTitleReviewOpen} />
     <nav className="paper-nav" aria-label="Spacetime">
       <div className="paper-brand">
-        <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
-          {Array.from({ length:81 }, (_, i) => {
-            const x = i % 9 - 4, y = Math.floor(i / 9) - 4;
-            return x*x + y*y <= 19 ? <circle key={i} cx={15 + x*3.13} cy={15 + y*3.13} r={0.91} fill="currentColor" /> : null;
-          })}
-        </svg>
+        <SpacetimeMark size={30} />
         Spacetime
         {import.meta.env.DEV && import.meta.env.MODE === 'sample' && (
           <button className="sample-reset" title="Sample data only. Reload to reset the week." onClick={() => location.reload()}>Sample ↺</button>
@@ -338,9 +339,12 @@ export function AppNav() {
           )}
 
 
-        {(!hasScheduleRail || libPanelOpen) && <button data-library-nav-btn data-tutorial="library-button"
+        {viewMode !== 'focus' && !hasTimelineLayout && waitingCount > 0 && (
+          <button type="button" onClick={openLimbo} aria-label={`Open Limbo, ${waitingCount} overdue`}>Limbo</button>
+        )}
+        {viewMode !== 'focus' && (!hasTimelineLayout || libPanelOpen) && <button data-library-nav-btn data-tutorial="library-button"
           aria-expanded={libPanelOpen} title={`Library · ${libCount} tasks · ${libUrgentCount} due soon`}
-          onClick={() => setLibPanelOpen(!libPanelOpen)}>Library</button>}
+          onClick={toggleLibraryFullScreen}>Library</button>}
         <button aria-label="Add task" title="Add task" onClick={() => useQuickAddStore.getState().openBar()}>
           <Plus size={23} strokeWidth={1.4} />
         </button>
@@ -350,11 +354,11 @@ export function AppNav() {
           </PopoverTrigger>
           <PopoverContent align="end" className="paper-menu w-60 p-1 max-h-[80vh] overflow-y-auto">
             {menu}
-            {import.meta.env.DEV && import.meta.env.MODE === 'sample' && <SampleTitleAI />}
           </PopoverContent>
         </Popover>
       </div>
     </nav>
+    </>
   );
 }
 

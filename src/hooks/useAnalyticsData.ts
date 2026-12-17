@@ -1,3 +1,4 @@
+import { calendarEventCategory } from '@/lib/calendarEventTags';
 import { calendarEventKey, convertedCalendarEventKeys } from '@/lib/calendarConversion';
 import { tagMatches, taskTotals } from '@/lib/analytics';
 import { useCurrentTime } from './useCurrentTime';
@@ -175,13 +176,13 @@ export function useAnalyticsTasks(): Task[] {
     const converted = convertedCalendarEventKeys(allTasks);
     const calendarAsTasks: Task[] = calendarEvents
       .filter(e => !converted.has(calendarEventKey(e)) && completedEventIds.includes(e.id)
-        && !deletedEventIds.includes(e.id) && eventCategories[e.id])
+        && !deletedEventIds.includes(e.id) && calendarEventCategory(e, eventCategories))
       .map(e => ({
         id: `cal-${e.id}`, title: e.title, date: e.date, time: e.time,
-        duration: e.duration || 30, completed: true, category: eventCategories[e.id],
+        duration: e.duration || 30, completed: true, category: calendarEventCategory(e, eventCategories),
         priority: 0, originalPriority: 0, moveCount: 0, type: 'one-time', createdAt: e.date,
       }));
-    const tasks = allTasks.filter(t => !t.inWaitingRoom && t.archiveReason !== 'deleted');
+    const tasks = allTasks.filter(t => !t.inWaitingRoom && t.archiveReason !== 'deleted' && t.archiveReason !== 'archived');
     // Group containers and their children occupy the same time slot.
     const groupsWithChildren = new Set(tasks.map(t => t.groupId).filter(Boolean));
     return [...tasks.filter(t => !groupsWithChildren.has(t.id)), ...calendarAsTasks];
@@ -223,9 +224,9 @@ export function useAnalyticsData(filters: AnalyticsFilters): AnalyticsData {
         label: labelFor(tag),
         scheduledMinutes: 0, completedMinutes: 0, taskCount: 0, completedCount: 0,
       };
-      existing.scheduledMinutes += t.duration || 30;
+      existing.scheduledMinutes += t.duration ?? 30;
       if (t.completed) {
-        existing.completedMinutes += t.duration || 30;
+        existing.completedMinutes += t.duration ?? 30;
         existing.completedCount++;
       }
       existing.taskCount++;
@@ -251,8 +252,8 @@ export function useAnalyticsData(filters: AnalyticsFilters): AnalyticsData {
       const dayTasks = heatmapByDate.get(dateStr) ?? [];
       return {
         date: dateStr,
-        value: dayTasks.reduce((sum, t) => sum + (t.duration || 30), 0),
-        completed: dayTasks.reduce((sum, t) => sum + (t.completed ? t.duration || 30 : 0), 0),
+        value: dayTasks.reduce((sum, t) => sum + (t.duration ?? 30), 0),
+        completed: dayTasks.reduce((sum, t) => sum + (t.completed ? t.duration ?? 30 : 0), 0),
         dayOfWeek: d.getDay() === 0 ? 6 : d.getDay() - 1,
         weekIndex: Math.floor(differenceInDays(d, heatmapStart) / 7),
       };

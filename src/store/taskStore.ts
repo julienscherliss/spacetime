@@ -8,11 +8,14 @@ import { getTodayInTz, useTimezoneStore } from '@/store/timezoneStore';
 import { cancelNotificationsForTask } from '@/utils/notificationService';
 import { cancelWebNotificationsForTask } from '@/utils/webNotificationService';
 import { playUISound } from '@/utils/soundEngine';
-import { getOccupiedSlots, findValidPosition } from '@/utils/collisionDetection';
+import { getOccupiedSlots, findValidPosition, wouldOverlap } from '@/utils/collisionDetection';
 import { timeToMinutes, minutesToTime } from '@/hooks/useCurrentTime';
 import { rebalanceGroup as computeRebalance, MIN_CHILD_DURATION } from '@/utils/groupRebalance';
 import { toast } from 'sonner';
 import { logAudit } from '@/utils/auditLog';
+import { useCheckInsStore } from '@/store/checkInsStore';
+import { libraryFieldsFromTask, useLibraryStore } from '@/store/libraryStore';
+import type { MoveTriggerSource } from '@/lib/checkIns/types';
 // Reflection prompt is now triggered from drop handlers (constraint violations),
 // not from inside taskStore. See src/store/reflectionStore.ts.
 
@@ -23,6 +26,65 @@ export type DaySubMode = 'timeline' | 'list' | 'sequencer';
 export type WeekSubMode = 'timeline' | 'list';
 /** Which alternate view the DAY tab toggles to when re-tapped. */
 export type DayToggleTarget = 'list' | 'sequencer';
+
+export const DEFAULT_TASK_PREFERENCES = {
+  viewMode: 'day' as ViewMode,
+  daySubMode: 'timeline' as DaySubMode,
+  weekSubMode: 'timeline' as WeekSubMode,
+  dayToggleTarget: 'sequencer' as DayToggleTarget,
+  hasInitializedSubModes: false,
+  dayStartHour: 6,
+  dayEndHour: 21,
+  routinesEnabled: true,
+};
+
+/** Clamp and validate persisted task-store UI preferences from cached storage. */
+export function normalizeTaskPreferences(raw: unknown): typeof DEFAULT_TASK_PREFERENCES {
+  const s = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const hasHours =
+    typeof s.dayStartHour === 'number' && Number.isFinite(s.dayStartHour) &&
+    typeof s.dayEndHour === 'number' && Number.isFinite(s.dayEndHour);
+  const dayStartHour = hasHours
+    ? Math.max(0, Math.min(23, Math.floor(s.dayStartHour as number)))
+    : DEFAULT_TASK_PREFERENCES.dayStartHour;
+  const dayEndHour = hasHours
+    ? Math.max(dayStartHour + 1, Math.min(24, Math.floor(s.dayEndHour as number)))
+    : DEFAULT_TASK_PREFERENCES.dayEndHour;
+  const viewMode: ViewMode =
+    s.viewMode === 'focus' || s.viewMode === 'day' || s.viewMode === 'week' || s.viewMode === 'calendar'
+      ? s.viewMode
+      : DEFAULT_TASK_PREFERENCES.viewMode;
+  const daySubMode: DaySubMode =
+    s.daySubMode === 'timeline' || s.daySubMode === 'list' || s.daySubMode === 'sequencer'
+      ? s.daySubMode
+      : DEFAULT_TASK_PREFERENCES.daySubMode;
+  const weekSubMode: WeekSubMode =
+    s.weekSubMode === 'timeline' || s.weekSubMode === 'list'
+      ? s.weekSubMode
+      : DEFAULT_TASK_PREFERENCES.weekSubMode;
+  const dayToggleTarget: DayToggleTarget =
+    s.dayToggleTarget === 'list' || s.dayToggleTarget === 'sequencer'
+      ? s.dayToggleTarget
+      : DEFAULT_TASK_PREFERENCES.dayToggleTarget;
+  const hasInitializedSubModes =
+    typeof s.hasInitializedSubModes === 'boolean'
+      ? s.hasInitializedSubModes
+      : DEFAULT_TASK_PREFERENCES.hasInitializedSubModes;
+  const routinesEnabled =
+    typeof s.routinesEnabled === 'boolean'
+      ? s.routinesEnabled
+      : DEFAULT_TASK_PREFERENCES.routinesEnabled;
+  return {
+    viewMode,
+    daySubMode,
+    weekSubMode,
+    dayToggleTarget,
+    hasInitializedSubModes,
+    dayStartHour,
+    dayEndHour,
+    routinesEnabled,
+  };
+}
 
 export type CustomUnit = 'days' | 'weeks' | 'months' | 'years';
 
@@ -69,7 +131,15 @@ export interface Task {
   waitingRoomCount?: number;
   dueDate?: string;
   archivedAt?: string;
-  archiveReason?: 'completed' | 'deleted';
+  archiveReason?: 'completed' | 'deleted' | 'archived';
+  /** Stable logical work identity preserved across Library <-> Schedule transfers. */
+  logicalTaskId?: string;
+  /** Linked canonical Library parent ID when this task is a scheduled first step. */
+  linkedParentLibraryId?: string;
+  /** Linked subtask ID inside the canonical Library parent. */
+  linkedSubtaskId?: string;
+  /** Cached parent due date shown for context on a scheduled first step without creating duplicate alarms. */
+  parentDueDate?: string | null;
   attachments?: { name: string; url: string; type: string }[];
   reminders?: number[];
   /** Optional Lucide icon name override; falls back to the tag's icon. */
@@ -101,6 +171,13 @@ export interface DailyStats {
 export type MoveValidation =
   | { allowed: true }
   | { allowed: false; reason: string };
+
+export interface MoveExecutionOptions {
+  actionId?: string;
+  source?: MoveTriggerSource;
+  isPlacementFromInventory?: boolean;
+  skipCheckIn?: boolean;
+}
 
 export interface ListReturnZoom {
   taskTime: string;
@@ -148,17 +225,17 @@ interface TaskState {
   completeTask: (id: string, elapsedMinutes?: number) => void;
   uncompleteTask: (id: string) => void;
   deleteTask: (id: string) => void;
-  archiveTask: (id: string, reason: 'completed' | 'deleted') => void;
+  archiveTask: (id: string, reason: 'completed' | 'deleted' | 'archived') => void;
   restoreTask: (id: string) => void;
   getArchivedTasks: () => Task[];
   deleteFutureInstances: (parentId: string, fromDate: string) => void;
   removeInstances: (parentId: string) => void;
   deleteRecurrenceSeries: (parentId: string) => void;
   canMoveTask: (id: string, newDate: string, newTime?: string) => MoveValidation;
-  moveTask: (id: string, newDate: string, newTime?: string, duration?: number) => { blocked: boolean };
+  moveTask: (id: string, newDate: string, newTime?: string, duration?: number, options?: MoveExecutionOptions) => { blocked: boolean };
   /** Bypasses canMoveTask checks. Used by Reflection flow after the user
    *  acknowledges a constraint violation. Still resolves collisions. */
-  forceMoveTask: (id: string, newDate: string, newTime?: string, duration?: number) => { blocked: boolean };
+  forceMoveTask: (id: string, newDate: string, newTime?: string, duration?: number, options?: MoveExecutionOptions) => { blocked: boolean };
   resizeTask: (id: string, newTime: string, newDuration: number) => void;
   reorderTask: (id: string, newTime: string, duration?: number) => void;
   skipFocusTask: () => void;
@@ -177,10 +254,14 @@ interface TaskState {
   /** Convert an existing task into a Group. The original task becomes the first
    *  child of the new Group. Returns the new Group's id, or null on failure. */
   convertTaskToGroup: (taskId: string, groupName: string) => string | null;
+  /** Create a Group by bundling 2+ existing scheduled tasks sequentially. */
+  createGroupFromTasks: (taskIds: string[], name: string) => string | null;
   /** Create an empty Group container at the given slot. */
   createEmptyGroup: (params: { name: string; date: string; time: string; duration: number }) => string;
   /** Move an existing scheduled task into a Group. Returns false if rejected. */
   addTaskToGroup: (taskId: string, groupId: string) => boolean;
+  /** Add a task to a Group and expand the Group duration if adjacent space allows. */
+  bundleTaskIntoGroup: (taskId: string, groupId: string) => boolean;
   /** Pull a child task back out of its Group onto the main timeline. */
   removeTaskFromGroup: (taskId: string, dropDate: string, dropTime: string) => void;
   /**
@@ -191,6 +272,10 @@ interface TaskState {
   pickupFromGroup: (taskId: string) => void;
   /** Re-run the proportional-squeeze layout for a Group's children. */
   rebalanceGroupChildren: (groupId: string) => void;
+  /** Shift a child task's duration inside its Group (using slack or borrowing from siblings). */
+  adjustChildAllocation: (childId: string, deltaMinutes: number) => void;
+  /** Reorder a child task to targetIndex within its Group and re-flow times. */
+  reorderGroupChild: (childId: string, targetIndex: number) => void;
   /** Mark a Group + every child complete. */
   completeGroup: (groupId: string) => void;
   /** Mark one child complete; auto-completes the parent Group when last child finishes. */
@@ -261,7 +346,7 @@ function isTaskInSameSeries(candidate: Task, seriesId: string): boolean {
   );
 }
 
-function isTaskStillRecurring(task: Task): boolean {
+export function isTaskStillRecurring(task: Task): boolean {
   if (task.detachedFromSeries) return false;
   return !!task.recurrence || task.isRecurrenceInstance === true || !!task.recurrenceParentId;
 }
@@ -298,9 +383,9 @@ function scheduledStartMs(date: string, time: string, timezone: string) {
 }
 
 function computeEffectivePriority(task: Task, today: string): Priority {
-  const mobilityMode = useTimezoneStore.getState().mobilityMode;
-  // Only Elite mode auto-escalates priority based on due dates.
-  if (mobilityMode !== 'elite') return task.priority;
+  const { mobilityMode, checkInsRollout } = useTimezoneStore.getState();
+  // Check-ins rollout disables legacy priority auto-escalation while leaving stored priority untouched.
+  if (checkInsRollout || mobilityMode !== 'elite') return task.priority;
   if (!task.dueDate) return task.priority;
 
   let minPriority = task.priority;
@@ -580,14 +665,7 @@ export const useTaskStore = create<TaskState>()(
   persist(
     (set, get) => ({
       tasks: [],
-      viewMode: 'day',
-      daySubMode: 'timeline',
-      weekSubMode: 'timeline',
-      dayToggleTarget: 'sequencer',
-      hasInitializedSubModes: false,
-      dayStartHour: 6,
-      dayEndHour: 21,
-      routinesEnabled: true,
+      ...DEFAULT_TASK_PREFERENCES,
       focusTaskId: null,
       focusEntryPanel: null,
       editingTaskId: null,
@@ -664,6 +742,7 @@ export const useTaskStore = create<TaskState>()(
           void cancelNotificationsForTask(id);
         cancelWebNotificationsForTask(id);
         }
+        const targetTask = get().tasks.find((t) => t.id === id);
         set((s) => {
           const sourceTask = s.tasks.find((t) => t.id === id);
           // Determine linked-group propagation fields
@@ -689,8 +768,13 @@ export const useTaskStore = create<TaskState>()(
                 return { ...t, ...merged };
               }
               if (t.id !== id) return t;
-              const mobilityMode = useTimezoneStore.getState().mobilityMode;
+              const { mobilityMode, checkInsRollout } = useTimezoneStore.getState();
               let merged = { ...t, ...updates };
+              if (t.groupId && 'duration' in updates && updates.duration !== undefined) {
+                const nextDur = Math.max(MIN_CHILD_DURATION, updates.duration);
+                merged.duration = nextDur;
+                merged.preferredDuration = nextDur;
+              }
               if ('date' in updates && updates.date !== t.date &&
                   (t.recurrence || t.isRecurrenceInstance) && !t.detachedFromSeries) {
                 merged.originalDate = t.originalDate || t.date;
@@ -698,7 +782,7 @@ export const useTaskStore = create<TaskState>()(
               if ('recurrence' in updates) {
                 merged.type = t.type === 'group' ? 'group' : deriveType(merged.recurrence);
               }
-              if (mobilityMode === 'elite' && 'priority' in updates && updates.priority !== undefined) {
+              if (!checkInsRollout && mobilityMode === 'elite' && 'priority' in updates && updates.priority !== undefined) {
                 const today = todayInApp();
                 const effectiveMin = computeEffectivePriority(t, today);
                 if ((updates.priority as number) < effectiveMin) {
@@ -716,6 +800,25 @@ export const useTaskStore = create<TaskState>()(
             }),
           };
         });
+        if (targetTask?.groupId && 'duration' in updates && updates.duration !== undefined) {
+          const parentGroup = get().tasks.find((t) => t.id === targetTask.groupId && t.type === 'group');
+          if (parentGroup) {
+            const groupChildren = get().tasks.filter((c) => c.groupId === parentGroup.id && !c.archivedAt);
+            const needed = groupChildren.reduce((sum, c) => sum + Math.max(MIN_CHILD_DURATION, c.preferredDuration ?? c.duration ?? 15), 0);
+            if (needed > (parentGroup.duration ?? 30) && parentGroup.time) {
+              const nonMembers = get().tasks.filter((t) => t.id !== parentGroup.id && t.groupId !== parentGroup.id);
+              const slots = getOccupiedSlots(nonMembers, parentGroup.date, undefined, get().routinesEnabled);
+              if (!wouldOverlap(timeToMinutes(parentGroup.time), needed, slots)) {
+                set((s) => ({
+                  tasks: s.tasks.map((t) => (t.id === parentGroup.id ? { ...t, duration: needed } : t)),
+                }));
+              }
+            }
+            get().rebalanceGroupChildren(parentGroup.id);
+          }
+        } else if (targetTask?.type === 'group' && ('duration' in updates || 'time' in updates || 'date' in updates)) {
+          get().rebalanceGroupChildren(targetTask.id);
+        }
       },
 
       updateFutureInstances: (taskId, fromDate, updates) => {
@@ -778,7 +881,12 @@ export const useTaskStore = create<TaskState>()(
           tasks: s.tasks.map((t) =>
             t.id === id ? {
               ...t,
-              ...(elapsedMinutes && elapsedMinutes > 0 && Number.isFinite(elapsedMinutes) ? { duration: elapsedMinutes } : {}),
+              ...(elapsedMinutes !== undefined && elapsedMinutes >= 0 && Number.isFinite(elapsedMinutes)
+                ? {
+                    preferredDuration: t.preferredDuration ?? t.duration ?? 30,
+                    duration: elapsedMinutes,
+                  }
+                : {}),
               completed: true, inWaitingRoom: false, archivedAt: now, archiveReason: 'completed' as const,
             } : t
           ),
@@ -787,6 +895,23 @@ export const useTaskStore = create<TaskState>()(
         void cancelNotificationsForTask(id);
         cancelWebNotificationsForTask(id);
         logAudit({ action: 'task.completed', objectType: 'task', objectId: id });
+        if (target?.linkedParentLibraryId && target.linkedSubtaskId) {
+          const libStore = useLibraryStore.getState();
+          const parent = libStore.items.find((i) => i.id === target.linkedParentLibraryId);
+          if (parent) {
+            libStore.updateItem(parent.id, {
+              subtasks: (parent.subtasks || []).map((st) =>
+                st.id === target.linkedSubtaskId
+                  ? { ...st, completed: true, scheduledTaskId: undefined }
+                  : st,
+              ),
+            });
+            useCheckInsStore.getState().recordMeaningfulProgress(parent.logicalTaskId || parent.id);
+          }
+          useCheckInsStore.getState().unregisterLinkedStep(id);
+        } else if (target && (elapsedMinutes === undefined || elapsedMinutes > 0)) {
+          useCheckInsStore.getState().recordMeaningfulProgress(target.logicalTaskId || target.id);
+        }
         const state = get();
         const today = todayInApp();
         const todayTasks = state.tasks.filter((t) => t.date === today && !t.archivedAt);
@@ -797,11 +922,33 @@ export const useTaskStore = create<TaskState>()(
         }
       },
       uncompleteTask: (id) => {
+        const target = get().tasks.find((t) => t.id === id);
         set((s) => ({
           tasks: s.tasks.map((t) =>
-            t.id === id ? { ...t, completed: false, archivedAt: null, archiveReason: null } : t
+            t.id === id
+              ? {
+                  ...t,
+                  completed: false,
+                  archivedAt: null,
+                  archiveReason: null,
+                  ...(!t.groupId && t.preferredDuration !== undefined
+                    ? { duration: t.preferredDuration, preferredDuration: undefined }
+                    : {}),
+                }
+              : t
           ),
         }));
+        if (target?.linkedParentLibraryId && target.linkedSubtaskId) {
+          const libStore = useLibraryStore.getState();
+          const parent = libStore.items.find((i) => i.id === target.linkedParentLibraryId);
+          if (parent) {
+            libStore.updateItem(parent.id, {
+              subtasks: (parent.subtasks || []).map((st) =>
+                st.id === target.linkedSubtaskId ? { ...st, completed: false } : st,
+              ),
+            });
+          }
+        }
         logAudit({ action: 'task.uncompleted', objectType: 'task', objectId: id });
       },
 
@@ -828,7 +975,14 @@ export const useTaskStore = create<TaskState>()(
         const now = new Date().toISOString();
         set((s) => ({
           tasks: s.tasks.map((t) =>
-            t.id === id ? { ...t, archivedAt: now, archiveReason: reason, completed: reason === 'completed' ? true : t.completed } : t
+            t.id === id
+              ? {
+                  ...t,
+                  archivedAt: now,
+                  archiveReason: reason,
+                  completed: reason === 'completed' ? true : reason === 'archived' ? false : t.completed,
+                }
+              : t
           ),
           editingTaskId: s.editingTaskId === id ? null : s.editingTaskId,
         }));
@@ -838,6 +992,30 @@ export const useTaskStore = create<TaskState>()(
 
       restoreTask: (id) =>
       {
+        const target = get().tasks.find((t) => t.id === id);
+        if (target?.archiveReason === 'archived') {
+          const today = todayInApp();
+          const inPast = !target.date || target.date < today;
+          const occupied = Boolean(
+            target.time &&
+            wouldOverlap(
+              timeToMinutes(target.time),
+              target.duration ?? 30,
+              getOccupiedSlots(get().tasks, target.date, target.id, get().routinesEnabled),
+            ),
+          );
+          if (inPast || occupied) {
+            useLibraryStore.getState().addFromSchedule(
+              libraryFieldsFromTask(target),
+              target.duration ?? 30,
+            );
+            set((s) => ({
+              tasks: s.tasks.map((t) => (t.id === id ? { ...t, archiveReason: 'deleted' as const } : t)),
+            }));
+            logAudit({ action: 'task.restored', objectType: 'task', objectId: id });
+            return;
+          }
+        }
         set((s) => ({
           tasks: s.tasks.map((t) =>
             t.id === id ? { ...t, archivedAt: undefined, archiveReason: undefined, completed: false, inWaitingRoom: false } : t
@@ -894,9 +1072,9 @@ export const useTaskStore = create<TaskState>()(
       canMoveTask: (id, newDate, newTime) => {
         const task = get().tasks.find((t) => t.id === id);
         if (!task) return { allowed: false, reason: 'Task not found' };
-        const mobilityMode = useTimezoneStore.getState().mobilityMode;
-        // Disabled mode: free movement, no constraint prompts.
-        if (mobilityMode === 'disabled') {
+        const { mobilityMode, checkInsRollout } = useTimezoneStore.getState();
+        // Check-ins mode & disabled mobility mode allow free movement without constraint prompts.
+        if (checkInsRollout || mobilityMode === 'disabled') {
           return { allowed: true };
         }
         const today = todayInApp();
@@ -938,15 +1116,18 @@ export const useTaskStore = create<TaskState>()(
         return { allowed: true };
       },
 
-      moveTask: (id, newDate, newTime, duration) => {
+      moveTask: (id, newDate, newTime, duration, options) => {
         if (!get().tasks.some(t => t.id === id)) return { blocked: false };
         if (!get().canMoveTask(id, newDate, newTime).allowed) return { blocked: true };
-        return get().forceMoveTask(id, newDate, newTime, duration);
+        return get().forceMoveTask(id, newDate, newTime, duration, options);
       },
 
-      forceMoveTask: (id, newDate, newTime, duration) => {
+      forceMoveTask: (id, newDate, newTime, duration, options) => {
         const task = get().tasks.find((t) => t.id === id);
         if (!task) return { blocked: false };
+        const prevDate = task.date;
+        const prevTime = task.time;
+        const wasInWaitingRoom = Boolean(task.inWaitingRoom);
 
         // Resolve overlap at destination, but don't enforce priority constraints.
         let finalTime = newTime ?? task.time;
@@ -958,9 +1139,9 @@ export const useTaskStore = create<TaskState>()(
         }
 
         const delayed = newDate > task.date;
-        const mobilityMode = useTimezoneStore.getState().mobilityMode;
-        // Only postponing to a later day counts as a push, including after reflection.
-        const newPriority = (delayed && mobilityMode !== 'disabled')
+        const { mobilityMode, checkInsRollout } = useTimezoneStore.getState();
+        // Legacy flow escalates priority on later-day push; Check-ins flow never mutates priority.
+        const newPriority = (!checkInsRollout && delayed && mobilityMode !== 'disabled')
           ? Math.min(3, task.priority + 1) as Priority
           : task.priority;
         const targetIds = getLinkedScheduleTargetIds(get().tasks, task);
@@ -993,12 +1174,73 @@ export const useTaskStore = create<TaskState>()(
           void cancelNotificationsForTask(tid);
           cancelWebNotificationsForTask(tid);
         });
+        if (task.type === 'group') {
+          get().rebalanceGroupChildren(task.id);
+        }
+        if (checkInsRollout && !options?.skipCheckIn) {
+          const committedTask = get().tasks.find((t) => t.id === id);
+          const actionId = options?.actionId ?? `move:${id}:${newDate}:${finalTime ?? ''}:${crypto.randomUUID()}`;
+          useCheckInsStore.getState().recordCommittedMove(
+            {
+              actionId,
+              ownerId: 'local',
+              taskId: id,
+              logicalTaskId: committedTask?.logicalTaskId || id,
+              fromDate: prevDate,
+              fromTime: prevTime,
+              toDate: newDate,
+              toTime: finalTime,
+              duration: committedTask?.duration ?? duration ?? 30,
+              source: options?.source ?? 'timeline-drag',
+              revision: 0,
+              isPlacementFromInventory: Boolean(options?.isPlacementFromInventory || wasInWaitingRoom),
+              isDuplicate: false,
+              isUndoOrSync: false,
+            },
+            committedTask,
+          );
+        }
         return { blocked: false };
       },
 
       resizeTask: (id, newTime, newDuration) => {
         const task = get().tasks.find((t) => t.id === id);
         if (!task) return;
+
+        if (task.groupId) {
+          const parentGroup = get().tasks.find((t) => t.id === task.groupId && t.type === 'group');
+          if (parentGroup) {
+            const clampedDur = Math.max(MIN_CHILD_DURATION, newDuration);
+            const groupChildren = get().getGroupChildren(parentGroup.id);
+            const nextPreferredById = new Map<string, number>();
+            for (const c of groupChildren) {
+              nextPreferredById.set(c.id, c.id === id ? clampedDur : Math.max(MIN_CHILD_DURATION, c.duration ?? c.preferredDuration ?? 15));
+            }
+            const needed = Array.from(nextPreferredById.values()).reduce((a, b) => a + b, 0);
+            const nonMembers = get().tasks.filter((t) => t.id !== parentGroup.id && t.groupId !== parentGroup.id);
+            const slots = getOccupiedSlots(nonMembers, parentGroup.date, undefined, get().routinesEnabled);
+            const isFirstChild = groupChildren[0]?.id === id;
+            const desiredGroupStart = isFirstChild && task.time && newTime !== task.time
+              ? timeToMinutes(newTime)
+              : timeToMinutes(parentGroup.time ?? newTime);
+            const nextGroupDur = Math.max(parentGroup.duration ?? 30, needed);
+            const groupCanGrow = !wouldOverlap(desiredGroupStart, nextGroupDur, slots);
+
+            set((s) => ({
+              tasks: s.tasks.map((t) => {
+                if (t.id === parentGroup.id && groupCanGrow) {
+                  return { ...t, time: minutesToTime(desiredGroupStart), duration: nextGroupDur };
+                }
+                if (nextPreferredById.has(t.id)) {
+                  return { ...t, preferredDuration: nextPreferredById.get(t.id)! };
+                }
+                return t;
+              }),
+            }));
+            get().rebalanceGroupChildren(parentGroup.id);
+            return;
+          }
+        }
 
         const targetIds = getLinkedScheduleTargetIds(get().tasks, task);
 
@@ -1024,13 +1266,10 @@ export const useTaskStore = create<TaskState>()(
       reorderTask: (id, newTime, duration) => {
         const task = get().tasks.find((t) => t.id === id);
         if (!task) return;
-        const mobilityMode = useTimezoneStore.getState().mobilityMode;
-        // LOCK same-day reorder → route through Reflection prompt
-        // (only when mobility mode enforces constraints; Disabled mode skips the prompt).
-        // Moving the task EARLIER in the day is never considered a delay, so
-        // it shouldn't surface the locked prompt either.
+        const { mobilityMode, checkInsRollout } = useTimezoneStore.getState();
+        // LOCK same-day reorder → route through Reflection prompt in legacy mobility mode only.
         const isEarlierSameDay = !!task.time && newTime < task.time;
-        if (task.priority >= 3 && mobilityMode !== 'disabled' && !isEarlierSameDay) {
+        if (!checkInsRollout && task.priority >= 3 && mobilityMode !== 'disabled' && !isEarlierSameDay) {
           import('@/store/reflectionStore').then(({ requestPendingMove }) => {
             requestPendingMove({
               taskId: id,
@@ -1058,6 +1297,16 @@ export const useTaskStore = create<TaskState>()(
           void cancelNotificationsForTask(taskId);
         cancelWebNotificationsForTask(taskId);
         });
+        if (task.type === 'group') {
+          get().rebalanceGroupChildren(task.id);
+        }
+        if (checkInsRollout) {
+          // Close any open prompt for this task if user moved/reordered it again cleanly.
+          const active = useCheckInsStore.getState().activePrompt;
+          if (active?.taskId === id) {
+            useCheckInsStore.getState().closeActivePrompt('drag-replaced');
+          }
+        }
       },
 
       skipFocusTask: () => {
@@ -1098,7 +1347,7 @@ export const useTaskStore = create<TaskState>()(
 
       getDailyStats: () => {
         const today = todayInApp();
-        const todayTasks = get().tasks.filter((t) => t.date === today && t.archiveReason !== 'deleted');
+        const todayTasks = get().tasks.filter((t) => t.date === today && t.archiveReason !== 'deleted' && t.archiveReason !== 'archived');
         return {
           completed: todayTasks.filter((t) => t.completed).length,
           total: todayTasks.length,
@@ -1410,6 +1659,79 @@ export const useTaskStore = create<TaskState>()(
         return groupId;
       },
 
+      createGroupFromTasks: (taskIds, name) => {
+        const wanted = new Set(taskIds);
+        const state = get();
+        const eligible = state.tasks
+          .filter(
+            (t) =>
+              wanted.has(t.id) &&
+              !t.archivedAt &&
+              t.type !== 'group' &&
+              !t.groupId &&
+              !!t.time &&
+              !isTaskStillRecurring(t),
+          )
+          .sort((a, b) => timeToMinutes(a.time!) - timeToMinutes(b.time!));
+        if (eligible.length < 2) return null;
+
+        const targetDate = eligible[0].date;
+        const targets = eligible.filter((t) => t.date === targetDate);
+        if (targets.length < 2) return null;
+
+        const memberIds = new Set(targets.map((t) => t.id));
+        const desiredStart = timeToMinutes(targets[0].time!);
+        const childDurations = targets.map((t) => Math.max(MIN_CHILD_DURATION, t.duration || 15));
+        const totalDuration = childDurations.reduce((sum, d) => sum + d, 0);
+        const nonMemberTasks = state.tasks.filter((t) => !memberIds.has(t.id));
+        const slots = getOccupiedSlots(nonMemberTasks, targetDate, undefined, state.routinesEnabled);
+        const { startMin: resolvedStart, blocked } = findValidPosition(desiredStart, totalDuration, slots);
+        if (blocked) {
+          toast.error('Not enough contiguous space to group those tasks');
+          return null;
+        }
+
+        const groupId = generateId();
+        const now = new Date().toISOString();
+        const groupTask: Task = {
+          id: groupId,
+          title: name.trim() || 'Group',
+          type: 'group',
+          priority: Math.max(...targets.map((t) => t.priority ?? 0)) as Task['priority'],
+          originalPriority: Math.max(...targets.map((t) => t.originalPriority ?? t.priority ?? 0)) as Task['priority'],
+          date: targetDate,
+          time: minutesToTime(resolvedStart),
+          duration: totalDuration,
+          completed: targets.every((t) => t.completed),
+          createdAt: now,
+          moveCount: 0,
+        };
+
+        const patchById = new Map<string, Partial<Task>>();
+        let cursor = resolvedStart;
+        targets.forEach((t, idx) => {
+          const childDur = childDurations[idx];
+          patchById.set(t.id, {
+            groupId,
+            groupOrder: idx,
+            preferredDuration: childDur,
+            date: targetDate,
+            time: minutesToTime(cursor),
+            duration: childDur,
+          });
+          cursor += childDur;
+        });
+
+        set((s) => ({
+          tasks: [
+            ...s.tasks.map((t) => (patchById.has(t.id) ? { ...t, ...patchById.get(t.id)! } : t)),
+            groupTask,
+          ],
+        }));
+
+        return groupId;
+      },
+
       createEmptyGroup: ({ name, date, time, duration }) => {
         const groupId = generateId();
         const groupTask: Task = {
@@ -1481,6 +1803,56 @@ export const useTaskStore = create<TaskState>()(
         }));
         get().rebalanceGroupChildren(groupId);
         return true;
+      },
+
+      bundleTaskIntoGroup: (taskId, groupId) => {
+        const state = get();
+        const task = state.tasks.find((t) => t.id === taskId);
+        const group = state.tasks.find((t) => t.id === groupId);
+        if (!task || !group || group.type !== 'group' || task.type === 'group') return false;
+        if (isTaskStillRecurring(task)) {
+          toast.error('Repeating tasks can\u2019t be added to a Group.');
+          return false;
+        }
+        if (task.groupId === groupId) return true;
+
+        const existingChildren = state.tasks.filter(
+          (t) => t.groupId === groupId && !t.archivedAt && t.id !== taskId,
+        );
+        const childDur = Math.max(MIN_CHILD_DURATION, task.preferredDuration ?? task.duration ?? 15);
+        const existingSum = existingChildren.reduce(
+          (sum, c) => sum + Math.max(MIN_CHILD_DURATION, c.duration || 15),
+          0,
+        );
+        const neededDuration = Math.max(group.duration ?? 30, existingSum + childDur);
+        const groupStartMin = timeToMinutes(group.time ?? '09:00');
+        const otherTasks = state.tasks.filter((t) => t.id !== taskId && t.id !== groupId && t.groupId !== groupId);
+        const slots = getOccupiedSlots(otherTasks, group.date, undefined, state.routinesEnabled);
+
+        if (!wouldOverlap(groupStartMin, neededDuration, slots)) {
+          set((s) => ({
+            tasks: s.tasks.map((t) =>
+              t.id === groupId
+                ? { ...t, duration: neededDuration, completed: false }
+                : t,
+            ),
+          }));
+          return get().addTaskToGroup(taskId, groupId);
+        }
+
+        const { startMin: shiftedStart, blocked } = findValidPosition(groupStartMin, neededDuration, slots);
+        if (!blocked) {
+          set((s) => ({
+            tasks: s.tasks.map((t) =>
+              t.id === groupId
+                ? { ...t, time: minutesToTime(shiftedStart), duration: neededDuration, completed: false }
+                : t,
+            ),
+          }));
+          return get().addTaskToGroup(taskId, groupId);
+        }
+
+        return get().addTaskToGroup(taskId, groupId);
       },
 
       removeTaskFromGroup: (taskId, dropDate, dropTime) => {
@@ -1589,6 +1961,86 @@ export const useTaskStore = create<TaskState>()(
             };
           }),
         }));
+      },
+
+      adjustChildAllocation: (childId, deltaMinutes) => {
+        const state = get();
+        const child = state.tasks.find((t) => t.id === childId);
+        if (!child?.groupId) return;
+        const group = state.tasks.find((t) => t.id === child.groupId && t.type === 'group');
+        if (!group) return;
+
+        const children = state.getGroupChildren(group.id);
+        const idx = children.findIndex((c) => c.id === childId);
+        if (idx === -1) return;
+
+        const durs = children.map((c) => Math.max(MIN_CHILD_DURATION, c.duration ?? c.preferredDuration ?? 15));
+        const nextDurs = [...durs];
+        const nextTargetDur = Math.max(MIN_CHILD_DURATION, durs[idx] + deltaMinutes);
+        const actualDelta = nextTargetDur - durs[idx];
+        if (actualDelta === 0) return;
+
+        nextDurs[idx] = nextTargetDur;
+        const groupDuration = group.duration ?? 30;
+        const usedSum = durs.reduce((a, b) => a + b, 0);
+
+        if (actualDelta > 0) {
+          const slack = Math.max(0, groupDuration - usedSum);
+          let needToBorrow = Math.max(0, actualDelta - slack);
+          while (needToBorrow >= 5) {
+            const donors = children
+              .map((_, j) => j)
+              .filter((j) => j !== idx && nextDurs[j] - 5 >= MIN_CHILD_DURATION)
+              .sort((a, b) => {
+                const da = (a - idx + children.length) % children.length;
+                const db = (b - idx + children.length) % children.length;
+                return nextDurs[b] !== nextDurs[a] ? nextDurs[b] - nextDurs[a] : da - db;
+              });
+            if (donors.length === 0) break;
+            const take = Math.min(5, needToBorrow);
+            nextDurs[donors[0]] -= take;
+            needToBorrow -= take;
+          }
+          if (needToBorrow > 0 && group.time) {
+            const expandedDur = groupDuration + needToBorrow;
+            const nonMembers = state.tasks.filter((t) => t.id !== group.id && t.groupId !== group.id);
+            const slots = getOccupiedSlots(nonMembers, group.date, undefined, state.routinesEnabled);
+            if (!wouldOverlap(timeToMinutes(group.time), expandedDur, slots)) {
+              set((s) => ({
+                tasks: s.tasks.map((t) => (t.id === group.id ? { ...t, duration: expandedDur } : t)),
+              }));
+            }
+          }
+        }
+
+        const orderAndPref = new Map(children.map((c, i) => [c.id, { groupOrder: i, preferredDuration: nextDurs[i] }]));
+        set((s) => ({
+          tasks: s.tasks.map((t) => (orderAndPref.has(t.id) ? { ...t, ...orderAndPref.get(t.id)! } : t)),
+        }));
+        get().rebalanceGroupChildren(group.id);
+      },
+
+      reorderGroupChild: (childId, targetIndex) => {
+        const state = get();
+        const child = state.tasks.find((t) => t.id === childId);
+        if (!child?.groupId) return;
+        const groupId = child.groupId;
+        const children = state.getGroupChildren(groupId);
+        const fromIdx = children.findIndex((c) => c.id === childId);
+        if (fromIdx === -1) return;
+
+        const clampedIdx = Math.max(0, Math.min(children.length - 1, targetIndex));
+        if (fromIdx === clampedIdx) return;
+
+        const reordered = [...children];
+        const [moved] = reordered.splice(fromIdx, 1);
+        reordered.splice(clampedIdx, 0, moved);
+        const orderById = new Map(reordered.map((c, i) => [c.id, i]));
+
+        set((s) => ({
+          tasks: s.tasks.map((t) => (orderById.has(t.id) ? { ...t, groupOrder: orderById.get(t.id)! } : t)),
+        }));
+        get().rebalanceGroupChildren(groupId);
       },
 
       completeGroup: (groupId) => {

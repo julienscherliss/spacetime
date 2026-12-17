@@ -10,6 +10,7 @@ export interface Subtask {
   id: string;
   title: string;
   completed: boolean;
+  scheduledTaskId?: string;
 }
 
 interface SubtaskListProps {

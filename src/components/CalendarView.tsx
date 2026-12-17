@@ -8,6 +8,7 @@ import { formatMinutes } from '@/lib/analytics';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { getLocalDateKeyFromIso } from '@/utils/taskVisibility';
 import { useCurrentTime, formatTime12h } from '@/hooks/useCurrentTime';
+import { useTrackpadSwipe } from '@/hooks/useTrackpadSwipe';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 
 
@@ -20,22 +21,94 @@ export function CalendarView() {
   const isMobile = useIsMobile();
   const { dateStr: today } = useCurrentTime();
   const [currentMonth, setCurrentMonth] = useState(() => new Date(today + 'T12:00:00'));
-  const [selectedDate, setSelectedDate] = useState<string | null>(() => today);
+  const [lockedDate, setLockedDate] = useState<string | null>(null);
+  const [hoveredDate, setHoveredDate] = useState<string | null>(null);
+  const [showDefaultToday, setShowTodayFallback] = useState(true);
+  const selectedDate = lockedDate ?? hoveredDate ?? (showDefaultToday ? today : null);
 
-  // Swipe state
+  // Clicking outside a day cell or the locked agenda unlocks the pinned day.
+  useEffect(() => {
+    if (!lockedDate) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('.paper-month-day, .paper-month-agenda')) return;
+      setLockedDate(null);
+    };
+    document.addEventListener('click', handlePointerDown);
+    return () => document.removeEventListener('click', handlePointerDown);
+  }, [lockedDate]);
+
+  // Swipe state & month navigation
   const containerRef = useRef<HTMLDivElement>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const swipeOffsetRef = useRef(0);
   const [swipeOffset, setSwipeOffset] = useState(0);
   const [swiping, setSwiping] = useState(false);
   const swipeAxisRef = useRef<'horizontal' | 'vertical' | null>(null);
+  const suppressClickRef = useRef(false);
+  const suppressClickTimerRef = useRef<number | null>(null);
+  const slideDirRef = useRef<-1 | 0 | 1>(0);
+
+  const stepMonth = useCallback((delta: number) => {
+    slideDirRef.current = delta > 0 ? 1 : -1;
+    setCurrentMonth((m) => new Date(m.getFullYear(), m.getMonth() + delta, 1));
+  }, []);
+
+  // Prevent browser back/forward history swipe while Month view handles horizontal trackpad swipes
+  useEffect(() => {
+    const html = document.documentElement;
+    const prevOverscrollX = html.style.overscrollBehaviorX;
+    html.style.overscrollBehaviorX = 'none';
+    return () => {
+      html.style.overscrollBehaviorX = prevOverscrollX;
+    };
+  }, []);
+
+  // Trackpad two-finger horizontal swipe for month navigation
+  useTrackpadSwipe({
+    direction: 'horizontal',
+    containerRef,
+    threshold: 160,
+    cooldown: 500,
+    canTrigger: useCallback((_dir: 'positive' | 'negative', e: WheelEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[role="dialog"], [data-radix-popper-content-wrapper]')) return false;
+      if (useCarryStore.getState().carried) return false;
+      return true;
+    }, []),
+    onSwipePositive: useCallback(() => stepMonth(-1), [stepMonth]),
+    onSwipeNegative: useCallback(() => stepMonth(1), [stepMonth]),
+  });
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
+    const resetTouchSwipe = () => {
+      setSwipeOffset(0);
+      setSwiping(false);
+      swipeOffsetRef.current = 0;
+      touchStartRef.current = null;
+      swipeAxisRef.current = null;
+      if (suppressClickRef.current) {
+        if (suppressClickTimerRef.current != null) window.clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = window.setTimeout(() => {
+          suppressClickRef.current = false;
+          suppressClickTimerRef.current = null;
+        }, 80);
+      }
+    };
+
     const onTouchStart = (e: TouchEvent) => {
-      if (e.touches.length !== 1) return;
+      if (e.touches.length !== 1 || useCarryStore.getState().carried) {
+        touchStartRef.current = null;
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[role="dialog"], .paper-list-row, input, textarea, select, [data-touch-ignore]')) {
+        touchStartRef.current = null;
+        return;
+      }
       touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
       swipeAxisRef.current = null;
       swipeOffsetRef.current = 0;
@@ -50,59 +123,37 @@ export function CalendarView() {
       }
       if (swipeAxisRef.current === 'horizontal' && Math.abs(dx) > 10) {
         e.preventDefault();
+        suppressClickRef.current = true;
         setSwiping(true);
         swipeOffsetRef.current = dx;
         setSwipeOffset(dx);
       }
-      if (swipeAxisRef.current === 'vertical' && Math.abs(dy) > 10) {
-        e.preventDefault();
-        setSwiping(true);
-        swipeOffsetRef.current = dy;
-        setSwipeOffset(dy);
-      }
     };
 
-    const onTouchEnd = (e: TouchEvent) => {
+    const onTouchEnd = () => {
       if (!touchStartRef.current) return;
       const dx = swipeOffsetRef.current;
 
       if (swipeAxisRef.current === 'horizontal' && Math.abs(dx) > 60) {
         // Swipe right → previous month, swipe left → next month
-        if (dx > 0) {
-          setCurrentMonth(m => new Date(m.getFullYear(), m.getMonth() - 1));
-        } else {
-          setCurrentMonth(m => new Date(m.getFullYear(), m.getMonth() + 1));
-        }
+        stepMonth(dx > 0 ? -1 : 1);
       }
 
-      if (swipeAxisRef.current === 'vertical') {
-        const dy = e.changedTouches[0].clientY - touchStartRef.current.y;
-        if (Math.abs(dy) > 60) {
-          // Swipe up → next month, swipe down → previous month
-          if (dy < 0) {
-            setCurrentMonth(m => new Date(m.getFullYear(), m.getMonth() + 1));
-          } else {
-            setCurrentMonth(m => new Date(m.getFullYear(), m.getMonth() - 1));
-          }
-        }
-      }
-
-      setSwipeOffset(0);
-      setSwiping(false);
-      swipeOffsetRef.current = 0;
-      touchStartRef.current = null;
-      swipeAxisRef.current = null;
+      resetTouchSwipe();
     };
 
     el.addEventListener('touchstart', onTouchStart, { passive: true });
     el.addEventListener('touchmove', onTouchMove, { passive: false });
     el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', resetTouchSwipe, { passive: true });
     return () => {
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', resetTouchSwipe);
+      if (suppressClickTimerRef.current != null) window.clearTimeout(suppressClickTimerRef.current);
     };
-  }, []);
+  }, [stepMonth]);
 
   const calendarData = useMemo(() => {
     const year = currentMonth.getFullYear();
@@ -205,12 +256,14 @@ export function CalendarView() {
   };
 
 
+  const monthKey = `${currentMonth.getFullYear()}-${currentMonth.getMonth()}`;
+
   return (
     <div
       ref={containerRef}
-      className={`paper-month mx-auto px-3 sm:px-4 py-4 ${isMobile ? 'min-h-[calc(100vh-8rem)]' : ''}`}
+      className={`paper-month overscroll-x-none mx-auto px-3 sm:px-4 py-4 ${isMobile ? 'min-h-[calc(100vh-8rem)]' : ''}`}
     >
-      <div className="paper-month-cal">
+      <div className="paper-month-cal overflow-x-clip">
       {/* Header */}
       <div className="paper-list-head flex items-center justify-between mb-4">
         <h2 className="paper-list-range">
@@ -218,18 +271,18 @@ export function CalendarView() {
         </h2>
         <div className="paper-list-nav flex items-center">
           <button
-            onClick={() => setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 1))}
+            onClick={() => stepMonth(-1)}
             aria-label="Previous month"
           >
             <ChevronLeft size={14} strokeWidth={1.5} />
           </button>
           <button
-            onClick={() => { setCurrentMonth(new Date()); setSelectedDate(today); }}
+            onClick={() => { slideDirRef.current = 0; setCurrentMonth(new Date(today + 'T12:00:00')); setLockedDate(null); setShowTodayFallback(true); }}
           >
             Today
           </button>
           <button
-            onClick={() => setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1))}
+            onClick={() => stepMonth(1)}
             aria-label="Next month"
           >
             <ChevronRight size={14} strokeWidth={1.5} />
@@ -247,29 +300,44 @@ export function CalendarView() {
       </div>
 
       {/* Calendar grid */}
-      <div className="paper-month-grid grid grid-cols-7">
+      <motion.div
+        key={monthKey}
+        initial={slideDirRef.current === 0 ? false : { opacity: 0.65, x: slideDirRef.current * 24 }}
+        animate={{ opacity: 1, x: swiping ? swipeOffset * 0.25 : 0 }}
+        transition={swiping ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+        className="paper-month-grid grid grid-cols-7 touch-pan-y"
+        onMouseLeave={() => setHoveredDate(null)}
+      >
         {calendarData.map((day, i) => {
           const count = taskCountByDate[day.date] || 0;
           const isToday = day.date === today;
-          const isSelected = day.date === selectedDate;
+          const isLocked = day.date === lockedDate;
 
           return (
             <button
               key={i}
+              onMouseEnter={() => {
+                setHoveredDate(day.date);
+                setShowTodayFallback(true);
+              }}
+              onFocus={() => setHoveredDate(day.date)}
+              onBlur={() => setHoveredDate(prev => (prev === day.date ? null : prev))}
               onClick={() => {
-                if (isSelected) {
-                  // Second tap on selected date → navigate to day view
+                if (suppressClickRef.current) return;
+                if (isLocked) {
+                  // Second tap on locked date → navigate to day view
                   setNavigateToDate(day.date);
                   setViewMode('day');
-                  setSelectedDate(null);
+                  setLockedDate(null);
                 } else {
-                  setSelectedDate(day.date);
+                  setLockedDate(day.date);
+                  setShowTodayFallback(true);
                 }
               }}
               className="paper-month-day"
               data-outside={!day.inMonth || undefined}
               aria-current={isToday ? 'date' : undefined}
-              aria-pressed={isSelected}
+              aria-pressed={isLocked}
               aria-label={`${new Date(day.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}${count ? `, ${count} task${count === 1 ? '' : 's'}` : ''}`}
             >
               <span className="paper-month-num">{day.day}</span>
@@ -277,7 +345,7 @@ export function CalendarView() {
             </button>
           );
         })}
-      </div>
+      </motion.div>
 
       </div>
 
@@ -291,6 +359,7 @@ export function CalendarView() {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.15 }}
             className="paper-month-agenda"
+            data-locked={lockedDate ? 'true' : undefined}
           >
             <div>
               <div className="paper-month-agenda-head">
@@ -298,7 +367,14 @@ export function CalendarView() {
                   <span>{new Date(selectedDate + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long' })}</span>
                   {new Date(selectedDate + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}
                 </h3>
-                <button onClick={() => setSelectedDate(null)} className="paper-month-close" aria-label="Close day">
+                <button
+                  onClick={() => {
+                    if (lockedDate) setLockedDate(null);
+                    else setShowTodayFallback(false);
+                  }}
+                  className="paper-month-close"
+                  aria-label={lockedDate ? 'Unlock day' : 'Close day'}
+                >
                   <X size={16} strokeWidth={1.5} />
                 </button>
               </div>

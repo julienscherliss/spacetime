@@ -6,7 +6,8 @@ import { addMonths, format, parseISO, startOfMonth, startOfWeek, subDays, subWee
 import { useTaskStore, type Task } from '@/store/taskStore';
 import { useLibraryStore, type LibraryTask } from '@/store/libraryStore';
 import { useBillingStore } from '@/store/billingStore';
-import { formatCurrency } from '@/lib/billingFormat';
+import { formatMinor, totalsByCurrency } from '@/lib/billing';
+import { useBillingOverview } from '@/hooks/useBillingData';
 import { formatMinutes, tagMatches } from '@/lib/analytics';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { TaskHistory, clockLabel, type HistoryEntry } from '@/components/history/TaskHistory';
@@ -20,7 +21,7 @@ import { formatRange } from '@/components/analytics/insightsPeriod';
  * narrows by tag and dates, and Insights can open it already narrowed.
  */
 
-type View = 'completed' | 'all' | 'deleted' | 'tags';
+type View = 'completed' | 'all' | 'archived' | 'deleted' | 'tags';
 
 export interface ArchiveFocus {
   tag?: string;
@@ -48,7 +49,7 @@ interface Row {
   date?: string;
   subtasks: { title: string; completed?: boolean }[];
   archivedAt: string;
-  reason: 'completed' | 'deleted';
+  reason: 'completed' | 'deleted' | 'archived';
 }
 
 const localDay = (iso: string) => format(new Date(iso), 'yyyy-MM-dd');
@@ -58,7 +59,7 @@ function fromTask(t: Task): Row {
     id: t.id, source: 'task', title: t.title, description: t.description || '', category: t.category || '',
     duration: t.duration, time: t.time, date: t.date,
     subtasks: (t.subtasks || []).map(s => ({ title: s.title, completed: s.completed })),
-    archivedAt: t.archivedAt!, reason: t.archiveReason === 'deleted' ? 'deleted' : 'completed',
+    archivedAt: t.archivedAt!, reason: t.archiveReason === 'deleted' ? 'deleted' : t.archiveReason === 'archived' ? 'archived' : 'completed',
   };
 }
 
@@ -138,6 +139,7 @@ export function ArchivePanel({ open, onClose, focus }: ArchivePanelProps) {
     const needle = query.trim().toLowerCase();
     return rows.filter(r => {
       if (view === 'completed' && r.reason !== 'completed') return false;
+      if (view === 'archived' && r.reason !== 'archived') return false;
       if (view === 'deleted' && r.reason !== 'deleted') return false;
       if (tag !== null && !tagMatches(r.category || undefined, tag)) return false;
       if (range) {
@@ -156,40 +158,34 @@ export function ArchivePanel({ open, onClose, focus }: ArchivePanelProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, view, tag, range, query, categories]);
 
-  // Billing, when the view is narrowed to one billable tag (rolls up subtags).
+  // Billing, when the view is narrowed to one tag: its projects (and their
+  // subtags), from the shared calculation. Only exact task claims mark a task
+  // as invoiced; older tag-level invoices never guess which tasks they covered.
+  const { projects: billingProjects } = useBillingOverview();
   const billing = useMemo(() => {
     if (!tag) return null;
-    const settings = billingSettings.find(s => s.billable && (s.tagValue === tag || s.tagValue.startsWith(tag + '/')));
-    if (!settings) return null;
     const inTag = (value?: string | null) => !!value && (value === tag || value.startsWith(tag + '/'));
-    let invoicedHours = 0;
-    let billed = 0;
-    billingInvoices.forEach(inv => inv.items.forEach(it => {
-      if (inTag(it.tagValue)) { invoicedHours += it.hours; billed += it.amount; }
-    }));
-    const completed = tasks.filter(t => t.archivedAt && t.archiveReason === 'completed' && inTag(t.category))
-      .sort((a, b) => a.archivedAt!.localeCompare(b.archivedAt!));
-    const ids = new Set<string>();
-    let remaining = invoicedHours;
-    let completedHours = 0;
-    for (const t of completed) {
-      const h = (t.duration || 0) / 60;
-      completedHours += h;
-      if (remaining > 0.0001) { ids.add(t.id); remaining -= h; }
-    }
-    const unbilledHours = Math.max(0, completedHours - invoicedHours);
-    const unbilled = settings.rateType === 'hourly' ? unbilledHours * (settings.hourlyRate || 0) : 0;
-    return { ids, billed, unbilled, currency: settings.currency || 'USD' };
-  }, [tag, billingSettings, billingInvoices, tasks]);
+    const projects = billingProjects.filter(p => inTag(p.tag));
+    if (projects.length === 0) return null;
+    const billed = totalsByCurrency(billingInvoices.filter(inv => inv.status !== 'void' && inv.status !== 'draft')
+      .flatMap(inv => inv.items.filter(it => inTag(it.tagValue)).map(it => ({ currency: inv.currency, amountMinor: Math.round(it.amount * 100) }))));
+    const ready = totalsByCurrency(projects.map(p => ({ currency: p.currency, amountMinor: p.amountMinor }))).filter(t => t.amountMinor > 0);
+    const ids = new Set(billingInvoices.filter(inv => inv.status !== 'void' && inv.status !== 'draft')
+      .flatMap(inv => inv.allocations ?? []).map(a => a.taskId));
+    return { ids, billed, ready };
+  }, [tag, billingProjects, billingInvoices]);
+
 
   const entries: HistoryEntry[] = useMemo(() => filtered.map(r => {
     const when = new Date(r.archivedAt);
     const notes: string[] = [];
     if (r.source === 'library') notes.push('from Library');
     if (view === 'all' && r.reason === 'deleted') notes.push('deleted');
+    if (view === 'all' && r.reason === 'archived') notes.push('archived');
     if (billing?.ids.has(r.id)) notes.push('invoiced');
     const scheduled = r.date ? `scheduled ${format(parseISO(r.date), 'EEE, MMM d')}${r.time ? ` at ${clockLabel(r.time)}` : ''}` : '';
-    const stamp = `${r.reason === 'deleted' ? 'Deleted' : 'Completed'} ${format(when, 'EEE, MMM d')} at ${format(when, 'h:mm a').toLowerCase()}${scheduled && r.reason === 'deleted' ? `, ${scheduled}` : ''}.`;
+    const verb = r.reason === 'deleted' ? 'Deleted' : r.reason === 'archived' ? 'Archived' : 'Completed';
+    const stamp = `${verb} ${format(when, 'EEE, MMM d')} at ${format(when, 'h:mm a').toLowerCase()}${scheduled && r.reason !== 'completed' ? `, ${scheduled}` : ''}.`;
     return {
       id: r.id, title: r.title, status: r.reason,
       day: r.reason === 'completed' && r.date ? r.date : localDay(r.archivedAt),
@@ -224,11 +220,12 @@ export function ArchivePanel({ open, onClose, focus }: ArchivePanelProps) {
   ].filter(Boolean) as string[];
   const narrowed = activeParts.length > 0 || query.trim() !== '';
   const clear = () => { setTag(null); setRange(null); setQuery(''); };
-  // Scheduled work only, so the total matches Insights; Library estimates are not scheduled time.
-  const completedMinutes = filtered.reduce((s, r) => s + (r.reason === 'completed' && r.source === 'task' ? r.duration || 0 : 0), 0);
+  const completedMinutes = entries.reduce((total, entry) =>
+    total + (entry.status === 'completed' ? entry.duration ?? 0 : 0), 0);
 
   const views: { key: View; label: string }[] = [
     { key: 'completed', label: 'Completed' },
+    { key: 'archived', label: 'Archived' },
     { key: 'all', label: 'All' },
     { key: 'deleted', label: 'Deleted' },
     { key: 'tags', label: 'Tags' },
@@ -236,9 +233,11 @@ export function ArchivePanel({ open, onClose, focus }: ArchivePanelProps) {
 
   const empty = rows.length === 0
     ? <><p>Nothing archived yet</p><p>Completed tasks will appear here.</p></>
-    : view === 'deleted' && !narrowed
-      ? <><p>Nothing deleted</p><p>Deleted tasks stay here so you can restore them.</p></>
-      : <><p>Nothing matches</p><button type="button" onClick={clear}>Clear search and filters</button></>;
+    : view === 'archived' && !narrowed
+      ? <><p>Nothing set aside</p><p>Tasks set aside during check-ins appear here and can be restored anytime.</p></>
+      : view === 'deleted' && !narrowed
+        ? <><p>Nothing deleted</p><p>Deleted tasks stay here so you can restore them.</p></>
+        : <><p>Nothing matches</p><button type="button" onClick={clear}>Clear search and filters</button></>;
 
   return (
     <AnimatePresence>
@@ -312,14 +311,14 @@ export function ArchivePanel({ open, onClose, focus }: ArchivePanelProps) {
               <p className="paper-column-note">
                 {filtered.length} {filtered.length === 1 ? 'task' : 'tasks'}
                 {activeParts.length > 0 && <> · {activeParts.join(' · ')}</>}
-                {completedMinutes > 0 && <> · {formatMinutes(completedMinutes)} completed</>}
+                {completedMinutes > 0 && <> · {formatMinutes(completedMinutes)} estimated</>}
                 <button type="button" onClick={clear}>Clear</button>
               </p>
             )}
             {view !== 'tags' && billing && (
               <p className="paper-column-note">
-                {labelFor(tag!)}: {formatCurrency(billing.billed, billing.currency)} billed
-                {billing.unbilled > 0 && <> · {formatCurrency(billing.unbilled, billing.currency)} not yet invoiced</>}
+                {labelFor(tag!)}: {billing.billed.length ? billing.billed.map(t => formatMinor(t.amountMinor, t.currency)).join(' + ') : 'nothing'} billed
+                {billing.ready.length > 0 && <> · {billing.ready.map(t => formatMinor(t.amountMinor, t.currency)).join(' + ')} ready to invoice</>}
               </p>
             )}
 

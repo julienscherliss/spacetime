@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useTaskStore } from '@/store/taskStore';
 import { useTimezoneStore } from '@/store/timezoneStore';
-import { TimelineColumn, HOURS } from '@/components/TimelineColumn';
+import { TimelineColumn, HOURS, setEffectiveTimelineHours } from '@/components/TimelineColumn';
 import { TaskCluster } from '@/utils/taskClustering';
 import { shouldShowScheduledTask } from '@/utils/taskVisibility';
 
@@ -68,7 +68,10 @@ interface WeekGridProps {
   compact?: boolean;
   dayCount?: number;
   dayShift?: number;
+  startHour?: number;
+  endHour?: number;
   onZoomToCluster?: (cluster: TaskCluster, targetHourHeight: number, scrollToMin: number) => void;
+  onZoomToSlot?: (time: string, duration: number, targetScale?: number) => void;
 }
 
 export function WeekGrid({
@@ -81,12 +84,18 @@ export function WeekGrid({
   compact = false,
   dayCount = 7,
   dayShift = 0,
+  startHour,
+  endHour,
   onZoomToCluster,
+  onZoomToSlot,
 }: WeekGridProps) {
   const { tasks } = useTaskStore();
   // Subscribe so the grid re-renders when the configured day window changes.
   useTaskStore((s) => s.dayStartHour);
   useTaskStore((s) => s.dayEndHour);
+  if (startHour !== undefined && endHour !== undefined) {
+    setEffectiveTimelineHours(startHour, endHour);
+  }
   const weekDays = useWeekDays(weekOffset, today, dayCount, dayShift);
   const rangeLabel = label || formatWeekRange(weekDays);
 
@@ -128,7 +137,10 @@ export function WeekGrid({
                 isToday={day.isToday}
                 showTimeLabels={false}
                 hourHeight={hourHeight}
+                startHour={startHour}
+                endHour={endHour}
                 onZoomToCluster={onZoomToCluster}
+                onZoomToSlot={onZoomToSlot}
               />
             </div>
           );

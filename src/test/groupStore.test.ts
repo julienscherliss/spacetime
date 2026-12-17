@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTaskStore } from '@/store/taskStore';
 import { getOccupiedSlots } from '@/utils/collisionDetection';
+import { suggestGroupTitle } from '@/lib/suggestGroupTitle';
 
 // Stub native/notification side effects so the store actions stay pure in tests.
 vi.mock('@/utils/notificationService', () => ({
@@ -278,5 +279,110 @@ describe('Group store actions', () => {
 
     const occupied = getOccupiedSlots(useTaskStore.getState().tasks, '2099-01-01', undefined, true);
     expect(occupied.map((slot) => slot.id)).toEqual([groupId]);
+  });
+
+  it('createGroupFromTasks bundles loose 15-minute tasks sequentially into one labeled Group', () => {
+    const store = useTaskStore.getState();
+    const id2 = store.addTask({ title: 'Send invoice', date: '2099-01-01', time: '09:15', duration: 15, priority: 0, type: 'one-time' });
+    const id1 = store.addTask({ title: 'Call Dave', date: '2099-01-01', time: '09:00', duration: 15, priority: 1, type: 'one-time' });
+    const id3 = store.addTask({ title: 'Water plants', date: '2099-01-01', time: '09:30', duration: 15, priority: 0, type: 'one-time' });
+
+    const groupId = useTaskStore.getState().createGroupFromTasks([id2, id1, id3], 'Morning admin');
+    expect(groupId).toBeTruthy();
+
+    const group = useTaskStore.getState().tasks.find((t) => t.id === groupId)!;
+    expect(group).toMatchObject({ type: 'group', title: 'Morning admin', time: '09:00', duration: 45, priority: 1 });
+
+    const children = useTaskStore.getState().getGroupChildren(groupId!);
+    expect(children.map((c) => [c.title, c.time, c.duration])).toEqual([
+      ['Call Dave', '09:00', 15],
+      ['Send invoice', '09:15', 15],
+      ['Water plants', '09:30', 15],
+    ]);
+  });
+
+  it('keeps Group intact across child allocation shifts, child resizes, child reordering, and Group moves', () => {
+    const store = useTaskStore.getState();
+    const id1 = store.addTask({ title: 'One', date: '2099-01-01', time: '09:00', duration: 15, priority: 0, type: 'one-time' });
+    const id2 = store.addTask({ title: 'Two', date: '2099-01-01', time: '09:15', duration: 15, priority: 0, type: 'one-time' });
+    const groupId = useTaskStore.getState().createGroupFromTasks([id1, id2], 'Morning')!;
+
+    // Shift +5m on One: borrows 5m from Two cleanly inside 30m Group
+    useTaskStore.getState().adjustChildAllocation(id1, 5);
+    expect(useTaskStore.getState().getGroupChildren(groupId).map((c) => [c.title, c.time, c.duration])).toEqual([
+      ['One', '09:00', 20],
+      ['Two', '09:20', 10],
+    ]);
+
+    // Reorder Two before One synchronously
+    useTaskStore.getState().reorderGroupChild(id2, 0);
+    expect(useTaskStore.getState().getGroupChildren(groupId).map((c) => [c.title, c.time, c.duration])).toEqual([
+      ['Two', '09:00', 10],
+      ['One', '09:10', 20],
+    ]);
+
+    // Resize child directly on timeline (grow Two to 20m -> Group grows cleanly to 40m)
+    useTaskStore.getState().resizeTask(id2, '09:00', 20);
+    expect(useTaskStore.getState().tasks.find((t) => t.id === groupId)?.duration).toBe(40);
+    expect(useTaskStore.getState().getGroupChildren(groupId).map((c) => [c.title, c.time, c.duration])).toEqual([
+      ['Two', '09:00', 20],
+      ['One', '09:20', 20],
+    ]);
+
+    // Move entire Group to another day/time: children shift with parent Group
+    useTaskStore.getState().moveTask(groupId, '2099-01-02', '11:00');
+    expect(useTaskStore.getState().tasks.find((t) => t.id === groupId)).toMatchObject({ date: '2099-01-02', time: '11:00', duration: 40 });
+    expect(useTaskStore.getState().getGroupChildren(groupId).map((c) => [c.date, c.time, c.duration])).toEqual([
+      ['2099-01-02', '11:00', 20],
+      ['2099-01-02', '11:20', 20],
+    ]);
+  });
+
+  it('suggests Group titles from shared tag, theme, shared keyword, or time of day', () => {
+    expect(
+      suggestGroupTitle({
+        tasks: [
+          { title: 'Rough cut', category: 'film', time: '09:00' },
+          { title: 'Export audio', category: 'film', time: '09:15' },
+        ],
+        categories: [{ value: 'film', label: 'Film' }],
+      }),
+    ).toBe('Film block');
+
+    expect(
+      suggestGroupTitle({
+        tasks: [
+          { title: 'Call Dave', time: '09:00' },
+          { title: 'Email Sara', time: '09:15' },
+        ],
+      }),
+    ).toBe('Follow-ups');
+
+    expect(
+      suggestGroupTitle({
+        tasks: [
+          { title: 'Confirm venue hold', time: '13:00' },
+          { title: 'Sign venue contract', time: '13:15' },
+        ],
+      }),
+    ).toBe('Venue block');
+
+    expect(
+      suggestGroupTitle({
+        tasks: [
+          { title: 'Water plants', time: '09:00' },
+          { title: 'Call Dave', time: '09:15' },
+        ],
+      }),
+    ).toBe('Morning task block');
+
+    expect(
+      suggestGroupTitle({
+        tasks: [
+          { title: 'Water plants', time: '14:00' },
+          { title: 'Call Dave', time: '14:15' },
+        ],
+      }),
+    ).toBe('Afternoon task block');
   });
 });

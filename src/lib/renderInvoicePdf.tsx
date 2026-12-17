@@ -19,7 +19,7 @@ export function buildInvoiceFilename(invoice: Invoice, style: InvoiceStyle): str
   // Strip a leading "INV-" / "INV_" so we end up with e.g. "2026-001"
   const numberPart = invoice.invoiceNumber.replace(/^INV[-_]?/i, '') || invoice.invoiceNumber;
   const client = slugForFilename(invoice.clientName);
-  const parts = [business, 'Invoice', numberPart, client].filter(Boolean);
+  const parts = [business, 'Invoice', numberPart, client, invoice.snapshot ? '' : 'Reconstructed'].filter(Boolean);
   return `${parts.join('_')}.pdf`;
 }
 
@@ -27,7 +27,26 @@ export function buildInvoiceFilename(invoice: Invoice, style: InvoiceStyle): str
  * Renders an invoice template offscreen at US-Letter width, snapshots it,
  * and triggers a PDF download.
  */
-export async function generateInvoicePdf(invoice: Invoice, style: InvoiceStyle): Promise<void> {
+export const RECONSTRUCTED_NOTE = 'Reconstructed copy from the saved invoice lines. Not the original document; terms and addresses from that time were not kept.';
+
+/**
+ * What a document renders from. An issued invoice renders exactly from its
+ * snapshot. An invoice saved before documents were kept is a reconstructed
+ * copy: its own saved lines and totals, labeled as such, with no payment
+ * terms, instructions or footer taken from today's settings.
+ */
+export function documentView(invoice: Invoice, liveStyle: InvoiceStyle): { invoice: Invoice; style: InvoiceStyle; reconstructed: boolean } {
+  if (invoice.snapshot) return { invoice, style: invoice.snapshot.style, reconstructed: false };
+  return {
+    invoice: { ...invoice, notes: [RECONSTRUCTED_NOTE, invoice.notes].filter(Boolean).join('\n\n') },
+    style: { ...liveStyle, paymentInstructions: '', termsText: '', footerNote: '' },
+    reconstructed: true,
+  };
+}
+
+export async function generateInvoicePdf(original: Invoice, liveStyle: InvoiceStyle): Promise<void> {
+  // An issued invoice renders from what was issued, not today's settings.
+  const { invoice, style } = documentView(original, liveStyle);
   const host = document.createElement('div');
   // Position offscreen but rendered (visibility hidden breaks html2canvas)
   host.style.position = 'fixed';
@@ -45,7 +64,7 @@ export async function generateInvoicePdf(invoice: Invoice, style: InvoiceStyle):
   });
 
   try {
-    await (document as any).fonts?.ready;
+    await (document as Document & { fonts?: { ready: Promise<unknown> } }).fonts?.ready;
   } catch { /* ignore */ }
 
   try {

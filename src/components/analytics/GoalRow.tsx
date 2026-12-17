@@ -1,15 +1,18 @@
 import type { GoalProgress } from '@/hooks/useGoalsProgress';
+import type { BudgetPulseMode } from '@/store/budgetPulseStore';
 import { formatMinutes, progressPercent } from '@/lib/analytics';
 
 interface Props {
   progress: GoalProgress;
   compact?: boolean;
+  pulseMode?: BudgetPulseMode | null;
   onEdit: () => void;
 }
 
-export function GoalRow({ progress, compact, onEdit }: Props) {
+export function GoalRow({ progress, compact, pulseMode, onEdit }: Props) {
   const { goal, current, target, tagLabel, periodLabel, reached } = progress;
   const limit = goal.mode === 'limit';
+  const isOverLimit = limit && current > target;
   const pct = progressPercent(current, target);
   const format = goal.metric === 'completed-tasks' ? String : formatMinutes;
   const metric = goal.metric === 'completed-tasks' ? 'Tasks completed'
@@ -30,11 +33,19 @@ export function GoalRow({ progress, compact, onEdit }: Props) {
         <span className="shrink-0 font-mono text-[11px] tabular-nums tracking-normal">{usage}</span>
       </span>
       <span className="my-1 block h-[3px] overflow-hidden rounded-sm bg-foreground/10">
-        <span className="block h-full bg-foreground/75 transition-[width]" style={{ width: `${pct}%` }} />
+        <span
+          data-over-limit={isOverLimit ? 'true' : undefined}
+          data-budget-line-pulse={pulseMode || undefined}
+          className={`block h-full transition-[width] ${isOverLimit || pulseMode ? '' : 'bg-foreground/75'}`}
+          style={{
+            width: `${pct}%`,
+            backgroundColor: isOverLimit || pulseMode ? 'var(--paper-now, #e85823)' : undefined,
+          }}
+        />
       </span>
       <span className="flex justify-between gap-1 text-[11px] text-foreground/70">
         <span>{kind}{!compact && ` · ${metric} · ${periodLabel.toLowerCase()}`}</span>
-        <span className={limit && current > target ? 'font-medium text-foreground' : ''}>{status}</span>
+        <span className={isOverLimit ? 'font-medium text-foreground' : ''}>{status}</span>
       </span>
     </button>
   );

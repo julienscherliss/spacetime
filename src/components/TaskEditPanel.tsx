@@ -2,6 +2,7 @@ import { taskTitleFields, finishTaskCapture, finishLibraryCapture } from '@/lib/
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTaskStore, Priority, RecurrencePattern, CustomUnit, NthWeekday, NthWeek } from '@/store/taskStore';
+import { useCheckInsStore } from '@/store/checkInsStore';
 import { SubtaskList, Subtask, SubtaskListHandle } from '@/components/SubtaskList';
 import { X, Trash2, Repeat, ChevronDown, Archive, Link, Unlink, Clock, Calendar, Inbox, CalendarCheck, XCircle, Paperclip, ExternalLink, Check, AlertTriangle, Tag, Upload, FileText, Bell, PauseCircle, Layers, Sparkles, ArrowLeft, Flag, ListChecks, MoreHorizontal } from 'lucide-react';
 import { GroupNamePrompt } from '@/components/GroupNamePrompt';
@@ -17,8 +18,10 @@ import { getIconByName, suggestIcons } from '@/lib/iconLibrary';
 import { resolveCategoryIcon } from '@/lib/resolveTaskIcon';
 import { TagAutocomplete } from '@/components/TagAutocomplete';
 import { TagPickerMenu } from '@/components/TagPickerMenu';
+import { useNaturalTitleMeta } from '@/hooks/useNaturalTitleMeta';
+import { NaturalMetaChips } from '@/components/NaturalMetaChips';
 import { formatTime12h } from '@/hooks/useCurrentTime';
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar as CalendarPicker } from '@/components/ui/calendar';
 import { DurationPicker } from '@/components/ScrollWheelPicker';
 import { format, differenceInCalendarDays } from 'date-fns';
@@ -159,7 +162,8 @@ export function TaskEditPanel() {
   const closePanel = () => setPanel(null);
   const [editingDetails, setEditingDetails] = useState(false);
   const [showPriorityPicker, setShowPriorityPicker] = useState(false);
-  const [settingAnchor, setSettingAnchor] = useState<HTMLElement | null>(null);
+  const [showAttrPriorityPicker, setShowAttrPriorityPicker] = useState(false);
+  const [showAttrIconPicker, setShowAttrIconPicker] = useState(false);
   const detailsRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState<{height:number;top:number}|null>(null);
@@ -254,6 +258,20 @@ export function TaskEditPanel() {
   const autoIconRef = useRef<string | null>(null);
   const hydratedTaskIdRef = useRef<string | null>(null);
   const openedAtRef = useRef(0);
+  const libraryCategories = useLibraryStore((s) => s.categories);
+  const checkInsRollout = useTimezoneStore((s) => s.checkInsRollout);
+  const logicalTaskId = task ? (task.logicalTaskId || task.id) : '';
+  const checkInsMuted = useCheckInsStore((s) =>
+    logicalTaskId ? Boolean(s.historyByLogicalId[logicalTaskId]?.muted) : false,
+  );
+  const { parsed, dismissSpan, seedFromText, reparse } = useNaturalTitleMeta(
+    title,
+    libraryCategories,
+    { allowTime: !task?.inWaitingRoom },
+  );
+  const dismissKind = (kind: 'date' | 'duration' | 'tag' | 'time') => {
+    parsed.spans.filter((s) => s.kind === kind).forEach(dismissSpan);
+  };
 
   const isRecurring = !!(task?.recurrence || task?.isRecurrenceInstance) && recurrenceType !== 'none';
 
@@ -287,7 +305,9 @@ export function TaskEditPanel() {
       setShowSettings(false);
       setEditingDetails(false);
       setShowPriorityPicker(false);
+      setShowAttrPriorityPicker(false);
       setShowIconPicker(false);
+      setShowAttrIconPicker(false);
       setShowRecurrence(false);
       setShowDeleteConfirm(false);
       setDueDate(task.dueDate || '');
@@ -301,6 +321,7 @@ export function TaskEditPanel() {
       setIsUploading(false);
       setReminders(task.reminders || []);
       setShowReminderModal(false);
+      seedFromText(task.title);
       hydratedTaskIdRef.current = task.id;
       
     } else {
@@ -368,8 +389,12 @@ export function TaskEditPanel() {
     const parentId = task?.recurrenceParentId || task?.id;
     const seriesId = task?.seriesId || parentId;
     const finalSubtasks = overrideSubtasks ?? subtasks;
+    const live = reparse(title);
+    const cleanedTitle = live.spans.length > 0 && live.title.trim() ? live.title : title;
+    const nextDueDate = live.dueDate ?? dueDate;
+    const nextCategory = live.category ?? taskCategory;
     return {
-      ...(!task?.title.trim() ? taskTitleFields(title, description) : { title, description: description || undefined }),
+      ...(!task?.title.trim() ? taskTitleFields(cleanedTitle, description) : { title: cleanedTitle, description: description || undefined }),
       // Always send the array (even empty) so a stale `undefined` can never wipe persisted subtasks.
       subtasks: finalSubtasks,
       priority,
@@ -381,8 +406,10 @@ export function TaskEditPanel() {
       linked: recurrence ? true : false,
       linkedGroupId: recurrence ? (task?.linkedGroupId || task?.id || seriesId) : undefined,
       detachedFromSeries: false,
-      dueDate: dueDate || undefined,
-      category: taskCategory || undefined,
+      dueDate: nextDueDate || undefined,
+      category: nextCategory || undefined,
+      ...(live.duration !== undefined ? { duration: live.duration } : {}),
+      ...(live.time && !task?.inWaitingRoom ? { time: live.time } : {}),
       icon: taskIcon || undefined,
       reminders: reminders.length > 0 ? reminders : undefined,
       attachments: attachments.length > 0 ? attachments : undefined,
@@ -478,6 +505,13 @@ export function TaskEditPanel() {
 
   const closeRef = useRef(handleClose);
   closeRef.current = handleClose;
+  // Another part of Spacetime is taking over the screen (Billing from a tag):
+  // close the way Done does, so edits are saved.
+  useEffect(() => {
+    const onCloseSheets = () => { if (useTaskStore.getState().editingTaskId) closeRef.current(true); };
+    window.addEventListener('spacetime:close-sheets', onCloseSheets);
+    return () => window.removeEventListener('spacetime:close-sheets', onCloseSheets);
+  }, []);
   useEffect(() => {
     if (!task || isGroup) return;
     const previousFocus = document.activeElement as HTMLElement | null;
@@ -557,7 +591,9 @@ export function TaskEditPanel() {
   }, []);
 
   const dueInfo = dueDate ? getDueDateText(dueDate) : null;
-  const tagLabel = useLibraryStore.getState().categories.find(c=>c.value===taskCategory)?.label || taskCategory;
+  // The tag itself ("Preproduction"); its full path ("Coast / Preproduction") is the tooltip.
+  const tagPath = useLibraryStore.getState().categories.find(c=>c.value===taskCategory)?.label || taskCategory;
+  const tagLabel = tagPath ? tagPath.split(' / ').pop()?.trim() || tagPath : tagPath;
   const today = getAppClock(new Date(), useTimezoneStore.getState().timezone).date;
   const dueDays = dueDate ? differenceInCalendarDays(new Date(dueDate+'T12:00:00'),new Date(today+'T12:00:00')) : null;
   const dueLabel = dueDate ? describeDue(dueDate, new Date(today + 'T12:00:00')).text : '';
@@ -580,26 +616,76 @@ export function TaskEditPanel() {
       : `${start.clock} ${start.period}–${end.clock} ${end.period}`;
     return [day, range].filter(Boolean).join(' · ');
   })();
-  const openSetting = (open:()=>void, anchor?: HTMLElement) => {
-    if (anchor) setSettingAnchor(anchor);
+  const openSetting = (open:()=>void) => {
     setEditingDetails(true);
     open();
   };
+  const renderIconPicker = (close: () => void) => (
+    <IconPicker
+      value={taskIcon}
+      suggestFor={`${title} ${taskCategory}`}
+      clearLabel={resolveCategoryIcon(taskCategory, useLibraryStore.getState().categories) ? 'Inherit from tag' : 'No icon'}
+      onChange={(name) => setTaskIcon(name)}
+      onClose={close}
+    />
+  );
+  const renderPriorityOptions = (close: () => void) =>
+    ([0, 1, 2, 3] as Priority[]).map((p) => {
+      const mobilityMode = useTimezoneStore.getState().mobilityMode;
+      const isElite = mobilityMode === 'elite';
+      const isDisabled = isElite && p < priority;
+      return (
+        <button
+          key={p}
+          onClick={() => { if (!isDisabled) { setPriority(p); close(); } }}
+          disabled={isDisabled}
+          className={`w-full text-left px-3 py-2 text-[11px] font-mono rounded-sm transition-colors ${
+            isDisabled
+              ? 'cursor-not-allowed opacity-30'
+              : priority === p
+                ? 'bg-muted/50'
+                : 'hover:bg-muted/30'
+          }`}
+        >
+          <span aria-hidden="true" className="inline-block w-2 h-2 mr-2 border border-border/50" style={{ backgroundColor: `hsl(${getPriorityColor(p)})` }} />
+          {PRIORITY_LABELS[p]}
+          {isDisabled && <span className="text-[8px] ml-1 opacity-50">▼</span>}
+        </button>
+      );
+    });
   const attributes = [
     <button key="due" data-active={panel === 'due'} aria-expanded={panel === 'due'} aria-label="Edit due date" title={dueDate ? describeDue(dueDate, new Date(today + 'T12:00:00')).sentence : 'Due date'} className="paper-meta" data-state-tone={dueDays !== null && dueDays < 0 ? 'warning' : dueDate ? 'set' : 'empty'} onClick={()=>togglePanel('due')}><CalendarCheck strokeWidth={1.5}/>{dueDate ? dueLabel : 'Due'}</button>,
-    <button key="tag" data-active={panel === 'tag'} aria-expanded={panel === 'tag'} aria-label="Edit tag" className={`paper-meta ${!taskCategory?'missing-tag':''}`} data-state-tone={taskCategory ? 'set' : 'empty'} onClick={()=>togglePanel('tag')}><Tag strokeWidth={1.5}/>{tagLabel || 'Tag'}</button>,
+    ...(!dueDate && task?.linkedParentLibraryId && task.parentDueDate ? [<span key="parent-due" className="paper-meta" title={`Parent due date: ${task.parentDueDate}`}><CalendarCheck strokeWidth={1.5}/>Parent due {describeDue(task.parentDueDate, new Date(today + 'T12:00:00')).text}</span>] : []),
+    <button key="tag" data-active={panel === 'tag'} aria-expanded={panel === 'tag'} aria-label="Edit tag" title={tagPath || undefined} className={`paper-meta ${!taskCategory?'missing-tag':''}`} data-state-tone={taskCategory ? 'set' : 'empty'} onClick={()=>togglePanel('tag')}><Tag strokeWidth={1.5}/>{tagLabel || 'Tag'}</button>,
     ...(reminders.length ? [<button key="reminders" className="paper-meta" data-state-tone="set" aria-label="Edit reminders" title="Reminders" onClick={()=>setShowReminderModal(true)}><Bell strokeWidth={1.5}/>{reminders.length > 1 ? reminders.length : ''}</button>] : []),
-    ...(taskIcon ? [<button key="icon" className="paper-meta" data-state-tone="set" aria-label="Edit task icon" onClick={(event)=>openSetting(()=>setShowIconPicker(true), event.currentTarget)}>{(() => {const Icon=getIconByName(taskIcon)||Sparkles;return <Icon strokeWidth={1.5}/>;})()}</button>] : []),
-    ...(priority ? [<button key="priority" className="paper-meta" data-state-tone="set" aria-label="Edit priority" onClick={(event)=>openSetting(()=>setShowPriorityPicker(true), event.currentTarget)}><Flag strokeWidth={1.5}/>{PRIORITY_LABELS[priority]}</button>] : []),
+    ...(taskIcon ? [
+      <Popover key="icon" open={showAttrIconPicker} onOpenChange={setShowAttrIconPicker}>
+        <PopoverTrigger asChild>
+          <button className="paper-meta" data-state-tone="set" aria-label="Edit task icon">{(() => {const Icon=getIconByName(taskIcon)||Sparkles;return <Icon strokeWidth={1.5}/>;})()}</button>
+        </PopoverTrigger>
+        <PopoverContent className="task-editor-popover p-0 z-[10000]" side="bottom" collisionPadding={16} align="start" onClick={(e) => e.stopPropagation()}>
+          {renderIconPicker(() => setShowAttrIconPicker(false))}
+        </PopoverContent>
+      </Popover>
+    ] : []),
+    ...(priority ? [
+      <Popover key="priority" open={showAttrPriorityPicker} onOpenChange={setShowAttrPriorityPicker}>
+        <PopoverTrigger asChild>
+          <button className="paper-meta" data-state-tone="set" aria-label="Edit priority"><Flag strokeWidth={1.5}/>{PRIORITY_LABELS[priority]}</button>
+        </PopoverTrigger>
+        <PopoverContent className="task-editor-popover w-32 p-1 z-[10000]" side="bottom" collisionPadding={16} align="start" onClick={(e) => e.stopPropagation()}>
+          {renderPriorityOptions(() => setShowAttrPriorityPicker(false))}
+        </PopoverContent>
+      </Popover>
+    ] : []),
     ...(recurrenceType !== 'none' ? [<button key="repeat" className="paper-meta" data-state-tone="set" aria-label="Edit repeat" onClick={()=>openSetting(()=>setShowRecurrence(true))}><Repeat strokeWidth={1.5}/>{recurrenceLabel(buildRecurrence())}</button>] : []),
     ...(isRoutine && recurrenceType !== 'none' ? [<button key="routine" className="paper-meta" data-state-tone="set" aria-label="Turn off routine" onClick={()=>setIsRoutine(false)}><ListChecks strokeWidth={1.5}/>Routine</button>] : []),
   ];
   const settingControls = (<div className={`task-editor-controls ${showSettings?'settings-controls':'quick-controls'}`} hidden={!showSettings && !editingDetails && !showDuePicker && !showCatPicker && !showIconPicker && !showPriorityPicker && !showRecurrence}>
               {/* Due date */}
               <Popover open={showDuePicker} onOpenChange={setShowDuePicker}>
-                {settingAnchor && <PopoverAnchor virtualRef={{ current: settingAnchor }} />}
                 <PopoverTrigger asChild>
-                  <button onClick={event => setSettingAnchor(event.currentTarget)} data-setting="due" aria-label="Due date" title="Due date" className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
+                  <button data-setting="due" aria-label="Due date" title="Due date" className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
                     dueInfo?.isOverdue
                       ? 'text-destructive/80 bg-destructive/10'
                       : dueDate
@@ -611,11 +697,12 @@ export function TaskEditPanel() {
                   </button>
                 </PopoverTrigger>
                 <PopoverContent data-date-autocomplete className="task-editor-popover w-auto p-0 z-[10000]" side="bottom" collisionPadding={16} align="start"
-                  onCloseAutoFocus={event => {event.preventDefault();settingAnchor?.focus({preventScroll:true});}} onClick={(e) => e.stopPropagation()}>
+                  onClick={(e) => e.stopPropagation()}>
                   <CalendarPicker
                     mode="single"
                     selected={dueDate ? new Date(dueDate + 'T12:00:00') : undefined}
                     onSelect={(d) => {
+                      dismissKind('date');
                       if (d) setDueDate(format(d, 'yyyy-MM-dd'));
                       else setDueDate('');
                       setShowDuePicker(false);
@@ -632,6 +719,7 @@ export function TaskEditPanel() {
                       <button
                         key={opt.label}
                         onClick={() => {
+                          dismissKind('date');
                           const d = new Date(today + 'T12:00:00');
                           d.setDate(d.getDate() + opt.days);
                           setDueDate(format(d, 'yyyy-MM-dd'));
@@ -643,7 +731,7 @@ export function TaskEditPanel() {
                       </button>
                     ))}
                     {dueDate && (
-                      <button onClick={() => { setDueDate(''); setShowDuePicker(false); }}
+                      <button onClick={() => { dismissKind('date'); setDueDate(''); setShowDuePicker(false); }}
                         className="ml-auto text-[10px] font-mono text-muted-foreground/40 hover:text-destructive/60">
                         Clear
                       </button>
@@ -654,9 +742,8 @@ export function TaskEditPanel() {
 
               {/* Category / Tag */}
               <Popover open={showCatPicker} onOpenChange={setShowCatPicker}>
-                {settingAnchor && <PopoverAnchor virtualRef={{ current: settingAnchor }} />}
                 <PopoverTrigger asChild>
-                  <button onClick={event => setSettingAnchor(event.currentTarget)} data-setting="tag" aria-label="Tag" title="Tag" className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
+                  <button data-setting="tag" aria-label="Tag" title="Tag" className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
                     taskCategory
                       ? 'text-foreground/70 bg-muted/40 hover:bg-muted/60'
                       : 'text-muted-foreground/40 bg-muted/30 hover:bg-muted/50'
@@ -666,14 +753,14 @@ export function TaskEditPanel() {
                       const TagI = getIconByName(cats.find(c => c.value === taskCategory)?.icon);
                       return TagI ? <TagI size={10} strokeWidth={1.5} /> : <Tag size={10} strokeWidth={1.5} />;
                     })()}
-                    <span>{taskCategory ? (useLibraryStore.getState().categories.find(c => c.value === taskCategory)?.label || taskCategory) : 'Tag'}</span>
+                    <span title={tagPath || undefined}>{taskCategory ? tagLabel : 'Tag'}</span>
                   </button>
                 </PopoverTrigger>
                 <PopoverContent className="task-editor-popover w-44 p-1 z-[10000]" side="bottom" collisionPadding={16} align="start"
-                  onCloseAutoFocus={event => {event.preventDefault();settingAnchor?.focus({preventScroll:true});}} onClick={(e) => e.stopPropagation()}>
+                  onClick={(e) => e.stopPropagation()}>
                   <TagPickerMenu
                     value={taskCategory}
-                    onChange={(v) => setTaskCategory(v)}
+                    onChange={(v) => { dismissKind('tag'); setTaskCategory(v); }}
                     onClose={() => setShowCatPicker(false)}
                   />
                 </PopoverContent>
@@ -681,9 +768,8 @@ export function TaskEditPanel() {
 
               {/* Icon */}
               <Popover open={showIconPicker} onOpenChange={setShowIconPicker}>
-                {settingAnchor && <PopoverAnchor virtualRef={{ current: settingAnchor }} />}
                 <PopoverTrigger asChild>
-                  <button onClick={event => setSettingAnchor(event.currentTarget)} data-setting="icon" aria-label="Task icon" title="Task icon" className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
+                  <button data-setting="icon" aria-label="Task icon" title="Task icon" className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
                     taskIcon
                       ? 'text-foreground/80 bg-muted/40 hover:bg-muted/60'
                       : 'text-muted-foreground/40 bg-muted/30 hover:bg-muted/50'
@@ -700,22 +786,16 @@ export function TaskEditPanel() {
                   </button>
                 </PopoverTrigger>
                 <PopoverContent className="task-editor-popover p-0 z-[10000]" side="bottom" collisionPadding={16} align="start"
-                  onCloseAutoFocus={event => {event.preventDefault();settingAnchor?.focus({preventScroll:true});}} onClick={(e) => e.stopPropagation()}>
-                  <IconPicker
-                    value={taskIcon}
-                    suggestFor={`${title} ${taskCategory}`}
-                    clearLabel={resolveCategoryIcon(taskCategory, useLibraryStore.getState().categories) ? 'Inherit from tag' : 'No icon'}
-                    onChange={(name) => setTaskIcon(name)}
-                    onClose={() => setShowIconPicker(false)}
-                  />
+                  onClick={(e) => e.stopPropagation()}>
+                  {renderIconPicker(() => setShowIconPicker(false))}
                 </PopoverContent>
               </Popover>
 
-              {/* Priority dropdown chip */}
+              {/* Priority dropdown chip (legacy mobility mode only) */}
+              {!checkInsRollout && (
               <Popover open={showPriorityPicker} onOpenChange={setShowPriorityPicker}>
-                {settingAnchor && <PopoverAnchor virtualRef={{ current: settingAnchor }} />}
                 <PopoverTrigger asChild>
-                  <button onClick={event => setSettingAnchor(event.currentTarget)} data-setting="priority" aria-label="Priority" title="Priority"
+                  <button data-setting="priority" aria-label="Priority" title="Priority"
                     className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors border bg-muted/40 hover:bg-muted/60"
                   >
                     <Flag size={15}/><span>{PRIORITY_LABELS[priority]}</span>
@@ -723,32 +803,28 @@ export function TaskEditPanel() {
                   </button>
                 </PopoverTrigger>
                 <PopoverContent className="task-editor-popover w-32 p-1 z-[10000]" side="bottom" collisionPadding={16} align="start"
-                  onCloseAutoFocus={event => {event.preventDefault();settingAnchor?.focus({preventScroll:true});}} onClick={(e) => e.stopPropagation()}>
-                  {([0, 1, 2, 3] as Priority[]).map((p) => {
-                    const mobilityMode = useTimezoneStore.getState().mobilityMode;
-                    const isElite = mobilityMode === 'elite';
-                    const isDisabled = isElite && p < priority;
-                    return (
-                    <button
-                      key={p}
-                      onClick={() => {if (!isDisabled) {setPriority(p);setShowPriorityPicker(false);}}}
-                      disabled={isDisabled}
-                      className={`w-full text-left px-3 py-2 text-[11px] font-mono rounded-sm transition-colors ${
-                        isDisabled
-                          ? 'cursor-not-allowed opacity-30'
-                          : priority === p
-                            ? 'bg-muted/50'
-                            : 'hover:bg-muted/30'
-                      }`}
-                    >
-                      <span aria-hidden="true" className="inline-block w-2 h-2 mr-2 border border-border/50" style={{backgroundColor: `hsl(${getPriorityColor(p)})`}} />
-                      {PRIORITY_LABELS[p]}
-                      {isDisabled && <span className="text-[8px] ml-1 opacity-50">▼</span>}
-                    </button>
-                    );
-                  })}
+                  onClick={(e) => e.stopPropagation()}>
+                  {renderPriorityOptions(() => setShowPriorityPicker(false))}
                 </PopoverContent>
               </Popover>
+              )}
+
+              {/* Per-task check-in mute (Check-ins rollout only) */}
+              {checkInsRollout && task && task.type === 'one-time' && !task.groupId && !task.isRoutine && (
+                <button
+                  type="button"
+                  data-setting="skip-check-ins"
+                  aria-pressed={checkInsMuted}
+                  onClick={() => useCheckInsStore.getState().setMuted(logicalTaskId, !checkInsMuted)}
+                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
+                    checkInsMuted
+                      ? 'text-foreground/80 bg-muted/50 hover:bg-muted/70'
+                      : 'text-muted-foreground/45 bg-muted/30 hover:bg-muted/50'
+                  }`}
+                >
+                  <span>{checkInsMuted ? 'Check-ins skipped' : 'Skip check-ins for this task'}</span>
+                </button>
+              )}
 
               {/* Repeat */}
               <button data-setting="repeat" aria-label="Repeat" title="Repeat"
@@ -965,14 +1041,33 @@ export function TaskEditPanel() {
                     const val = e.target.value;
                     setTitle(val);
                   }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && parsed.spans.length > 0) {
+                      e.preventDefault();
+                      const live = reparse(title);
+                      if (live.title.trim()) setTitle(live.title);
+                      if (live.dueDate) setDueDate(live.dueDate);
+                      if (live.category) setTaskCategory(live.category);
+                      if (task && live.duration !== undefined) updateTask(task.id, { duration: live.duration });
+                      if (task && live.time && !task.inWaitingRoom) updateTask(task.id, { time: live.time });
+                      dismissKind('duration');
+                      dismissKind('time');
+                    }
+                  }}
                   placeholder="Task name"
                   className="w-full bg-transparent text-foreground leading-tight focus:outline-none placeholder:text-muted-foreground/40 mb-1"
                 />
+                {parsed.spans.length > 0 && (
+                  <div className="paper-meta-row !mb-2 items-center">
+                    <NaturalMetaChips spans={parsed.spans} onDismiss={dismissSpan} />
+                  </div>
+                )}
                 <TagAutocomplete
                   placement="inline"
                   inputValue={title}
                   inputRef={titleInputRef as React.RefObject<HTMLInputElement>}
                   onSelectTag={(cat, cleaned) => {
+                    dismissKind('tag');
                     setTitle(cleaned);
                     setTaskCategory(cat.value);
                   }}
@@ -997,9 +1092,9 @@ export function TaskEditPanel() {
 
               <AnimatePresence mode="wait" initial={false}>
                 {panel && !showSettings && (
-                  panel === 'tag' ? <SheetSwap id="tag"><TagPanel value={taskCategory} onChange={setTaskCategory} onDone={closePanel} /></SheetSwap>
-                  : panel === 'due' ? <SheetSwap id="due"><DuePanel value={dueDate} onChange={setDueDate} onDone={closePanel} /></SheetSwap>
-                  : panel === 'duration' ? <SheetSwap id="duration"><DurationPanel value={task.duration ?? 30} onChange={(minutes) => updateTask(task.id, { duration: minutes })} onDone={closePanel} /></SheetSwap>
+                  panel === 'tag' ? <SheetSwap id="tag"><TagPanel value={taskCategory} onChange={(v) => { dismissKind('tag'); setTaskCategory(v); }} onDone={closePanel} /></SheetSwap>
+                  : panel === 'due' ? <SheetSwap id="due"><DuePanel value={dueDate} onChange={(d) => { dismissKind('date'); setDueDate(d); }} onDone={closePanel} /></SheetSwap>
+                  : panel === 'duration' ? <SheetSwap id="duration"><DurationPanel value={task.duration ?? 30} onChange={(minutes) => { dismissKind('duration'); updateTask(task.id, { duration: minutes }); }} onDone={closePanel} /></SheetSwap>
                   : <SheetSwap id="attachment">
                       <PanelList onDone={closePanel}>
                         {attachments.map((att, i) => (
@@ -1309,8 +1404,12 @@ export function TaskEditPanel() {
               />
               </div>
 
-              {/* Move info */}
-              {task.moveCount > 0 && (
+              {task.inWaitingRoom && (task.waitingRoomCount ?? 0) > 1 && (
+                <p className="paper-limbo-date mb-3">Returned to Limbo {task.waitingRoomCount} times</p>
+              )}
+
+              {/* Move info (legacy mobility flow only) */}
+              {!checkInsRollout && task.moveCount > 0 && (
                 <div className="text-[8px] font-mono text-muted-foreground/35 tracking-widest mb-3">
                   Moved {task.moveCount}× · originally {PRIORITY_LABELS[task.originalPriority].toLowerCase()}
                 </div>

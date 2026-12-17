@@ -1,15 +1,17 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Ellipsis } from 'lucide-react';
-import { useLibraryStore, type LibraryTask } from '@/store/libraryStore';
+import { useLibraryStore, isWithinLibraryDueHorizon, type LibraryTask } from '@/store/libraryStore';
 import { useTaskStore } from '@/store/taskStore';
 import { useCurrentTime } from '@/hooks/useCurrentTime';
 import { editingLibraryItem } from '@/lib/titleCapture';
-import { getLocalDayDiff, parseLocalDate } from '@/lib/dateOnly';
+import { parseLocalDate } from '@/lib/dateOnly';
 import { LibraryItem } from './LibraryPanel';
 import { LibraryEditModal } from './LibraryEditModal';
+import { LimboPreview } from './LimboPreview';
 import { WeekBudgets } from './WeekBudgets';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
+import { OutArrow } from '@/components/OutArrow';
 
 interface Props {
   start: string;
@@ -27,9 +29,10 @@ const month = (d: Date, short = false) => d.toLocaleDateString('en-US', { month:
 export function ScheduleRail({start, end, previous, next, today, shift, shifted}: Props) {
   const [editing, setEditing] = useState<LibraryTask | null>(null);
   const [open, setOpen] = useState(false);
-  const {getFilteredItems, hideFutureTasks, panelOpen, setPanelOpen, filters} = useLibraryStore();
+  const {getFilteredItems, dueHorizon, panelOpen, setPanelOpen, setSidebarMode, filters} = useLibraryStore();
+  const openFullLibrary = () => { setSidebarMode(false); setPanelOpen(true); };
   const { dateStr } = useCurrentTime(60000);
-  const items = getFilteredItems().filter(item => !hideFutureTasks || !item.dueDate || getLocalDayDiff(item.dueDate, parseLocalDate(dateStr)) <= 10);
+  const items = getFilteredItems().filter(item => isWithinLibraryDueHorizon(item.dueDate, dueHorizon, parseLocalDate(dateStr)));
   const first = parseLocalDate(start);
   const last = end ? parseLocalDate(end) : first;
   const across = first.getMonth() !== last.getMonth();
@@ -58,18 +61,18 @@ export function ScheduleRail({start, end, previous, next, today, shift, shifted}
           <button onClick={() => event('frame-all')}>Show all hours</button>
           <button onClick={() => event('focus-current')}>Zoom to now</button>
           {shift && <button onClick={() => {shift(); setOpen(false);}}>Shift {shifted ? 'back' : 'forward'} 3 days</button>}
-          <button onClick={() => event('toggle-waiting-room')}>Limbo</button>
           <button onClick={() => event('toggle-archive')}>Archive</button>
         </PopoverContent>
       </Popover>
     </div>
+    <LimboPreview />
     {!panelOpen && <section aria-label="Library preview" className="rail-library">
-      <button data-library-nav-btn data-tutorial="library-button" className="rail-open" title="Open full Library" onClick={() => setPanelOpen(true)}>
-        Library{activeFilter ? ' · filtered' : ''}<span aria-hidden="true">↗</span>
+      <button data-library-nav-btn data-tutorial="library-button" className="rail-open" title="Open full Library" onClick={openFullLibrary}>
+        Library{activeFilter ? ' · filtered' : ''}<OutArrow />
       </button>
       {items.slice(0,6).map(item => <LibraryItem key={item.id} item={item} isMobile={false} showDetails={false} compact onEdit={() => setEditing(editingLibraryItem(item))}/>)}
-      {items.length > 6 && <button className="rail-rest" onClick={() => setPanelOpen(true)}>+ {items.length - 6} more</button>}
-      {!items.length && <button className="rail-rest" onClick={() => setPanelOpen(true)}>{activeFilter || hideFutureTasks ? 'View filters' : '+ Add a task'}</button>}
+      {items.length > 6 && <button className="rail-rest" onClick={openFullLibrary}>+ {items.length - 6} more</button>}
+      {!items.length && <button className="rail-rest" onClick={openFullLibrary}>{activeFilter || dueHorizon !== 'all' ? 'View filters' : '+ Add a task'}</button>}
     </section>}
     {end && <WeekBudgets weekStart={start}/>}
     {editing && createPortal(<LibraryEditModal item={editing} onClose={() => setEditing(null)}/>, document.body)}

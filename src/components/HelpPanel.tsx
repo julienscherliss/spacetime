@@ -100,6 +100,16 @@ const tips: HelpTip[] = [
     keywords: ['priority', 'flex', 'semi', 'fixed', 'lock', 'escalate', 'level', 'move'],
   },
   {
+    id: 'task-check-ins',
+    title: 'Task check-ins',
+    description: 'You can move any task freely. After 3 moves to a later day (configurable to 2, 3, or 5 in Settings → Task check-ins), a quiet check-in offers two practical alternatives alongside keeping your move — such as scheduling a 15-minute first step, returning to Library, setting a Library due date in a week or month, or updating a due date.\n\nTo stop check-ins on an individual task, open its menu (•••) and choose Skip check-ins for this task.',
+    icon: <Shield size={16} strokeWidth={1.5} />,
+    category: 'tasks',
+    keywords: ['check-in', 'check-ins', 'move', 'postpone', 'first step', 'skip', 'library', 'revisit', 'settings'],
+    openAction: 'toggle-settings',
+    openLabel: 'Open Settings',
+  },
+  {
     id: 'task-mobility',
     title: 'Task Mobility modes',
     description: 'Controls how due dates and movement affect task priority. Three modes available:\n\n• Disabled — No auto-escalation. Due dates don\'t affect priority. Tasks don\'t escalate when moved between days.\n\n• Normal — Tasks due this week auto-escalate to Semi. Tasks due today escalate to Fixed. You can still manually lower priority.\n\n• Elite — Same auto-escalation as Normal, but priority can only go up — never down. Lower priority options are greyed out in the edit panel.\n\nChange this in Settings → Task Mobility.',
@@ -198,6 +208,14 @@ const tips: HelpTip[] = [
     icon: <CalendarDays size={16} strokeWidth={1.5} />,
     category: 'gestures',
     keywords: ['calendar', 'google', 'event', 'complete', 'double', 'tap'],
+  },
+  {
+    id: 'zoom-timeline',
+    title: 'Zoom the timeline',
+    description: 'Press + or = (or ⌘+) to zoom in, - (or ⌘-) to zoom out, and 0 (or ⌘0) to reset zoom on Day and Week timelines. You can also hold Option/Alt while scrolling or pinch on touch/trackpad.',
+    icon: <Search size={16} strokeWidth={1.5} />,
+    category: 'gestures',
+    keywords: ['zoom', 'scale', 'hotkey', 'shortcut', 'plus', 'minus', 'reset', 'pinch', 'scroll'],
   },
 
   // Features

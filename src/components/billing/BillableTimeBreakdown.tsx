@@ -111,7 +111,7 @@ export function BillableTimeBreakdown() {
       if (t.archiveReason === 'deleted') continue;
       const cat = t.category || '';
       if (!cat) continue;
-      const dur = t.duration || 30;
+      const dur = t.duration ?? 30;
       const dateStr = t.date;
       let inRange = true;
       if (interval) {

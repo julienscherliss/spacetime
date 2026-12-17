@@ -1,9 +1,11 @@
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTaskStore } from '@/store/taskStore';
+import { useTimezoneStore } from '@/store/timezoneStore';
 import { CheckCircle } from 'lucide-react';
 
 export function DailyCompletionModal() {
   const { showCompletionStats, dailyStats, dismissCompletionStats } = useTaskStore();
+  const checkInsRollout = useTimezoneStore((s) => s.checkInsRollout);
 
   if (!dailyStats) return null;
 
@@ -33,7 +35,7 @@ export function DailyCompletionModal() {
             <p className="font-mono text-xs text-muted-foreground/50 mb-1">
               {dailyStats.completed}/{dailyStats.total} tasks
             </p>
-            {dailyStats.pushed > 0 && (
+            {!checkInsRollout && dailyStats.pushed > 0 && (
               <p className="font-mono text-[10px] text-[hsl(var(--priority-2))]">
                 {dailyStats.pushed} escalated
               </p>

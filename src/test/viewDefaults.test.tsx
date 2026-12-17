@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { CalendarView } from '@/components/CalendarView';
 import { useTaskStore } from '@/store/taskStore';
 import { useTimezoneStore } from '@/store/timezoneStore';
@@ -31,11 +31,61 @@ describe('view entry defaults', () => {
     expect(useTaskStore.getState().weekSubMode).toBe('timeline');
   });
 
-  it('selects the app’s current day when Month opens and again when reopened', () => {
+  it('previews days on hover in Month, locks on click until leaving or clicking elsewhere, and defaults to today on reopen', () => {
     const first = render(<CalendarView />);
-    expect(screen.getByRole('heading', { name: 'Saturday, Oct 10' })).toBeInTheDocument();
+    const today = { name: 'Saturday, October 10' };
+    const oct9 = { name: 'Friday, October 9' };
+    expect(screen.getByRole('button', today)).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('heading', { name: /^Saturday\s*October 10$/ })).toBeInTheDocument();
+
+    // Hover previews without locking
+    fireEvent.mouseEnter(screen.getByRole('button', oct9));
+    expect(screen.getByRole('heading', { name: /^Friday\s*October 9$/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', oct9)).toHaveAttribute('aria-pressed', 'false');
+
+    // Click locks onto Friday, October 9 and ignores hovering other days
+    fireEvent.click(screen.getByRole('button', oct9));
+    expect(screen.getByRole('button', oct9)).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.mouseEnter(screen.getByRole('button', today));
+    expect(screen.getByRole('heading', { name: /^Friday\s*October 9$/ })).toBeInTheDocument();
+
+    // Clicking outside unlocks
+    fireEvent.click(screen.getByText('October 2026'));
+    expect(screen.getByRole('button', oct9)).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('heading', { name: /^Saturday\s*October 10$/ })).toBeInTheDocument();
+
+    // Leaving and reopening starts unlocked on today
+    fireEvent.click(screen.getByRole('button', oct9));
+    expect(screen.getByRole('button', oct9)).toHaveAttribute('aria-pressed', 'true');
     first.unmount();
     render(<CalendarView />);
-    expect(screen.getByRole('heading', { name: 'Saturday, Oct 10' })).toBeInTheDocument();
+    expect(screen.getByRole('button', oct9)).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('heading', { name: /^Saturday\s*October 10$/ })).toBeInTheDocument();
+  });
+
+  it('navigates between months on horizontal trackpad swipe and touch swipe without locking the touched day', () => {
+    const { container } = render(<CalendarView />);
+    const monthRoot = container.querySelector('.paper-month') as HTMLElement;
+    expect(screen.getByText('October 2026')).toBeInTheDocument();
+
+    // Trackpad swipe left (deltaX > 0 accumulated past threshold) -> November 2026
+    fireEvent.wheel(monthRoot, { deltaX: 90, deltaY: 0 });
+    fireEvent.wheel(monthRoot, { deltaX: 90, deltaY: 0 });
+    expect(screen.getByText('November 2026')).toBeInTheDocument();
+
+    // Advance past cooldown, then trackpad swipe right (deltaX < 0) -> October 2026
+    vi.advanceTimersByTime(550);
+    fireEvent.wheel(monthRoot, { deltaX: -90, deltaY: 0 });
+    fireEvent.wheel(monthRoot, { deltaX: -90, deltaY: 0 });
+    expect(screen.getByText('October 2026')).toBeInTheDocument();
+
+    // Touch swipe right starting on a day button -> September 2026, without locking Oct 9
+    const oct9Btn = screen.getByRole('button', { name: 'Friday, October 9' });
+    fireEvent.touchStart(oct9Btn, { touches: [{ clientX: 80, clientY: 160 }] });
+    fireEvent.touchMove(oct9Btn, { touches: [{ clientX: 180, clientY: 164 }] });
+    fireEvent.touchEnd(oct9Btn, { changedTouches: [{ clientX: 180, clientY: 164 }] });
+    fireEvent.click(oct9Btn);
+    expect(screen.getByText('September 2026')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Saturday\s*October 10$/ })).toBeInTheDocument();
   });
 });

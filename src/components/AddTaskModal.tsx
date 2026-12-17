@@ -1,4 +1,6 @@
 import { taskTitleFields, finishTaskCapture } from '@/lib/titleCapture';
+import { useNaturalTitleMeta } from '@/hooks/useNaturalTitleMeta';
+import { NaturalMetaChips } from '@/components/NaturalMetaChips';
 import { useState, useRef } from 'react';
 import { incrementEntryCount } from '@/hooks/useEntryHint';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -44,6 +46,7 @@ export function AddTaskModal() {
   const [newCatInline, setNewCatInline] = useState('');
   const [confirmClose, setConfirmClose] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const { parsed, dismissSpan, resetIgnored, reparse } = useNaturalTitleMeta(title, categories);
 
   const hasUnsavedChanges = () =>
     title.trim().length > 0 || category !== '' || icon !== null || priority !== 0;
@@ -55,6 +58,7 @@ export function AddTaskModal() {
     setPriority(0);
     setCategory('');
     setIcon(null);
+    resetIgnored();
     setConfirmClose(false);
     setOpen(false);
   };
@@ -68,16 +72,17 @@ export function AddTaskModal() {
   };
 
   const handleSubmit = () => {
-    const cleanTitle = title.replace(/#\S*$/, '').replace(/@\S*$/, '').replace(/\/\/\S*$/, '').trim();
+    const split = reparse(title.replace(/@\S*$/, '').trim());
+    const cleanTitle = split.title;
     if (!cleanTitle) return;
     const id = addTask({
       ...taskTitleFields(cleanTitle),
-      date,
-      time,
-      duration,
+      date: split.dueDate ?? date,
+      time: split.time ?? time,
+      duration: split.duration ?? duration,
       priority,
       type: 'one-time',
-      category: category || undefined,
+      category: category || split.category || undefined,
       icon: icon || undefined,
     });
     void finishTaskCapture(id);
@@ -88,6 +93,7 @@ export function AddTaskModal() {
     setPriority(0);
     setCategory('');
     setIcon(null);
+    resetIgnored();
     setOpen(false);
   };
 
@@ -292,9 +298,14 @@ export function AddTaskModal() {
                     className="w-full bg-transparent font-display font-bold text-foreground text-lg leading-tight focus:outline-none placeholder:text-muted-foreground/25"
                     autoFocus
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !title.match(/#\S+$/) && !title.match(/@\S*$/)) handleSubmit();
+                      if (e.key === 'Enter' && !title.match(/@\S*$/)) handleSubmit();
                     }}
                   />
+                  {parsed.spans.some(s => !(s.kind === 'tag' && category)) && (
+                    <div className="paper-meta-row !mb-0 mt-2 items-center">
+                      <NaturalMetaChips spans={parsed.spans} onDismiss={dismissSpan} hideTag={!!category} />
+                    </div>
+                  )}
                   <TagAutocomplete
                     inputValue={title}
                     inputRef={titleInputRef as React.RefObject<HTMLInputElement>}

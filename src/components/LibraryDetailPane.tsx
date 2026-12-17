@@ -11,6 +11,8 @@ import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { TagAutocomplete } from '@/components/TagAutocomplete';
 import { TagPickerMenu } from '@/components/TagPickerMenu';
+import { useNaturalTitleMeta } from '@/hooks/useNaturalTitleMeta';
+import { NaturalMetaChips } from '@/components/NaturalMetaChips';
 import { DurationPicker } from '@/components/ScrollWheelPicker';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -21,6 +23,7 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { formatLocalDate, parseLocalDate } from '@/lib/dateOnly';
 import { removeAttachmentFile } from '@/lib/attachmentUrl';
 import { parseSubtaskText } from '@/lib/parseSubtaskText';
+import { HideUntilPicker } from '@/components/HideUntilPicker';
 
 function formatDuration(m: number): string {
   const h = Math.floor(m / 60);
@@ -63,6 +66,11 @@ function SubtaskRow({ subtask, onToggle, onDelete, onChange }: {
         }`}
         placeholder="Subtask…"
       />
+      {subtask.scheduledTaskId && !subtask.completed && (
+        <span className="mt-1.5 shrink-0 font-mono text-[10px] text-muted-foreground/60 px-1.5 py-0.5 rounded bg-muted/40">
+          Scheduled
+        </span>
+      )}
       <button
         onClick={onDelete}
         className="p-0.5 mt-1 text-muted-foreground/20 hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
@@ -79,7 +87,9 @@ interface LibraryDetailPaneProps {
 }
 
 export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
-  const { updateItem, deleteItem, categories, addCategory } = useLibraryStore();
+  const { updateItem, deleteItem, categories, addCategory, setHiddenUntil, hideAvailable } = useLibraryStore();
+  // Read live: Hide until is saved at once, apart from the debounced fields.
+  const hiddenUntil = useLibraryStore((s) => s.items.find((i) => i.id === item.id)?.hiddenUntil);
   const [title, setTitle] = useState(item.title);
   const [note, setNote] = useState(item.note || '');
   const [duration, setDuration] = useState(item.defaultDuration);
@@ -102,9 +112,27 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
   const newSubtaskRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const autoSaveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const justHydratedRef = useRef(true);
+  const latestDoSaveRef = useRef<() => void>(() => {});
 
-  // Reset state when item changes
+  const { parsed, ignored, dismissSpan, seedFromText, reparse } = useNaturalTitleMeta(
+    title,
+    categories,
+    { allowTime: false, allowHide: hideAvailable },
+  );
+
+  const dismissKind = (kind: 'date' | 'duration' | 'tag' | 'hide') => {
+    parsed.spans.filter((s) => s.kind === kind).forEach(dismissSpan);
+  };
+
+  // Reset state when item changes, flushing any pending edit for the previous item first
   useEffect(() => {
+    if (autoSaveRef.current) {
+      clearTimeout(autoSaveRef.current);
+      autoSaveRef.current = null;
+      latestDoSaveRef.current();
+    }
+    justHydratedRef.current = true;
     setTitle(item.title);
     setNote(item.note || '');
     setDuration(item.defaultDuration);
@@ -117,6 +145,7 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
     setAttachments(item.attachments || []);
     setNewSubtaskText('');
     setLightboxIndex(null);
+    seedFromText(item.title);
   }, [item.id]);
 
   useEffect(() => {
@@ -130,38 +159,93 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
         window.innerWidth < 768);
     if (!isTouch) titleRef.current?.focus();
   }, [item.id]);
-  useEffect(() => () => { if (autoSaveRef.current) clearTimeout(autoSaveRef.current); }, []);
+  useEffect(() => () => {
+    if (autoSaveRef.current) {
+      clearTimeout(autoSaveRef.current);
+      autoSaveRef.current = null;
+      latestDoSaveRef.current();
+    }
+  }, []);
 
-  // Auto-save on changes
-  const doSave = () => {
+  // Auto-save on changes (applying any active natural-language metadata spans)
+  const doSave = (overrides?: {
+    title?: string;
+    duration?: number;
+    category?: string;
+    dueDate?: string;
+  }) => {
+    const rawTitle = overrides?.title ?? title;
+    const live = reparse(rawTitle);
+    const nextTitle = (live.title.trim() || item.title);
+    const nextDuration = overrides?.duration ?? live.duration ?? duration;
+    const nextCategory = overrides?.category ?? live.category ?? category;
+    const nextDueDate = overrides?.dueDate !== undefined ? overrides.dueDate : (live.dueDate ?? dueDate);
     updateItem(item.id, {
-      title: title.trim() || item.title,
+      title: nextTitle,
       note,
-      defaultDuration: duration,
-      category,
+      defaultDuration: nextDuration,
+      category: nextCategory,
       isUrgent,
       isImportant,
-      dueDate: dueDate || null,
+      dueDate: nextDueDate || null,
       subtasks,
       attachments,
       icon: icon || undefined,
     });
+    // After the due date, so "hide until" is held to it.
+    if (live.hiddenUntil) setHiddenUntil(item.id, live.hiddenUntil);
+  };
+  latestDoSaveRef.current = () => doSave();
+
+  const commitParsedTitle = (opts?: { saveNow?: boolean }) => {
+    const live = reparse(title);
+    if (live.spans.length === 0) {
+      if (opts?.saveNow && autoSaveRef.current) {
+        clearTimeout(autoSaveRef.current);
+        autoSaveRef.current = null;
+        doSave();
+      }
+      return;
+    }
+    const nextTitle = live.title.trim() || title;
+    const nextDueDate = live.dueDate ?? dueDate;
+    const nextCategory = live.category ?? category;
+    const nextDuration = live.duration ?? duration;
+    setTitle(nextTitle);
+    if (live.dueDate) setDueDate(live.dueDate);
+    if (live.category) setCategory(live.category);
+    if (live.duration) setDuration(live.duration);
+    if (opts?.saveNow) {
+      if (autoSaveRef.current) {
+        clearTimeout(autoSaveRef.current);
+        autoSaveRef.current = null;
+      }
+      doSave({
+        title: nextTitle,
+        duration: nextDuration,
+        category: nextCategory,
+        dueDate: nextDueDate,
+      });
+    }
   };
 
   useEffect(() => {
+    if (justHydratedRef.current) {
+      justHydratedRef.current = false;
+      return;
+    }
     if (autoSaveRef.current) clearTimeout(autoSaveRef.current);
     autoSaveRef.current = setTimeout(() => {
       autoSaveRef.current = null;
-      doSave();
+      latestDoSaveRef.current();
     }, 600);
     return () => {
       if (autoSaveRef.current) clearTimeout(autoSaveRef.current);
-      autoSaveRef.current = null;
     };
-  }, [title, note, duration, category, icon, isUrgent, isImportant, dueDate, subtasks, attachments]);
+  }, [title, note, duration, category, icon, isUrgent, isImportant, dueDate, subtasks, attachments, ignored]);
 
   // Closing the editor must not cancel a pending edit (including a newly
-  // selected tag) just because the autosave debounce has not elapsed yet.
+  // selected tag or natural-language span) just because the autosave debounce has not elapsed yet.
   const handleClose = () => {
     if (autoSaveRef.current) {
       clearTimeout(autoSaveRef.current);
@@ -265,7 +349,7 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
               </button>
             </PopoverTrigger>
             <PopoverContent className="w-56 p-3 z-[10000]" align="start" onClick={(e) => e.stopPropagation()}>
-              <DurationPicker duration={duration} onChange={setDuration} />
+              <DurationPicker duration={duration} onChange={(m) => { dismissKind('duration'); setDuration(m); }} />
             </PopoverContent>
           </Popover>
 
@@ -287,6 +371,7 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
                 mode="single"
                 selected={dueDate ? parseLocalDate(dueDate) : undefined}
                 onSelect={(d) => {
+                  dismissKind('date');
                   if (d) setDueDate(formatLocalDate(d));
                   else setDueDate('');
                   setTimeout(() => setShowDuePicker(false), 0);
@@ -304,6 +389,7 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
                     key={opt.label}
                     onClick={(e) => {
                       e.stopPropagation();
+                      dismissKind('date');
                       const d = new Date();
                       d.setDate(d.getDate() + opt.days);
                       setDueDate(formatLocalDate(d));
@@ -315,7 +401,7 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
                   </button>
                 ))}
                 {dueDate && (
-                  <button onClick={(e) => { e.stopPropagation(); setDueDate(''); setTimeout(() => setShowDuePicker(false), 0); }}
+                  <button onClick={(e) => { e.stopPropagation(); dismissKind('date'); setDueDate(''); setTimeout(() => setShowDuePicker(false), 0); }}
                     className="ml-auto text-[10px] font-mono text-muted-foreground/40 hover:text-destructive/60">
                     Clear
                   </button>
@@ -323,6 +409,17 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
               </div>
             </PopoverContent>
           </Popover>
+
+          {hideAvailable && (
+            <HideUntilPicker
+              hiddenUntil={hiddenUntil}
+              dueDate={dueDate || null}
+              onChange={(day) => { dismissKind('hide'); setHiddenUntil(item.id, day); }}
+              className={(active) => `flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
+                active ? 'text-foreground/70 bg-muted/40 hover:bg-muted/60' : 'text-muted-foreground/40 bg-muted/30 hover:bg-muted/50'
+              }`}
+            />
+          )}
 
           <Popover open={showCatPicker} onOpenChange={setShowCatPicker}>
             <PopoverTrigger asChild>
@@ -338,7 +435,7 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
             <PopoverContent className="w-44 p-1 z-[10000]" align="start" onClick={(e) => e.stopPropagation()}>
               <TagPickerMenu
                 value={category}
-                onChange={(v) => setCategory(v)}
+                onChange={(v) => { dismissKind('tag'); setCategory(v); }}
                 onClose={() => setShowCatPicker(false)}
               />
             </PopoverContent>
@@ -406,13 +503,26 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
             ref={titleRef}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitParsedTitle({ saveNow: true });
+              }
+            }}
+            onBlur={() => commitParsedTitle({ saveNow: true })}
             placeholder="What needs doing…"
             className="paper-sheet-title-input w-full bg-transparent text-foreground leading-tight focus:outline-none placeholder:text-muted-foreground/40 mb-2"
           />
+          {parsed.spans.length > 0 && (
+            <div className="paper-meta-row !mb-2 items-center">
+              <NaturalMetaChips spans={parsed.spans} onDismiss={dismissSpan} />
+            </div>
+          )}
           <TagAutocomplete
             inputValue={title}
             inputRef={titleRef as React.RefObject<HTMLInputElement>}
             onSelectTag={(cat, cleaned) => {
+              dismissKind('tag');
               setTitle(cleaned);
               setCategory(cat.value);
             }}

@@ -1,192 +1,186 @@
 import { useMemo } from 'react';
 import { useTaskStore } from '@/store/taskStore';
 import { useLibraryStore } from '@/store/libraryStore';
-import { useBillingStore, type TagBillingSettings } from '@/store/billingStore';
+import { useBillingStore, type Invoice, type TagBillingSettings } from '@/store/billingStore';
+import { useEarlierWorkStore } from '@/store/earlierWorkStore';
+import { useClientStore } from '@/store/clientStore';
+import { invoicedThrough, withHistoryClients } from '@/lib/billing/history';
+import { generatedNames, type LabelContext } from '@/lib/billing/labels';
 import { parseISO, isWithinInterval, subDays } from 'date-fns';
-import { findBillableAncestor } from '@/lib/billingInheritance';
+import {
+  fromMinor, groupByClient, isSupportedCurrency, normalizeHistory, summarizeProjects,
+  type BillingOverview, type ClientGroup, type DateRange, type Ledger, type ProjectSummary,
+} from '@/lib/billing';
+
+/*
+ * Zustand adapters for the shared billing calculation in src/lib/billing.
+ * Every billing surface (overview, tag detail, draft, editor, preview and
+ * export) reads amounts through these, so they cannot disagree.
+ */
+
+/** Billing history as the calculation needs it (moved to src/lib/billing/ledger.ts; kept here for existing imports). */
+export { ledgerFromInvoices } from '@/lib/billing/ledger';
+import { ledgerFromInvoices } from '@/lib/billing/ledger';
+
+/**
+ * Everything the billing calculation reads, once. With the proposed
+ * earlier-work model, invoices saved before allocations are normalized as
+ * earlier (v1) invoices; otherwise they feed the current pooled subtraction.
+ */
+export function useEarlierContext() {
+  const tasks = useTaskStore(s => s.tasks);
+  const invoices = useBillingStore(s => s.invoices);
+  const categories = useLibraryStore(s => s.categories);
+  const model = useEarlierWorkStore(s => s.model);
+  const sourceSchema = useEarlierWorkStore(s => s.sourceSchema);
+  const decisions = useEarlierWorkStore(s => s.decisions);
+  const answers = useEarlierWorkStore(s => s.answers);
+  const loaded = useBillingStore(s => s.loaded);
+  const loadError = useBillingStore(s => s.loadError);
+  const effective = useBillingSettings();
+  return useMemo(() => {
+    // Tag archival changes planning visibility, never financial ownership.
+    const active = effective;
+    const history = model !== 'baseline'
+      ? normalizeHistory(invoices.filter(i => !i.allocations && i.status !== 'draft'), sourceSchema)
+      : null;
+    const labels: LabelContext = { categories, projectTags: active.filter(s => s.billable && !s.parentOnly).map(s => s.tagValue) };
+    return {
+      enabled: model === 'proposed', automatic: model === 'automatic', tasks, settings: active, ledger: ledgerFromInvoices(invoices),
+      earlier: history?.earlier ?? [], incomplete: history?.incomplete ?? [], decisions, answers,
+      // A failed or partial load, or a row of unknown version, never reads as "nothing was invoiced".
+      historyUnavailable: model === 'automatic' && (!loaded || !!loadError || (history?.incomplete.length ?? 0) > 0),
+      generatedNames: (tag: string) => generatedNames(tag, labels),
+      // Automatic model: work under a grouping folder up to its last invoice is history, not setup.
+      invoicedThrough: model === 'automatic' ? invoicedThrough(invoices) : undefined,
+    };
+  }, [tasks, effective, invoices, categories, model, sourceSchema, decisions, answers, loaded, loadError]);
+}
+
+/**
+ * Billing settings as every billing surface should read them. With the
+ * automatic model, a project saved without a client takes the one client its
+ * earlier invoices went to (src/lib/billing/history.ts). Nothing is saved.
+ */
+export function useBillingSettings(): TagBillingSettings[] {
+  const settings = useBillingStore(s => s.settings);
+  const invoices = useBillingStore(s => s.invoices);
+  const clients = useClientStore(s => s.clients);
+  const model = useEarlierWorkStore(s => s.model);
+  return useMemo(() => (model === 'automatic' ? withHistoryClients(settings, invoices, clients) : settings), [settings, invoices, clients, model]);
+}
+
+export function useBillingOverview(options: { range?: DateRange; excludeInvoiceId?: string } = {}): BillingOverview & { groups: ClientGroup[] } {
+  const ctx = useEarlierContext();
+  const start = options.range?.start;
+  const end = options.range?.end;
+  const exclude = options.excludeInvoiceId;
+  return useMemo(() => {
+    const overview = summarizeProjects(ctx.tasks, ctx.settings, ctx.ledger, {
+      range: start && end ? { start, end } : undefined, excludeInvoiceId: exclude,
+      earlier: ctx.enabled ? { invoices: ctx.earlier, decisions: ctx.decisions } : undefined,
+      continuity: ctx.automatic ? { invoices: ctx.earlier, answers: ctx.answers, generatedNames: ctx.generatedNames } : undefined,
+      historyUnavailable: ctx.historyUnavailable, invoicedThrough: ctx.invoicedThrough,
+    });
+    return { ...overview, groups: groupByClient(overview.projects) };
+  }, [ctx, start, end, exclude]);
+}
+
+/**
+ * One project's summary, e.g. for a tag's detail in Insights or its charges in
+ * Clients. Archived tags retain their financial ownership and balances.
+ */
+export function useProjectSummary(tagValue: string): ProjectSummary | undefined {
+  const overview = useBillingOverview();
+  const ctx = useEarlierContext();
+  const all = useBillingSettings();
+  const found = overview.projects.find(p => p.tag === tagValue);
+  return useMemo(() => {
+    if (found) return found;
+    const own = all.find(s => s.tagValue === tagValue);
+    if (!own || !own.billable) return undefined;
+    const settings = [...ctx.settings.filter(s => s.tagValue !== tagValue), own];
+    return summarizeProjects(ctx.tasks, settings, ctx.ledger, {
+      continuity: ctx.automatic ? { invoices: ctx.earlier, answers: ctx.answers, generatedNames: ctx.generatedNames } : undefined,
+      earlier: ctx.enabled ? { invoices: ctx.earlier, decisions: ctx.decisions } : undefined,
+      historyUnavailable: ctx.historyUnavailable,
+    }).projects.find(p => p.tag === tagValue);
+  }, [found, all, ctx, tagValue]);
+}
 
 export interface BillableTagRow {
   tagValue: string;
   label: string;
   settings: TagBillingSettings;
-  /** Total completed minutes across all time (or in date range if applied) */
+  /** Completed minutes this project owns (nearest billable tag, never rolled up twice). */
   completedMinutes: number;
-  /** Already-invoiced minutes for this tag (across all invoices ever) */
+  /** Minutes already claimed or covered by earlier invoices. */
   invoicedMinutes: number;
-  /** Unbilled minutes = completed - invoiced (clamped >= 0) */
+  /** Minutes available to invoice now. */
   unbilledMinutes: number;
-  /** Calculated unbilled amount based on rateType */
+  /** Amount available to invoice now, from the shared calculation. */
   unbilledAmount: number;
-  /** Status: 'active' if hours logged in past 7 days, else 'unbilled' if unbilled > 0, else last invoice status. */
+  /** Minutes held for review because an older invoice may already include them. */
+  heldMinutes: number;
   status: 'active' | 'unbilled' | 'invoiced' | 'paid';
 }
 
 /**
- * Compute completed time (minutes) per tag, optionally narrowed by [start, end].
- * Includes subtags rolled up into parent.
+ * Completed minutes per tag with subtags rolled into their ancestors. For
+ * charts only: a parent's rolled-up total is never an invoice quantity.
  */
 export function useCompletedMinutesByTag(start?: Date, end?: Date): Map<string, number> {
   const tasks = useTaskStore(s => s.tasks);
   return useMemo(() => {
     const map = new Map<string, number>();
     for (const t of tasks) {
-      if (t.archiveReason === 'deleted') continue;
-      if (!t.completed) continue;
+      if (t.archiveReason === 'deleted' || !t.completed || t.inWaitingRoom) continue;
       const cat = t.category || '';
       if (!cat) continue;
-      if (start && end) {
-        const d = parseISO(t.date);
-        if (!isWithinInterval(d, { start, end })) continue;
-      }
-      const mins = t.duration || 30;
-      // Add to direct tag
-      map.set(cat, (map.get(cat) || 0) + mins);
-      // Roll up to ancestors
+      if (start && end && !isWithinInterval(parseISO(t.date), { start, end })) continue;
+      const mins = t.duration ?? 30;
       const parts = cat.split('/');
-      for (let i = 1; i < parts.length; i++) {
-        const ancestor = parts.slice(0, i).join('/');
-        map.set(ancestor, (map.get(ancestor) || 0) + mins);
+      for (let i = parts.length; i >= 1; i--) {
+        const tag = parts.slice(0, i).join('/');
+        map.set(tag, (map.get(tag) || 0) + mins);
       }
     }
     return map;
   }, [tasks, start, end]);
 }
 
-export function useBillableTagRows(start?: Date, end?: Date): BillableTagRow[] {
+export function useBillableTagRows(range?: DateRange): BillableTagRow[] {
   const settings = useBillingStore(s => s.settings);
   const invoices = useBillingStore(s => s.invoices);
   const categories = useLibraryStore(s => s.categories);
-  const minutesByTag = useCompletedMinutesByTag(start, end);
   const tasks = useTaskStore(s => s.tasks);
-
-  // Minutes attributed to the NEAREST billable anchor only — so a parent
-  // billable tag does NOT double-count minutes that actually belong to a
-  // billable subtag beneath it. Only counts anchors that are themselves
-  // billable (parentOnly anchors are ignored as accumulators).
-  const minutesByAnchor = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const t of tasks) {
-      if (t.archiveReason === 'deleted') continue;
-      if (!t.completed) continue;
-      const cat = t.category || '';
-      if (!cat) continue;
-      if (start && end) {
-        const d = parseISO(t.date);
-        if (!isWithinInterval(d, { start, end })) continue;
-      }
-      const anchor = findBillableAncestor(cat, settings);
-      if (!anchor || !anchor.billable) continue;
-      const mins = t.duration || 30;
-      map.set(anchor.tagValue, (map.get(anchor.tagValue) || 0) + mins);
-    }
-    return map;
-  }, [tasks, settings, start, end]);
-
-  // Tags with completed time in the last 7 days (rolled up to ancestors).
-  const recentlyActiveTags = useMemo(() => {
-    const cutoff = subDays(new Date(), 7);
-    const set = new Set<string>();
-    for (const t of tasks) {
-      if (t.archiveReason === 'deleted') continue;
-      if (!t.completed) continue;
-      const cat = t.category || '';
-      if (!cat) continue;
-      const d = parseISO(t.date);
-      if (d < cutoff) continue;
-      set.add(cat);
-      const parts = cat.split('/');
-      for (let i = 1; i < parts.length; i++) {
-        set.add(parts.slice(0, i).join('/'));
-      }
-    }
-    return set;
-  }, [tasks]);
+  const { projects } = useBillingOverview({ range });
 
   return useMemo(() => {
-    // Build the union: tags with explicit settings + any category that
-    // inherits billable status from a billable ancestor.
-    const settingsByTag = new Map(settings.map(s => [s.tagValue, s]));
-    const archivedTagValues = new Set(
-      categories.filter(c => c.archived).map(c => c.value)
-    );
-    const billableTagValues = new Set<string>();
-
-    // Direct billable settings (skip archived tags)
-    for (const s of settings) {
-      if (!s.billable) continue;
-      if (archivedTagValues.has(s.tagValue)) continue;
-      billableTagValues.add(s.tagValue);
-    }
-
-    // Inherited: any category whose ancestor is billable
-    for (const cat of categories) {
-      if (cat.archived) continue;
-      const anc = findBillableAncestor(cat.value, settings);
-      if (anc) billableTagValues.add(cat.value);
-    }
-
-    const rows: BillableTagRow[] = [];
-    for (const tagValue of billableTagValues) {
-      // Effective settings: direct settings if present, else inherited from ancestor
-      const direct = settingsByTag.get(tagValue);
-      const inherited = !direct?.billable
-        ? findBillableAncestor(tagValue, settings)
-        : undefined;
-      const eff: TagBillingSettings = direct?.billable
-        ? direct
-        : (direct
-            ? { ...direct, billable: true, rateType: inherited!.rateType, hourlyRate: direct.hourlyRate || inherited!.hourlyRate, flatRate: direct.flatRate || inherited!.flatRate, flatItems: direct.flatItems.length ? direct.flatItems : inherited!.flatItems, currency: direct.currency || inherited!.currency, clientId: direct.clientId ?? inherited!.clientId, clientName: direct.clientName || inherited!.clientName }
-            : { ...inherited!, id: `inherited-${tagValue}`, tagValue });
-
-      const label = categories.find(c => c.value === tagValue)?.label || tagValue;
-      // For inherited (no direct settings), only count THIS leaf tag's own minutes
-      // (the parent row will roll up parent+all descendants via existing logic).
-      // To avoid double counting, only count direct minutes for inherited rows.
-      const completedMinutes = direct?.billable
-        ? (minutesByAnchor.get(tagValue) || 0)
-        : 0; // Inherited rows are informational; their time is already in the parent's roll-up
-      const invoicedMinutes = invoices
-        .flatMap(inv => inv.items)
-        .filter(it => it.tagValue === tagValue)
-        .reduce((sum, it) => sum + it.hours * 60, 0);
-      const unbilledMinutes = Math.max(0, completedMinutes - invoicedMinutes);
-      const unbilledHours = unbilledMinutes / 60;
-      const unbilledAmount =
-        eff.rateType === 'hourly'
-          ? unbilledHours * eff.hourlyRate
-          : invoicedMinutes > 0 ? 0 : eff.flatRate;
-
-      let status: 'active' | 'unbilled' | 'invoiced' | 'paid' = 'unbilled';
-      if (unbilledMinutes <= 0) {
-        const tagInvoices = invoices
-          .filter(inv => inv.items.some(it => it.tagValue === tagValue))
-          .sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
-        if (tagInvoices.length > 0) status = tagInvoices[0].status;
-      }
-      if (recentlyActiveTags.has(tagValue)) status = 'active';
-
-      rows.push({
-        tagValue,
-        label,
-        settings: eff,
-        completedMinutes,
-        invoicedMinutes,
-        unbilledMinutes,
-        unbilledAmount,
+    const cutoff = subDays(new Date(), 7);
+    const recent = new Set(projects.filter(p => p.work.some(w => parseISO(w.date) >= cutoff)).map(p => p.tag));
+    return projects.map(p => {
+      const cfg = settings.find(s => s.tagValue === p.tag)!;
+      const tagInvoices = invoices.filter(inv => inv.items.some(it => it.tagValue === p.tag))
+        .sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
+      let status: BillableTagRow['status'] = p.amountMinor > 0 || p.availableMinutes > 0 ? 'unbilled'
+        : tagInvoices[0]?.status === 'paid' ? 'paid' : tagInvoices.length ? 'invoiced' : 'unbilled';
+      if (recent.has(p.tag)) status = 'active';
+      return {
+        tagValue: p.tag,
+        label: categories.find(c => c.value === p.tag)?.label || p.tag,
+        settings: cfg,
+        completedMinutes: p.completedMinutes,
+        invoicedMinutes: p.completedMinutes - p.availableMinutes - p.heldMinutes,
+        unbilledMinutes: p.availableMinutes,
+        unbilledAmount: isSupportedCurrency(p.currency) ? fromMinor(p.amountMinor, p.currency) : 0,
+        heldMinutes: p.heldMinutes,
         status,
-      });
-    }
-
-    // Hide rows that have zero own activity AND no billing history.
-    // For direct billable parents: their minutes now exclude billable subtags,
-    // so a parent whose time is fully covered by billable children correctly
-    // drops out. Flat-rate tags are kept regardless so the flat fee remains
-    // visible until invoiced.
-    const filtered = rows.filter(r => {
-      if (r.settings.rateType === 'flat') return true;
-      return r.completedMinutes > 0 || r.invoicedMinutes > 0;
-    });
-
-    return filtered.sort((a, b) => b.unbilledAmount - a.unbilledAmount);
-  }, [settings, invoices, categories, minutesByAnchor, recentlyActiveTags]);
+      };
+    })
+      .filter(r => r.settings.rateType === 'flat' ? true : r.completedMinutes > 0 || r.invoicedMinutes > 0)
+      .sort((a, b) => b.unbilledAmount - a.unbilledAmount);
+    // tasks is listed so "active" follows completions immediately.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projects, settings, invoices, categories, tasks]);
 }

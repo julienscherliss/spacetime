@@ -26,9 +26,12 @@ import { WaitingRoom } from '@/components/WaitingRoom';
 import { ArchivePanel, type ArchiveFocus } from '@/components/ArchivePanel';
 import { TouchDragGhost } from '@/components/TouchDragGhost';
 import { SettingsPanel } from '@/components/SettingsPanel';
+import { DayWindowPrompt } from '@/components/DayWindowPrompt';
 import { HelpPanel } from '@/components/HelpPanel';
 import { InventoryDropZones } from '@/components/InventoryDropZones';
 import { ReflectionSheet } from '@/components/ReflectionSheet';
+import { CheckInPrompt } from '@/components/CheckInPrompt';
+import { useTimezoneStore } from '@/store/timezoneStore';
 import { CarryIndicator } from '@/components/CarryIndicator';
 import { AnalyticsPanel } from '@/components/analytics/AnalyticsPanel';
 import { BillingPanel } from '@/components/billing/BillingPanel';
@@ -48,12 +51,14 @@ import { installUndoShortcuts } from '@/lib/undoHistory';
 const Index = () => {
   const { viewMode, daySubMode, weekSubMode, routinesEnabled, moveOverdueToWaitingRoom } = useTaskStore();
   const librarySidebarOpen = useLibraryStore((s) => s.panelOpen && s.sidebarMode);
+  const checkInsRollout = useTimezoneStore((s) => s.checkInsRollout);
   useNativeNotifications();
   useForegroundReminders();
   useLiveActivities();
   useBillingSubtagWatcher();
   const [waitingOpen, setWaitingOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsFocusSection, setSettingsFocusSection] = useState<'day-window' | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiveFocus, setArchiveFocus] = useState<ArchiveFocus | null>(null);
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
@@ -114,14 +119,24 @@ const Index = () => {
     return () => window.removeEventListener('toggle-waiting-room', handler);
   }, []);
 
-  // Listen for settings toggle from nav
+  // Listen for settings toggle from nav, or targeted open requests (e.g. from DayWindowPrompt)
   useEffect(() => {
     const handler = () => setSettingsOpen((o) => !o);
-    const close = () => setSettingsOpen(false);
+    const openTargeted = (e: Event) => {
+      const detail = (e as CustomEvent<{ section?: 'day-window' }>).detail;
+      setSettingsFocusSection(detail?.section ?? null);
+      setSettingsOpen(true);
+    };
+    const close = () => {
+      setSettingsOpen(false);
+      setSettingsFocusSection(null);
+    };
     window.addEventListener('toggle-settings', handler);
+    window.addEventListener('open-settings', openTargeted);
     window.addEventListener('close-settings', close);
     return () => {
       window.removeEventListener('toggle-settings', handler);
+      window.removeEventListener('open-settings', openTargeted);
       window.removeEventListener('close-settings', close);
     };
   }, []);
@@ -151,6 +166,13 @@ const Index = () => {
     const handler = () => setBillingOpen((o) => !o);
     window.addEventListener('toggle-billing', handler);
     return () => window.removeEventListener('toggle-billing', handler);
+  }, []);
+
+  // Open Billing (never toggle) when a tag asks for its billing settings.
+  useEffect(() => {
+    const handler = () => setBillingOpen(true);
+    window.addEventListener('open-billing', handler);
+    return () => window.removeEventListener('open-billing', handler);
   }, []);
 
   // Listen for help panel open requests (e.g. from drag blocked info button)
@@ -262,8 +284,14 @@ const Index = () => {
       <TouchDragGhost />
       <CarryIndicator />
       <InventoryDropZones />
-      <ReflectionSheet />
-      <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      {checkInsRollout ? <CheckInPrompt /> : <ReflectionSheet />}
+      <DayWindowPrompt />
+      <SettingsPanel
+        open={settingsOpen}
+        onClose={() => { setSettingsOpen(false); setSettingsFocusSection(null); }}
+        focusSection={settingsFocusSection}
+        onFocusHandled={() => setSettingsFocusSection(null)}
+      />
       <AnalyticsPanel open={analyticsOpen} onClose={() => setAnalyticsOpen(false)} />
       <ArchivePanel open={archiveOpen} focus={archiveFocus} onClose={() => setArchiveOpen(false)} />
       <BillingPanel open={billingOpen} onClose={() => setBillingOpen(false)} />

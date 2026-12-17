@@ -130,7 +130,7 @@ export function LibraryDueDatePrompt() {
         </PopoverAnchor>
       )}
       <PopoverContent
-        className="w-auto p-0 z-[9999]"
+        className="paper-menu-pop w-auto p-0 z-[9999]"
         data-date-autocomplete
         align={pending?.align ?? 'end'}
         side={pending?.side ?? 'top'}
@@ -140,7 +140,7 @@ export function LibraryDueDatePrompt() {
           today={new Date(getTodayInTz(timezone) + 'T12:00:00')}
           selected={date ? new Date(date + 'T12:00:00') : undefined}
           onSelect={(d) => { if (d) commit(formatYMD(d)); }}
-          className="p-3 pointer-events-auto"
+          className="paper-calendar p-3 pointer-events-auto"
         />
         <div className="flex items-center gap-1.5 px-3 pb-2">
           {[

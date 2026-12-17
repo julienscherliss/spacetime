@@ -135,6 +135,19 @@ Deno.serve(async (req) => {
     });
   }
 
+  // Ledger rows are removed in one transaction before the per-table database
+  // cleanup. Legacy deployments may lack this exact RPC.
+  const { error: ledgerError } = await admin.rpc("billing_delete_account_ledger", { p_user: userId });
+  const ledgerRpcMissing = ledgerError?.code === "PGRST202" &&
+    ledgerError.message.includes("public.billing_delete_account_ledger");
+  if (ledgerError && !ledgerRpcMissing) {
+    console.error("Account ledger removal failed", ledgerError);
+    return new Response(JSON.stringify({ error: "data_delete_failed", tables: ["invoice_ledger"] }), {
+      status: 500,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+
   const errors: Record<string, string> = {};
 
   // Preserve the Auth identity on partial failure so the owner can retry.

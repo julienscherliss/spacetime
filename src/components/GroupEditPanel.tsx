@@ -41,7 +41,8 @@ export function GroupEditPanel() {
   const pickupFromGroup = useTaskStore((s) => s.pickupFromGroup);
   const deleteTask = useTaskStore((s) => s.deleteTask);
   const updateTask = useTaskStore((s) => s.updateTask);
-  const rebalanceGroupChildren = useTaskStore((s) => s.rebalanceGroupChildren);
+  const adjustChildAllocation = useTaskStore((s) => s.adjustChildAllocation);
+  const reorderGroupChild = useTaskStore((s) => s.reorderGroupChild);
 
   const group = useMemo(
     () => tasks.find((t) => t.id === editingTaskId && t.type === 'group'),
@@ -83,19 +84,11 @@ export function GroupEditPanel() {
     const idx = children.findIndex((c) => c.id === childId);
     const swapIdx = idx + dir;
     if (idx < 0 || swapIdx < 0 || swapIdx >= children.length) return;
-    const a = children[idx];
-    const b = children[swapIdx];
-    updateTask(a.id, { groupOrder: b.groupOrder });
-    updateTask(b.id, { groupOrder: a.groupOrder });
-    // Re-run layout so times re-flow in scheduler order.
-    setTimeout(() => rebalanceGroupChildren(group.id), 0);
+    reorderGroupChild(childId, swapIdx);
   };
 
   const adjustChildDuration = (child: Task, delta: number) => {
-    const current = child.preferredDuration ?? child.duration ?? 30;
-    const next = Math.max(MIN_CHILD_DURATION, current + delta);
-    updateTask(child.id, { preferredDuration: next });
-    setTimeout(() => rebalanceGroupChildren(group.id), 0);
+    adjustChildAllocation(child.id, delta);
   };
 
   const handleUngroupChild = (child: Task) => {

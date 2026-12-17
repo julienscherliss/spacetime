@@ -1,20 +1,22 @@
-import { formatTime12h, timeToMinutes } from '@/hooks/useCurrentTime';
+import { formatTime12h, snapTo15, timeToMinutes } from '@/hooks/useCurrentTime';
 import { getAppClock, scheduledWindow } from '@/lib/appEntryDestination';
 import { calendarEventKey, convertedCalendarEventKeys } from '@/lib/calendarConversion';
 import { useCalendarStore } from '@/store/calendarStore';
 import { libraryFieldsFromTask, useLibraryStore } from '@/store/libraryStore';
 import { useTaskStore, type Task } from '@/store/taskStore';
 import { useTimezoneStore } from '@/store/timezoneStore';
+import { useCheckInsStore } from '@/store/checkInsStore';
 import { getOccupiedSlots, slotsOverlap, wouldOverlap } from '@/utils/collisionDetection';
 
 export const FOCUS_GRACE_MINUTES = 5;
 
 export function canAdjustFocusTask(task: Task) {
+  const checkInsRollout = useTimezoneStore.getState().checkInsRollout;
   return task.type === 'one-time' && !task.completed && !task.archivedAt && !task.archiveReason &&
     !task.inWaitingRoom && !task.groupId && !task.linked && !task.linkedGroupId &&
     !task.isRoutine && !task.recurrence && !task.seriesId && !task.recurrenceParentId &&
     !task.isRecurrenceInstance && !task.sourceCalendarId && !task.sourceCalendarEventId &&
-    task.priority !== 3 && !!scheduledWindow(task);
+    (checkInsRollout || task.priority !== 3) && !!scheduledWindow(task);
 }
 
 const changed = 'The session changed. Check the time and try again.';
@@ -27,19 +29,43 @@ function liveSession(task: Task) {
   if (!window || date !== task.date || !canAdjustFocusTask(task) ||
       !useTaskStore.getState().tasks.includes(task) ||
       minutes < window.start || minutes >= window.end + FOCUS_GRACE_MINUTES) return null;
-  return { ...window, elapsed: minutes - window.start, remaining: window.end - minutes };
+  return { ...window, remaining: window.end - minutes };
+}
+
+export function getContinueLaterSplit(duration: number, remaining: number) {
+  if (remaining <= 0 || remaining >= duration) return null;
+  const elapsed = Math.min(duration, snapTo15(duration - remaining));
+  return { elapsed, remaining: duration - elapsed };
 }
 
 export function continueLater(task: Task, previewMinutes: number) {
   const session = liveSession(task);
-  if (!session || session.elapsed <= 0 || session.remaining <= 0 ||
-      session.remaining !== previewMinutes) return changed;
-  // Save the unfinished work first. Never shorten the original before the
-  // Library has accepted the continuation. Completing invalidates repeat taps.
-  useLibraryStore.getState().addFromSchedule({
-    ...libraryFieldsFromTask(task), duration: session.remaining,
-  });
-  useTaskStore.getState().completeTask(task.id, session.elapsed);
+  const split = session && getContinueLaterSplit(session.end - session.start, session.remaining);
+  if (!split || split.remaining !== previewMinutes) return changed;
+
+  // Save the unfinished work before shortening the original.
+  if (split.remaining > 0) {
+    const library = useLibraryStore.getState();
+    const linkedParent = task.linkedParentLibraryId
+      ? library.items.find((i) => i.id === task.linkedParentLibraryId && !i.deletedAt)
+      : undefined;
+    if (linkedParent) {
+      library.updateItem(linkedParent.id, {
+        defaultDuration: linkedParent.defaultDuration + split.remaining,
+        subtasks: (linkedParent.subtasks || []).map((st) =>
+          st.id === task.linkedSubtaskId ? { ...st, scheduledTaskId: undefined } : st,
+        ),
+      });
+    } else {
+      library.addFromSchedule({
+        ...libraryFieldsFromTask(task), duration: split.remaining,
+      });
+    }
+  }
+  useTaskStore.getState().completeTask(task.id, split.elapsed);
+  if (split.elapsed > 0) {
+    useCheckInsStore.getState().recordMeaningfulProgress(task.logicalTaskId || task.id);
+  }
   return null;
 }
 

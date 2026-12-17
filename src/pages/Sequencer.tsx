@@ -162,6 +162,8 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
   const setEditingTask = useTaskStore((s) => s.setEditingTask);
   const addTask = useTaskStore((s) => s.addTask);
   const updateTask = useTaskStore((s) => s.updateTask);
+  const moveTask = useTaskStore((s) => s.moveTask);
+  const reorderTask = useTaskStore((s) => s.reorderTask);
   const resizeTask = useTaskStore((s) => s.resizeTask);
   const routinesEnabled = useTaskStore((s) => s.routinesEnabled);
   const categories = useLibraryStore((s) => s.categories);
@@ -216,6 +218,7 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
       if (!t.time) continue;
       const start = timeToMinutes(t.time);
       const dur = t.duration ?? 30;
+      if (dur <= 0) continue;
       const end = start + dur;
       const fromSlot = Math.floor((start - dayStartMin) / SLOT_MIN);
       const toSlot = Math.ceil((end - dayStartMin) / SLOT_MIN) - 1;
@@ -678,7 +681,12 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
             });
           }
         } else {
-          updateTask(g.taskId, { time: newTime, date: dateStr });
+          const orig = useTaskStore.getState().tasks.find((t) => t.id === g.taskId);
+          if (orig && orig.date !== dateStr) {
+            moveTask(g.taskId, dateStr, newTime, undefined, { source: 'sequencer-drag' });
+          } else {
+            reorderTask(g.taskId, newTime);
+          }
         }
       }
       endGesture();
@@ -692,7 +700,7 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
       endGesture();
       return;
     }
-  }, [tasks, dateStr, routinesEnabled, addTask, updateTask, resizeTask, setEditingTask, endGesture, handleTaskDoubleComplete]);
+  }, [tasks, dateStr, routinesEnabled, addTask, moveTask, reorderTask, resizeTask, setEditingTask, endGesture, handleTaskDoubleComplete]);
 
   // Attach window listeners while a gesture is active.
   useEffect(() => {
@@ -750,12 +758,20 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
       if (dropped.fromLibrary && dropped.libraryItemId) {
         scheduleLibraryItem(dropped.libraryItemId, dateStr, newTime, dropDuration);
       } else {
-        updateTask(dropped.taskId, {
-          date: dateStr,
-          time: newTime,
-          duration: dropDuration,
-          inWaitingRoom: false,
-        });
+        const orig = useTaskStore.getState().tasks.find((t) => t.id === dropped.taskId);
+        if (orig && orig.date !== dateStr) {
+          moveTask(dropped.taskId, dateStr, newTime, dropDuration, {
+            source: 'sequencer-drag',
+            isPlacementFromInventory: Boolean(orig.inWaitingRoom),
+          });
+        } else {
+          updateTask(dropped.taskId, {
+            date: dateStr,
+            time: newTime,
+            duration: dropDuration,
+            inWaitingRoom: false,
+          });
+        }
       }
       e.preventDefault();
       return;
@@ -906,7 +922,7 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
         holdTimer,
       };
     }
-  }, [hitTestSlot, cells, tasks, activateTaskDrag, dateStr, routinesEnabled, addTask, updateTask]);
+  }, [hitTestSlot, cells, tasks, activateTaskDrag, dateStr, routinesEnabled, addTask, moveTask, updateTask]);
 
   const dateObj = new Date(dateStr + 'T12:00:00');
   const dateLabel = dateObj.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });

@@ -263,7 +263,7 @@ export function WeekListView() {
   };
 
   return (
-    <div className="max-w-3xl mx-auto px-3 sm:px-4">
+    <div className="max-w-3xl mx-auto px-6 sm:px-4">
       {/* Sticky week header */}
       <div className="paper-list-head sticky top-[env(safe-area-inset-top)] sm:top-12 z-30 bg-background">
         <div className="py-3 flex items-center justify-between gap-2">
@@ -328,7 +328,6 @@ export function WeekListView() {
                 data-past={isPast || undefined}
               >
                 <span>{dayDate.toLocaleDateString('en-US', { weekday: 'short' })} {dayDate.getDate()}</span>
-                {isEmpty && <span className="paper-list-empty">Nothing scheduled</span>}
               </button>
 
               {/* Task rows — indented under the date number, kept compact */}

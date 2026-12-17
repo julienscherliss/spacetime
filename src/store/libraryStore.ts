@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { Task } from '@/store/taskStore';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { accountCacheStorage } from '@/lib/ownedDeviceCache';
+import { getLocalDayDiff } from '@/lib/dateOnly';
 
 export type LibraryCategory = string;
 
@@ -19,6 +20,8 @@ export interface LibrarySubtask {
   id: string;
   title: string;
   completed: boolean;
+  /** Scheduled first-step task id while this checklist step is currently on the timeline. */
+  scheduledTaskId?: string;
 }
 
 export interface LibraryAttachment {
@@ -37,6 +40,14 @@ export interface LibraryTask {
   isUrgent: boolean;
   isImportant: boolean;
   dueDate: string | null;
+  /**
+   * Hide until (local YYYY-MM-DD): the day the task comes back into the Library.
+   * Independent of the due date (when it must be done) and of scheduling (when
+   * it will be worked on); never later than the due date. Absent when visible.
+   */
+  hiddenUntil?: string;
+  /** Stable logical work identity preserved across Library <-> Schedule transfers. */
+  logicalTaskId?: string;
   subtasks: LibrarySubtask[];
   attachments?: LibraryAttachment[];
   /** Optional Lucide icon name from src/lib/iconLibrary.ts. Overrides the
@@ -50,8 +61,29 @@ export interface LibraryTask {
 }
 
 export type LibraryDraft = Pick<LibraryTask, 'title'> & Partial<Pick<LibraryTask,
-  'category' | 'note' | 'isUrgent' | 'isImportant' | 'dueDate' | 'subtasks' | 'attachments' | 'icon'
+  'category' | 'note' | 'isUrgent' | 'isImportant' | 'dueDate' | 'logicalTaskId' | 'subtasks' | 'attachments' | 'icon' | 'hiddenUntil'
 >> & { duration?: number };
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A task is out of the Library until its Hide until day arrives; it then returns on its own, quietly. */
+export function isHiddenFromLibrary(item: Pick<LibraryTask, 'hiddenUntil'>, today: Date = new Date()): boolean {
+  return !!item.hiddenUntil && DAY.test(item.hiddenUntil) && getLocalDayDiff(item.hiddenUntil, today) > 0;
+}
+
+/**
+ * The Hide until day to store: never after the due date (a task can't be
+ * hidden past when it's needed), and nothing once the day has arrived.
+ */
+export function normalizeHiddenUntil(
+  hiddenUntil: string | null | undefined,
+  dueDate: string | null | undefined,
+  today: Date = new Date(),
+): string | undefined {
+  if (!hiddenUntil || !DAY.test(hiddenUntil)) return undefined;
+  const day = dueDate && DAY.test(dueDate) && hiddenUntil > dueDate ? dueDate : hiddenUntil;
+  return getLocalDayDiff(day, today) > 0 ? day : undefined;
+}
 
 export function libraryFieldsFromTask(task: Task): LibraryDraft {
   return {
@@ -60,6 +92,7 @@ export function libraryFieldsFromTask(task: Task): LibraryDraft {
     category: task.category,
     note: task.description,
     dueDate: task.dueDate ?? null,
+    logicalTaskId: task.logicalTaskId || task.id,
     subtasks: task.subtasks,
     attachments: task.attachments,
     icon: task.icon,
@@ -72,6 +105,7 @@ export function taskFieldsFromLibrary(item: LibraryTask) {
     description: item.note || undefined,
     category: item.category || undefined,
     dueDate: item.dueDate ?? undefined,
+    logicalTaskId: item.logicalTaskId || item.id,
     subtasks: item.subtasks,
     attachments: item.attachments,
     icon: item.icon,
@@ -80,6 +114,37 @@ export function taskFieldsFromLibrary(item: LibraryTask) {
 
 type SortMode = 'recent' | 'alpha' | 'category' | 'due';
 type FilterCategory = string | 'all';
+export type LibraryDueHorizon = 'all' | '10d' | '30d';
+
+const DUE_HORIZON_DAYS: Record<Exclude<LibraryDueHorizon, 'all'>, number> = {
+  '10d': 10,
+  '30d': 30,
+};
+
+export function normalizeLibraryDueHorizon(
+  dueHorizon: unknown,
+  legacyHideFutureTasks?: unknown,
+): LibraryDueHorizon {
+  if (dueHorizon === 'all' || dueHorizon === '10d' || dueHorizon === '30d') {
+    return dueHorizon;
+  }
+  return legacyHideFutureTasks === true ? '10d' : 'all';
+}
+
+export function nextLibraryDueHorizon(current: LibraryDueHorizon): LibraryDueHorizon {
+  if (current === 'all') return '10d';
+  if (current === '10d') return '30d';
+  return 'all';
+}
+
+export function isWithinLibraryDueHorizon(
+  dueDate: string | null | undefined,
+  horizon: LibraryDueHorizon,
+  baseDate: Date,
+): boolean {
+  if (horizon === 'all' || !dueDate) return true;
+  return getLocalDayDiff(dueDate, baseDate) <= DUE_HORIZON_DAYS[horizon];
+}
 
 interface FilterState {
   category: FilterCategory;
@@ -93,7 +158,7 @@ interface LibraryState {
   panelOpen: boolean;
   sidebarMode: boolean;
   showDetails: boolean;
-  hideFutureTasks: boolean;
+  dueHorizon: LibraryDueHorizon;
   reopenAfterCarryDrop: boolean;
   sortMode: SortMode;
   filters: FilterState;
@@ -110,13 +175,19 @@ interface LibraryState {
   setPanelOpen: (open: boolean) => void;
   setSidebarMode: (mode: boolean) => void;
   setShowDetails: (show: boolean) => void;
-  setHideFutureTasks: (hide: boolean) => void;
+  setDueHorizon: (horizon: LibraryDueHorizon) => void;
   setReopenAfterCarryDrop: (v: boolean) => void;
   setSortMode: (mode: SortMode) => void;
   setFilterCategory: (cat: FilterCategory) => void;
   setFilter: (patch: Partial<FilterState>) => void;
   addItem: (title: string, category?: LibraryCategory, dueDate?: string | null) => string;
-  updateItem: (id: string, updates: Partial<Pick<LibraryTask, 'title' | 'note' | 'category' | 'defaultDuration' | 'isUrgent' | 'isImportant' | 'dueDate' | 'subtasks' | 'attachments' | 'icon'>>) => void;
+  updateItem: (id: string, updates: Partial<Pick<LibraryTask, 'title' | 'note' | 'category' | 'defaultDuration' | 'isUrgent' | 'isImportant' | 'dueDate' | 'logicalTaskId' | 'subtasks' | 'attachments' | 'icon'>>) => void;
+  /** Hide a task until a day (null shows it now). Clamped to its due date. */
+  setHiddenUntil: (id: string, day: string | null) => void;
+  /** Hidden tasks under the current filters, soonest return first. */
+  getHiddenItems: () => LibraryTask[];
+  /** Whether the account's database can store Hide until (set by sync after load). */
+  hideAvailable: boolean;
   deleteItem: (id: string) => void;
   completeItem: (id: string) => void;
   uncompleteItem: (id: string) => void;
@@ -127,16 +198,58 @@ interface LibraryState {
   addCategory: (name: string, customValue?: string) => void;
   removeCategory: (value: string) => void;
   renameCategory: (value: string, newLabel: string) => void;
+  renameCategoryLabel: (value: string, newLabel: string) => boolean;
   reorderCategory: (value: string, direction: 'left' | 'right') => void;
   moveCategory: (fromValue: string, toValue: string) => void;
   reparentTag: (tagValue: string, newParent: string | null) => void;
   setCategoryIcon: (value: string, icon: string | null) => void;
   archiveCategory: (value: string) => void;
   unarchiveCategory: (value: string) => void;
-  repairCategoryDrift: () => void;
 }
 
 const generateId = () => crypto.randomUUID();
+
+/** The Library's tag, urgency and due-date filters. */
+function applyFilters(list: LibraryTask[], filters: FilterState): LibraryTask[] {
+  let filtered = list;
+  if (filters.category === 'none') {
+    filtered = filtered.filter((i) => !i.category);
+  } else if (filters.category === WORK_FILTER) {
+    const work = workTagSource?.() ?? new Set<string>();
+    filtered = filtered.filter((i) => !!i.category && work.has(i.category));
+  } else if (filters.category !== 'all') {
+    // Include subtags: if filtering by "work", also show "work/design"
+    filtered = filtered.filter((i) =>
+      i.category === filters.category ||
+      (i.category && i.category.startsWith(filters.category + '/'))
+    );
+  }
+  if (filters.urgency === 'urgent') {
+    filtered = filtered.filter((i) => i.isUrgent);
+  } else if (filters.urgency === 'important') {
+    filtered = filtered.filter((i) => i.isImportant);
+  }
+  if (filters.hasDueDate === true) {
+    filtered = filtered.filter((i) => i.dueDate);
+  } else if (filters.hasDueDate === false) {
+    filtered = filtered.filter((i) => !i.dueDate);
+  }
+  return filtered;
+}
+
+/** Apply a Hide until day (or keep the current one), clamped to the due date; drops the field when visible. */
+function withHiddenUntil(item: LibraryTask, day: string | null | undefined): LibraryTask {
+  const next = { ...item };
+  const hiddenUntil = normalizeHiddenUntil(day, next.dueDate);
+  if (hiddenUntil) next.hiddenUntil = hiddenUntil;
+  else delete next.hiddenUntil;
+  return next;
+}
+
+/** The Library's Work filter: every tag in the virtual Work folder, subtags included. */
+export const WORK_FILTER = '__work';
+let workTagSource: (() => Set<string>) | null = null;
+export function setWorkTagSource(source: () => Set<string>) { workTagSource = source; }
 
 const normalizeCategoryValue = (value: string) => value.trim().toLowerCase().replace(/\s+/g, '-');
 
@@ -181,7 +294,8 @@ export const useLibraryStore = create<LibraryState>()(
       panelOpen: false,
       sidebarMode: false,
       showDetails: false,
-      hideFutureTasks: false,
+      dueHorizon: 'all',
+      hideAvailable: false,
       reopenAfterCarryDrop: false,
       sortMode: 'due',
       filterCategory: 'all',
@@ -194,7 +308,7 @@ export const useLibraryStore = create<LibraryState>()(
       setPanelOpen: (open) => set({ panelOpen: open }),
       setSidebarMode: (mode) => set({ sidebarMode: mode }),
       setShowDetails: (show) => set({ showDetails: show }),
-      setHideFutureTasks: (hide) => set({ hideFutureTasks: hide }),
+      setDueHorizon: (dueHorizon) => set({ dueHorizon }),
       setReopenAfterCarryDrop: (v) => set({ reopenAfterCarryDrop: v }),
       setSortMode: (mode) => set({ sortMode: mode }),
       editingItemId: null,
@@ -232,11 +346,11 @@ export const useLibraryStore = create<LibraryState>()(
 
       updateItem: (id, updates) =>
         set((s) => ({
-          items: s.items.map((i) => (i.id === id ? {
+          items: s.items.map((i) => (i.id === id ? withHiddenUntil({
             ...i,
             ...updates,
             category: updates.category !== undefined ? normalizeCategoryValue(updates.category) : i.category,
-          } : i)),
+          }, i.hiddenUntil) : i)),
           categories: mergeCategories(
             s.items.map((i) => (i.id === id ? {
               ...i,
@@ -290,6 +404,16 @@ export const useLibraryStore = create<LibraryState>()(
           ),
         })),
 
+      setHiddenUntil: (id, day) =>
+        set((s) => ({ items: s.items.map((i) => (i.id === id ? withHiddenUntil(i, day) : i)) })),
+
+      getHiddenItems: () => {
+        const { items, filters } = get();
+        const today = new Date();
+        return applyFilters(items.filter((i) => !i.completed && !i.deletedAt && isHiddenFromLibrary(i, today)), filters)
+          .sort((a, b) => (a.hiddenUntil! < b.hiddenUntil! ? -1 : a.hiddenUntil! > b.hiddenUntil! ? 1 : a.title.localeCompare(b.title)));
+      },
+
       addFromSchedule: (source, duration = 30) => {
         const draft = typeof source === 'string' ? { title: source } : source;
         // Whitelist persisted fields so prompt anchors and callbacks stay out of storage.
@@ -303,10 +427,13 @@ export const useLibraryStore = create<LibraryState>()(
           isUrgent: draft.isUrgent ?? false,
           isImportant: draft.isImportant ?? false,
           dueDate: draft.dueDate ?? null,
+          logicalTaskId: draft.logicalTaskId,
           subtasks: draft.subtasks ?? [],
           attachments: draft.attachments,
           icon: draft.icon,
         };
+        const hiddenUntil = normalizeHiddenUntil(draft.hiddenUntil, item.dueDate);
+        if (hiddenUntil) item.hiddenUntil = hiddenUntil;
         set((s) => {
           const items = [item, ...s.items];
           return { items, categories: mergeCategories(items, s.categories) };
@@ -316,32 +443,9 @@ export const useLibraryStore = create<LibraryState>()(
 
       getFilteredItems: () => {
         const { items, sortMode, filters } = get();
-        let filtered = items.filter((i) => !i.completed && !i.deletedAt);
-
-        // Category filter
-        if (filters.category === 'none') {
-          filtered = filtered.filter((i) => !i.category);
-        } else if (filters.category !== 'all') {
-          // Include subtags: if filtering by "work", also show "work/design"
-          filtered = filtered.filter((i) => 
-            i.category === filters.category || 
-            (i.category && i.category.startsWith(filters.category + '/'))
-          );
-        }
-
-        // Urgency filter
-        if (filters.urgency === 'urgent') {
-          filtered = filtered.filter((i) => i.isUrgent);
-        } else if (filters.urgency === 'important') {
-          filtered = filtered.filter((i) => i.isImportant);
-        }
-
-        // Due date filter
-        if (filters.hasDueDate === true) {
-          filtered = filtered.filter((i) => i.dueDate);
-        } else if (filters.hasDueDate === false) {
-          filtered = filtered.filter((i) => !i.dueDate);
-        }
+        // Hidden tasks (Hide until) stay out of the Library and its previews until their day.
+        const today = new Date();
+        let filtered = applyFilters(items.filter((i) => !i.completed && !i.deletedAt && !isHiddenFromLibrary(i, today)), filters);
 
         switch (sortMode) {
           case 'alpha':
@@ -390,6 +494,30 @@ export const useLibraryStore = create<LibraryState>()(
             items: nextItems,
           };
         });
+      },
+
+      // Project names are display labels, not billing/task identifiers.
+      renameCategoryLabel: (value, newLabel) => {
+        const trimmed = newLabel.trim();
+        const { categories } = get();
+        const cat = categories.find(c => c.value === value);
+        if (!cat || !trimmed || trimmed.includes('/')) return false;
+        const depth = value.split('/').length - 1;
+        const parent = value.split('/').slice(0, -1).join('/');
+        if (categories.some(c => c.value !== value
+          && c.value.split('/').slice(0, -1).join('/') === parent
+          && c.label.split(' / ').pop()?.trim().toLowerCase() === trimmed.toLowerCase())) return false;
+        set(s => ({
+          categories: s.categories.map(c => {
+            if (c.value !== value && !c.value.startsWith(value + '/')) return c;
+            const parts = c.label.split(' / ');
+            // Legacy leaf-only labels need no parent prefix rewritten.
+            if (c.value === value) parts[parts.length - 1] = trimmed;
+            else if (parts.length === c.value.split('/').length) parts[depth] = trimmed;
+            return { ...c, label: parts.join(' / ') };
+          }).sort((a, b) => a.label.localeCompare(b.label)),
+        }));
+        return true;
       },
 
       renameCategory: (value, newLabel) => {
@@ -595,41 +723,16 @@ export const useLibraryStore = create<LibraryState>()(
         }));
       },
 
-      // ── Integrity sweep ──────────────────────────────────────────
-      // Detects categories where the leaf slug (in `value`) doesn't match
-      // the slugified leaf segment of `label`, and rewrites the value (with
-      // cascade to subtags + tasks). This self-heals any drift caused by
-      // legacy renames or external data edits.
-      repairCategoryDrift: () => {
-        const cats = get().categories;
-        // Sort by depth ascending so parents get fixed before children.
-        const sorted = [...cats].sort(
-          (a, b) => a.value.split('/').length - b.value.split('/').length
-        );
-        for (const cat of sorted) {
-          const leafLabel = (cat.label.split(' / ').pop() || '').trim();
-          if (!leafLabel) continue;
-          const expected = normalizeCategoryValue(leafLabel);
-          if (!expected) continue;
-          const actualLeaf = cat.value.split('/').pop() || '';
-          if (actualLeaf === expected) continue;
-          // Skip if a target with that slug already exists at this level.
-          const segments = cat.value.split('/');
-          segments[segments.length - 1] = expected;
-          const targetValue = segments.join('/');
-          if (get().categories.some(c => c.value === targetValue)) continue;
-          // Reuse renameCategory for the cascade — pass current leaf label.
-          get().renameCategory(cat.value, leafLabel);
-        }
-      },
     }),
     {
       name: 'do-library-store', storage: createJSONStorage(() => accountCacheStorage),
       partialize: (state) => ({ items: state.items, categories: state.categories,
-        sidebarMode: state.sidebarMode, showDetails: state.showDetails, hideFutureTasks: state.hideFutureTasks, sortMode: state.sortMode, filters: state.filters,
+        sidebarMode: state.sidebarMode, showDetails: state.showDetails, dueHorizon: state.dueHorizon, sortMode: state.sortMode, filters: state.filters,
         filterCategory: state.filterCategory }),
       merge: (persisted: any, current: any) => {
-        const merged = { ...current, ...persisted, hideFutureTasks: persisted?.hideFutureTasks === true, panelOpen: false, editingItemId: null, reopenAfterCarryDrop: false };
+        const dueHorizon = normalizeLibraryDueHorizon(persisted?.dueHorizon, persisted?.hideFutureTasks);
+        const merged = { ...current, ...persisted, dueHorizon, panelOpen: false, editingItemId: null, reopenAfterCarryDrop: false };
+        delete merged.hideFutureTasks;
         // Ensure new fields exist on old items
         if (merged.items) {
           merged.items = merged.items.map((i: any) => ({

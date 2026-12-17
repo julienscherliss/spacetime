@@ -25,9 +25,9 @@ export function taskTotals(tasks: Task[]) {
   let completedMinutes = 0;
   let completedCount = 0;
   for (const t of tasks) {
-    scheduledMinutes += t.duration || 30;
+    scheduledMinutes += t.duration ?? 30;
     if (t.completed) {
-      completedMinutes += t.duration || 30;
+      completedMinutes += t.duration ?? 30;
       completedCount++;
     }
   }

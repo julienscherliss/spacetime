@@ -1,11 +1,11 @@
-import { getScheduleTopOffset, getScheduleViewportHeight } from '@/lib/scheduleViewport';
+import { getScheduleTopOffset, getScheduleViewportHeight, getTimelineContentTop } from '@/lib/scheduleViewport';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Clock, RotateCcw, Scan, Maximize } from 'lucide-react';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { Task } from '@/store/taskStore';
 import { timeToMinutes } from '@/hooks/useCurrentTime';
 import { START_HOUR, END_HOUR } from '@/components/TimelineColumn';
-import { SCALE_MIN, SCALE_MAX, animatePinchZoom } from '@/hooks/useTimeScale';
+import { SCALE_MIN, animatePinchZoom, getEffectiveMax } from '@/hooks/useTimeScale';
 
 /** Padding (px) above and below the framed area */
 const FRAME_PADDING = 40;
@@ -22,6 +22,7 @@ interface FitViewButtonProps {
   tasks: Task[];
   scrollRef: React.RefObject<HTMLElement>;
   hourHeight: number;
+  minScale?: number;
   setScale: (v: number) => void;
   resetZoom: () => void;
   nowMinutes: number;
@@ -62,12 +63,12 @@ function getActiveTaskCenter(tasks: Task[], nowMinutes: number): number {
 }
 
 function getTimelineDocTop(scrollRef: React.RefObject<HTMLElement>): number {
-  if (!scrollRef.current) return 0;
-  const rect = scrollRef.current.getBoundingClientRect();
-  return rect.top + window.scrollY;
+  return getTimelineContentTop(scrollRef.current);
 }
 
-export function FitViewButton({ tasks, scrollRef, hourHeight, setScale, resetZoom, nowMinutes, hideButton }: FitViewButtonProps) {
+export function FitViewButton({ tasks, scrollRef, hourHeight, minScale, setScale, resetZoom, nowMinutes, hideButton }: FitViewButtonProps) {
+  const effectiveMax = getEffectiveMax();
+  const effectiveMin = Math.min(effectiveMax, Math.max(SCALE_MIN, minScale ?? SCALE_MIN));
   const [menuOpen, setMenuOpen] = useState(false);
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const didLongPress = useRef(false);
@@ -93,6 +94,7 @@ export function FitViewButton({ tasks, scrollRef, hourHeight, setScale, resetZoo
         timelineDocTop: timelineTop,
         duration: 250,
         setScale,
+        minScale: effectiveMin,
         onComplete: () => { zoomCancelRef.current = null; },
       });
       return;
@@ -101,7 +103,7 @@ export function FitViewButton({ tasks, scrollRef, hourHeight, setScale, resetZoo
     const { earliest, latest } = bounds;
     const spanHours = (latest - earliest) / 60;
     let targetScale = (viewH - FRAME_PADDING * 2) / spanHours;
-    targetScale = Math.max(SCALE_MIN, Math.min(SCALE_MAX, targetScale));
+    targetScale = Math.max(effectiveMin, Math.min(effectiveMax, targetScale));
 
     const midMin = (earliest + latest) / 2;
 
@@ -113,9 +115,10 @@ export function FitViewButton({ tasks, scrollRef, hourHeight, setScale, resetZoo
       timelineDocTop: timelineTop,
       duration: 250,
       setScale,
+      minScale: effectiveMin,
       onComplete: () => { zoomCancelRef.current = null; },
     });
-  }, [tasks, scrollRef, hourHeight, setScale, nowMinutes]);
+  }, [tasks, scrollRef, hourHeight, effectiveMin, effectiveMax, setScale, nowMinutes]);
 
   const focusCurrent = useCallback(() => {
     zoomCancelRef.current?.();
@@ -126,7 +129,7 @@ export function FitViewButton({ tasks, scrollRef, hourHeight, setScale, resetZoo
 
     const windowHours = 5;
     let targetScale = viewH / windowHours;
-    targetScale = Math.max(SCALE_MIN, Math.min(SCALE_MAX, targetScale));
+    targetScale = Math.max(effectiveMin, Math.min(effectiveMax, targetScale));
 
     zoomCancelRef.current = animatePinchZoom({
       fromScale: hourHeight,
@@ -136,10 +139,11 @@ export function FitViewButton({ tasks, scrollRef, hourHeight, setScale, resetZoo
       timelineDocTop: timelineTop,
       duration: 250,
       setScale,
+      minScale: effectiveMin,
       onComplete: () => { zoomCancelRef.current = null; },
     });
     setMenuOpen(false);
-  }, [scrollRef, hourHeight, nowMinutes, tasks, setScale]);
+  }, [scrollRef, hourHeight, effectiveMin, effectiveMax, nowMinutes, tasks, setScale]);
 
   const frameAll = useCallback(() => {
     zoomCancelRef.current?.();
@@ -149,7 +153,7 @@ export function FitViewButton({ tasks, scrollRef, hourHeight, setScale, resetZoo
 
     const totalHours = END_HOUR - START_HOUR;
     let targetScale = (viewH - FRAME_PADDING) / totalHours;
-    targetScale = Math.max(SCALE_MIN, Math.min(SCALE_MAX, targetScale));
+    targetScale = Math.max(effectiveMin, Math.min(effectiveMax, targetScale));
 
     const midMin = ((START_HOUR + END_HOUR) / 2) * 60;
 
@@ -161,10 +165,11 @@ export function FitViewButton({ tasks, scrollRef, hourHeight, setScale, resetZoo
       timelineDocTop: timelineTop,
       duration: 250,
       setScale,
+      minScale: effectiveMin,
       onComplete: () => { zoomCancelRef.current = null; },
     });
     setMenuOpen(false);
-  }, [scrollRef, hourHeight, setScale]);
+  }, [scrollRef, hourHeight, effectiveMin, effectiveMax, setScale]);
 
   const handlePointerDown = useCallback((e: React.PointerEvent) => {
     didLongPress.current = false;

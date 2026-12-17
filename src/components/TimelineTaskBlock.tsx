@@ -2,18 +2,20 @@ import { MutableRefObject, useRef, useCallback, useEffect, useState } from 'reac
 import { Check } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTimezoneStore, getTodayInTz } from '@/store/timezoneStore';
-import { Task, useTaskStore } from '@/store/taskStore';
+import { Task, useTaskStore, isTaskStillRecurring } from '@/store/taskStore';
 import { HoldToConfirmRing } from '@/components/HoldToConfirmRing';
 import { formatTime12h } from '@/hooks/useCurrentTime';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
 import { useCarryStore } from '@/store/carryStore';
 import { useDragHandoffStore } from '@/store/dragHandoffStore';
 import { useColorSchemeStore } from '@/store/colorSchemeStore';
-import { START_HOUR } from '@/components/TimelineColumn';
+import { END_HOUR, START_HOUR } from '@/components/TimelineColumn';
 import { getOccupiedSlots, findValidPosition } from '@/utils/collisionDetection';
 import { TASK_TEXT_FIT_PX, TASK_TEXT_FIT_PX_COMFORT } from '@/utils/taskClustering';
 import { resolveTaskIcon } from '@/lib/resolveTaskIcon';
 import { useLibraryStore } from '@/store/libraryStore';
+import { getTimelineScrollContainer, isInsideTimelineViewport, scrollTimelineAtDragEdge } from '@/lib/scheduleViewport';
+import type { BudgetPulseMode } from '@/store/budgetPulseStore';
 
 
 interface TimelineTaskBlockProps {
@@ -46,6 +48,10 @@ interface TimelineTaskBlockProps {
   /** When true, render only a small icon glyph (used when the block is too
    *  narrow to fit any legible text). */
   iconOnly?: boolean;
+  /** Extra left offset in pixels when nested inside an expanded Group frame. */
+  leftInsetPx?: number;
+  /** Pulses orange when this task causes a weekly budget to go over limit. */
+  budgetPulseMode?: BudgetPulseMode | null;
 }
 
 const DRAG_THRESHOLD = 8;
@@ -54,13 +60,24 @@ const PICKUP_START_MS = 500; // 0.5s after press: pickup ring begins
 const PICKUP_FILL_MS = 500;  // ring fills over 0.5s (completes at 1.0s)
 const STILLNESS_THRESHOLD = 8; // px — movement under this counts as "still"
 
-function findColumnAtPoint(x: number, y: number): { date: string; element: HTMLElement } | null {
+function findColumnAtPoint(x: number, y: number, allowVerticalOverflow = false): { date: string; element: HTMLElement } | null {
   const cols = document.querySelectorAll<HTMLElement>('[data-timeline-column]');
   for (const col of cols) {
+    if (!isInsideTimelineViewport(col, x, y)) continue;
     const rect = col.getBoundingClientRect();
     if (x >= rect.left && x <= rect.right && y >= rect.top - 50 && y <= rect.bottom + 50) {
       const date = col.getAttribute('data-column-date');
       if (date) return { date, element: col };
+    }
+  }
+  if (allowVerticalOverflow) {
+    for (const col of cols) {
+      if (!isInsideTimelineViewport(col, x, y)) continue;
+      const rect = col.getBoundingClientRect();
+      if (x >= rect.left && x <= rect.right) {
+        const date = col.getAttribute('data-column-date');
+        if (date) return { date, element: col };
+      }
     }
   }
   return null;
@@ -75,7 +92,7 @@ function IconOnlyGlyph({ task }: { task: Task }) {
       <Check
         size={12}
         strokeWidth={2}
-        className="text-muted-foreground/70"
+        className="text-current opacity-75"
         aria-label={task.title}
       />
     );
@@ -85,7 +102,7 @@ function IconOnlyGlyph({ task }: { task: Task }) {
       <Icon
         size={12}
         strokeWidth={1.75}
-        className="text-foreground/70"
+        className="text-current opacity-80"
         aria-label={task.title}
       />
     );
@@ -94,7 +111,7 @@ function IconOnlyGlyph({ task }: { task: Task }) {
   return (
     <span
       aria-label={task.title}
-      className="rounded-full bg-foreground/50"
+      className="rounded-full bg-current opacity-60"
       style={{ width: 6, height: 6 }}
     />
   );
@@ -126,28 +143,30 @@ export function TimelineTaskBlock({
   laneIndex = 0,
   laneCount = 1,
   iconOnly = false,
+  leftInsetPx = 0,
+  budgetPulseMode = null,
 }: TimelineTaskBlockProps) {
+  const checkInsRollout = useTimezoneStore((s) => s.checkInsRollout);
+  const timezone = useTimezoneStore((s) => s.timezone);
   const taskMinutes = task.time ? parseInt(task.time.split(':')[0], 10) * 60 + parseInt(task.time.split(':')[1], 10) : 0;
   const taskEndMinutes = taskMinutes + (task.duration || 30);
-  // Visual lock styling — driven by priority, independent of drag-gating.
-  // (`isLocked` prop only controls interaction behavior now.)
-  const lockedVisuals = task.priority >= 3;
-  // FIXED (priority 2) gets the full active accent fill; LOCKED (3) gets black fill.
-  const fixedVisuals = task.priority === 2;
-  const timezone = useTimezoneStore((s) => s.timezone);
+  // Visual lock & priority styling is disabled when Check-ins replace legacy mobility.
+  const lockedVisuals = !checkInsRollout && task.priority >= 3;
+  const fixedVisuals = !checkInsRollout && task.priority === 2;
   const todayStr = getTodayInTz(timezone);
   const isPastDate = task.date < todayStr;
   const isTodayDate = task.date === todayStr;
-  const isOverdue = !task.completed && !!task.time && (isPastDate || (isTodayDate && taskEndMinutes < nowMinutes));
+  const isOverdue = !task.completed && !!task.time && (isPastDate || (isTodayDate && taskEndMinutes <= nowMinutes));
   const isDraggingThis = useScheduledDragStore((s) => s.active && s.taskId === task.id);
+  const isBundleTarget = useScheduledDragStore((s) => s.active && s.bundleTargetId === task.id);
   const isCarried = useCarryStore((s) => s.carried?.taskId === task.id);
 
   // Each priority renders directly from its scheme stroke + fill so editing
   // the scheme has a 1:1 visible effect on tasks.
   // FLEX(0) + SEMI(1): subtle stroke + soft fill tint, light text.
   // FIXED(2) + LOCK(3): full filled treatment, white/light text.
-  const flexVisuals = task.priority === 0;
-  const semiVisuals = task.priority === 1;
+  const flexVisuals = !checkInsRollout && task.priority === 0;
+  const semiVisuals = !checkInsRollout && task.priority === 1;
 
   // Minimal dot rendering mode (set in Visual Themes panel). When on, every
   // task block uses the same neutral surface and shows the priority color as
@@ -366,16 +385,36 @@ export function TimelineTaskBlock({
       }
 
       // Find which column the pointer is over
-      const col = findColumnAtPoint(e.clientX, e.clientY);
+      const dragState = useScheduledDragStore.getState();
+      const col = findColumnAtPoint(e.clientX, e.clientY, dragState.active);
       if (col) {
+        scrollTimelineAtDragEdge(col.element, e.clientY);
         const colRect = col.element.getBoundingClientRect();
-        const yInCol = e.clientY - colRect.top - useScheduledDragStore.getState().grabOffsetY;
-        const rawMinutes = START_HOUR * 60 + (yInCol / hourHeight) * 60;
-        const snapped = snapTo15(rawMinutes);
-
         const taskDuration = task.duration || 30;
-        const allTasks = useTaskStore.getState().tasks;
-        const routinesOn = useTaskStore.getState().routinesEnabled;
+        const { dayEndHour, tasks: allTasks, routinesEnabled: routinesOn } = useTaskStore.getState();
+        const yInCol = e.clientY - colRect.top - dragState.grabOffsetY;
+        const rawMinutes = START_HOUR * 60 + (yInCol / hourHeight) * 60;
+        let snapped = Math.max(0, Math.min(24 * 60 - taskDuration, snapTo15(rawMinutes)));
+
+        // Expand timeline window live if dragged past current visible bounds.
+        if (rawMinutes < START_HOUR * 60 && START_HOUR > 0) {
+          if (Date.now() - dragState.lastTopExpandAt >= 400) {
+            const nextStart = Math.max(0, START_HOUR - 1);
+            dragState.setExpandedStartHour(nextStart);
+            snapped = Math.max(nextStart * 60, snapped);
+          } else {
+            snapped = Math.max(START_HOUR * 60, snapped);
+          }
+        }
+        if (snapped + taskDuration > END_HOUR * 60 && END_HOUR < 24) {
+          const neededEnd = Math.min(24, Math.ceil((snapped + taskDuration) / 60));
+          dragState.setExpandedEndHour(neededEnd);
+          if (!getTimelineScrollContainer(col.element) && e.clientY > window.innerHeight - 32) {
+            window.scrollBy({ top: 16, behavior: 'auto' });
+          }
+        } else if (snapped + taskDuration <= dayEndHour * 60 && dragState.expandedEndHour !== null) {
+          dragState.setExpandedEndHour(null);
+        }
 
         // Relink detection BEFORE collision clamping: use raw snapped position
         let relinkTarget: string | null = null;
@@ -405,33 +444,137 @@ export function TimelineTaskBlock({
           useScheduledDragStore.getState().setBlocked(false);
           useScheduledDragStore.getState().setCopyMode(false);
           useScheduledDragStore.getState().setUnlinkMode(false);
+          useScheduledDragStore.getState().setBundleTarget(null);
+          useScheduledDragStore.getState().setDropTargetGroup(null);
           useScheduledDragStore.getState().setRelinkMode(true, relinkTarget);
         } else {
-          // Normal collision detection
-          const occupiedSlots = getOccupiedSlots(allTasks, col.date, task.id, routinesOn);
-          const { startMin: clampedMin, blocked } = findValidPosition(snapped, taskDuration, occupiedSlots);
-
-          // NOTE: We intentionally no longer mark priority-constraint violations
-          // as "blocked" during drag. The drop is allowed to proceed and the
-          // Reflection prompt takes over. Only physical collisions stay red.
-          const moveBlocked = blocked;
-
-          useScheduledDragStore.getState().updatePosition(clampedMin);
-          useScheduledDragStore.getState().setTargetDate(col.date);
-          useScheduledDragStore.getState().setBlocked(moveBlocked);
-          useScheduledDragStore.getState().setRelinkMode(false, null);
-
-          // The rightmost 40px opts into a series move for linked tasks,
-          // or a copy for ordinary tasks. Otherwise move only this occurrence.
-          const currentDragState = useScheduledDragStore.getState();
           const copyZone = colRect.right - 40;
-          const inCopyZone = e.clientX >= copyZone && !moveBlocked;
-          if (currentDragState.isLinkedTask) {
-            useScheduledDragStore.getState().setUnlinkMode(!inCopyZone);
+          const inCopyZone = e.clientX >= copyZone;
+          const pointerMin = START_HOUR * 60 + ((e.clientY - colRect.top) / hourHeight) * 60;
+          let ownGroupReorder: { order: number; slotStartMin: number } | null = null;
+          let dropGroup: Task | null = null;
+          let bundleTarget: Task | null = null;
+
+          if (!inCopyZone && task.groupId) {
+            const parentGroup = allTasks.find((g) => g.id === task.groupId && g.type === 'group');
+            if (parentGroup && parentGroup.date === col.date && parentGroup.time) {
+              const gStart = parseInt(parentGroup.time.split(':')[0]) * 60 + parseInt(parentGroup.time.split(':')[1]);
+              const gEnd = gStart + (parentGroup.duration || 30);
+              if (pointerMin >= gStart && pointerMin < gEnd) {
+                const siblings = allTasks
+                  .filter((c) => c.groupId === parentGroup.id && !c.archivedAt)
+                  .sort((a, b) => (a.groupOrder ?? 0) - (b.groupOrder ?? 0));
+                let cursor = gStart;
+                let matchedIdx = siblings.length - 1;
+                let matchedStart = gStart;
+                for (let i = 0; i < siblings.length; i++) {
+                  const sDur = siblings[i].duration || 15;
+                  if (pointerMin >= cursor && pointerMin < cursor + sDur) {
+                    matchedIdx = i;
+                    matchedStart = cursor;
+                    break;
+                  }
+                  cursor += sDur;
+                }
+                ownGroupReorder = { order: matchedIdx, slotStartMin: matchedStart };
+              }
+            }
+          }
+
+          if (!inCopyZone && !ownGroupReorder && task.type !== 'group' && !isTaskStillRecurring(task)) {
+            for (const t of allTasks) {
+              if (t.id === task.id || t.completed || t.archivedAt) continue;
+              if (t.date !== col.date || !t.time) continue;
+              const tStartMin = parseInt(t.time.split(':')[0]) * 60 + parseInt(t.time.split(':')[1]);
+              const tEnd = tStartMin + (t.duration || 30);
+              if (pointerMin < tStartMin || pointerMin >= tEnd) continue;
+              if (t.type === 'group' && task.groupId !== t.id) {
+                dropGroup = t;
+                break;
+              }
+            }
+            if (!dropGroup && !task.groupId) {
+              for (const t of allTasks) {
+                if (t.id === task.id || t.completed || t.archivedAt) continue;
+                if (t.date !== col.date || !t.time) continue;
+                if (t.groupId || t.type === 'group' || isTaskStillRecurring(t)) continue;
+                const tStartMin = parseInt(t.time.split(':')[0]) * 60 + parseInt(t.time.split(':')[1]);
+                const tEnd = tStartMin + (t.duration || 30);
+                if (pointerMin >= tStartMin && pointerMin < tEnd) {
+                  bundleTarget = t;
+                  break;
+                }
+              }
+            }
+          }
+
+          if (ownGroupReorder) {
+            useScheduledDragStore.getState().updatePosition(ownGroupReorder.slotStartMin);
+            useScheduledDragStore.getState().setTargetDate(col.date);
+            useScheduledDragStore.getState().setBlocked(false);
             useScheduledDragStore.getState().setCopyMode(false);
-          } else {
-            useScheduledDragStore.getState().setCopyMode(inCopyZone);
             useScheduledDragStore.getState().setUnlinkMode(false);
+            useScheduledDragStore.getState().setRelinkMode(false, null);
+            useScheduledDragStore.getState().setBundleTarget(null);
+            useScheduledDragStore.getState().setDropTargetGroup(null);
+            useScheduledDragStore.getState().setReorderGroupOrder(ownGroupReorder.order);
+          } else if (dropGroup) {
+            const targetMin = parseInt(dropGroup.time!.split(':')[0]) * 60 + parseInt(dropGroup.time!.split(':')[1]);
+            useScheduledDragStore.getState().updatePosition(targetMin);
+            useScheduledDragStore.getState().setTargetDate(col.date);
+            useScheduledDragStore.getState().setBlocked(false);
+            useScheduledDragStore.getState().setCopyMode(false);
+            useScheduledDragStore.getState().setUnlinkMode(false);
+            useScheduledDragStore.getState().setRelinkMode(false, null);
+            useScheduledDragStore.getState().setBundleTarget(null);
+            useScheduledDragStore.getState().setReorderGroupOrder(null);
+            useScheduledDragStore.getState().setDropTargetGroup(dropGroup.id);
+          } else if (bundleTarget) {
+            const targetMin = parseInt(bundleTarget.time!.split(':')[0]) * 60 + parseInt(bundleTarget.time!.split(':')[1]);
+            useScheduledDragStore.getState().updatePosition(targetMin);
+            useScheduledDragStore.getState().setTargetDate(col.date);
+            useScheduledDragStore.getState().setBlocked(false);
+            useScheduledDragStore.getState().setCopyMode(false);
+            useScheduledDragStore.getState().setUnlinkMode(false);
+            useScheduledDragStore.getState().setRelinkMode(false, null);
+            useScheduledDragStore.getState().setDropTargetGroup(null);
+            useScheduledDragStore.getState().setReorderGroupOrder(null);
+            useScheduledDragStore.getState().setBundleTarget(bundleTarget.id);
+          } else {
+            useScheduledDragStore.getState().setBundleTarget(null);
+            useScheduledDragStore.getState().setDropTargetGroup(null);
+            useScheduledDragStore.getState().setReorderGroupOrder(null);
+            // Normal collision detection across at least the current + target drag range
+            const occupiedSlots = getOccupiedSlots(allTasks, col.date, task.id, routinesOn);
+            const { startMin: clampedMin, blocked } = findValidPosition(
+              snapped,
+              taskDuration,
+              occupiedSlots,
+              Math.min(START_HOUR * 60, snapped),
+              Math.max(END_HOUR * 60, snapped + taskDuration),
+            );
+
+            // NOTE: We intentionally no longer mark priority-constraint violations
+            // as "blocked" during drag. The drop is allowed to proceed and the
+            // Reflection prompt takes over. Only physical collisions stay red.
+            const moveBlocked = blocked;
+
+            useScheduledDragStore.getState().updatePosition(clampedMin);
+            useScheduledDragStore.getState().setTargetDate(col.date);
+            useScheduledDragStore.getState().setBlocked(moveBlocked);
+            useScheduledDragStore.getState().setRelinkMode(false, null);
+
+            // The rightmost 40px opts into a series move for linked tasks,
+            // or a copy for ordinary tasks. Otherwise move only this occurrence.
+            const currentDragState = useScheduledDragStore.getState();
+            const allowCopy = inCopyZone && !moveBlocked;
+            if (currentDragState.isLinkedTask) {
+              useScheduledDragStore.getState().setUnlinkMode(!allowCopy);
+              useScheduledDragStore.getState().setCopyMode(false);
+            } else {
+              useScheduledDragStore.getState().setCopyMode(allowCopy);
+              useScheduledDragStore.getState().setUnlinkMode(false);
+            }
           }
         }
       }
@@ -548,11 +691,19 @@ export function TimelineTaskBlock({
     <div
       ref={elRef}
       data-task-block
+      data-task-id={task.id}
       data-paper-task={dotMode ? 'minimal' : 'color'}
       data-current={isActive && !task.completed}
+      data-overdue={isOverdue || undefined}
       data-completed={!!task.completed}
-      data-priority={task.priority}
-      title={[task.title, task.description, task.time && formatTime12h(task.time), ['Flexible','Semi-flexible','Fixed','Locked'][task.priority]].filter(Boolean).join(' · ')}
+      data-icon-only={iconOnly || undefined}
+      data-priority={checkInsRollout ? 0 : task.priority}
+      title={[
+        task.title,
+        task.description,
+        task.time && formatTime12h(task.time),
+        checkInsRollout ? null : ['Flexible','Semi-flexible','Fixed','Locked'][task.priority],
+      ].filter(Boolean).join(' · ')}
       onPointerDown={handlePointerDown}
       onTouchStart={handleTouchStartMulti}
       
@@ -568,7 +719,7 @@ export function TimelineTaskBlock({
           : hasRoutineConflict
             ? 'z-[16]'
             : flexVisuals
-              ? 'z-[14]' // FLEX floats highest — its shadow lands on neighbors below
+              ? 'z-[14]' // FLEX stacks highest where blocks overlap
               : semiVisuals
                 ? 'z-[13]'
                 : fixedVisuals
@@ -578,7 +729,9 @@ export function TimelineTaskBlock({
                     : 'z-10'
       } ${(isDraggingThis || isCarried) ? 'opacity-0' : 'opacity-100'}`}
       style={(() => {
-        const leftBase = showTimeLabels ? '3.25rem' : '2px';
+        const leftBase = leftInsetPx > 0
+          ? (showTimeLabels ? `calc(3.25rem + ${leftInsetPx}px)` : `${2 + leftInsetPx}px`)
+          : (showTimeLabels ? '3.25rem' : '2px');
         const rightBase = '0.25rem'; // matches `right-1`
         const laneGapPx = 3;
         const baseStyle: React.CSSProperties = {
@@ -605,22 +758,17 @@ export function TimelineTaskBlock({
       })()}
     >
       <div
-        className={`paper-block h-full rounded-[2px] transition-all duration-200 ${
+        data-budget-block-pulse={budgetPulseMode || undefined}
+        className={`paper-block h-full rounded-[2px] transition-[background-color,border-color,box-shadow,outline-color] duration-200 ${
           task.completed
             ? ''
             : dotMode
-            ? 'bg-card hover:shadow-sm'
-            : lockedVisuals
-            ? 'shadow-sm'
-            : fixedVisuals
-              ? 'shadow-sm'
-              : isActive
-                ? 'bg-card shadow-sm'
-                : hasRoutineConflict
-                  ? 'bg-card shadow-sm'
-                  : showUnlinkedOutline
-                    ? 'bg-card border-dashed hover:shadow-sm'
-                    : 'bg-card hover:shadow-sm'
+              ? 'bg-card'
+              : lockedVisuals || fixedVisuals
+                ? ''
+                : showUnlinkedOutline && !isActive && !hasRoutineConflict
+                  ? 'bg-card border-dashed'
+                  : 'bg-card'
         } ${isOverdue && !hasRoutineConflict ? '' : ''}`}
         style={{
           backgroundColor: task.completed
@@ -636,7 +784,9 @@ export function TimelineTaskBlock({
                     : flexVisuals
                       ? `hsl(var(--priority-0-fill))`
                       : undefined,
-          border: task.completed
+          border: isBundleTarget
+            ? '1.5px solid var(--paper-now)'
+            : task.completed
             ? '1px solid hsl(0 0% 0% / 0.14)'
             : dotMode
               ? '1.5px solid hsl(var(--background))'
@@ -657,22 +807,10 @@ export function TimelineTaskBlock({
                             : showUnlinkedOutline
                               ? '1px dashed hsl(var(--border) / 0.6)'
                               : '1px solid hsl(var(--task-border))',
-          // Z-hierarchy by priority: FLEX floats highest, LOCK sits flat.
-          // Soft, diffuse drop shadows mimic the reference's elevated tile look.
-          // Use a fixed black for drop shadows so they read on both light and
-          // dark surfaces (foreground inverts to white in dark mode, which
-          // would create an unwanted glow rather than a shadow).
-          boxShadow: task.completed
-            ? 'inset 0 1px 2px hsl(0 0% 0% / 0.14), inset 0 3px 8px hsl(0 0% 0% / 0.10)'
-            : lockedVisuals
-              ? '0 0 0 0 transparent' // LOCK — flat, sits on the surface
-              : fixedVisuals
-                ? '0 1px 2px hsl(0 0% 0% / 0.08), 0 1px 1px hsl(0 0% 0% / 0.05)'
-                : semiVisuals
-                  ? '0 3px 6px -2px hsl(0 0% 0% / 0.14), 0 2px 3px -2px hsl(0 0% 0% / 0.09), 0 1px 1px hsl(0 0% 0% / 0.06)'
-                  : flexVisuals
-                    ? '0 7px 14px -5px hsl(0 0% 0% / 0.21), 0 4px 8px -3px hsl(0 0% 0% / 0.14), 0 2px 2px hsl(0 0% 0% / 0.08)'
-                    : '0 1px 2px 0 hsl(0 0% 0% / 0.08)',
+          // Tasks rest flat in every style: no drop, hover or priority
+          // elevation. Only a task being picked up or dragged lifts (the
+          // pre-drag lift on the wrapper above and the drag ghosts).
+          boxShadow: 'none',
         }}
       >
         {!isLocked && canShowResizeHandles && (
@@ -690,11 +828,22 @@ export function TimelineTaskBlock({
           </div>
         )}
 
-        <div className={`h-full overflow-hidden ${iconOnly || isCompact || shortLabelFits ? 'flex items-center justify-center px-1' : 'flex flex-col justify-between py-1'}`} style={{ paddingLeft: iconOnly || isCompact || shortLabelFits ? undefined : 'var(--ui-space-md)', paddingRight: iconOnly || isCompact || shortLabelFits ? undefined : 'var(--ui-space-md)' }}>
+        <div
+          className={`h-full overflow-hidden ${iconOnly || isCompact || shortLabelFits ? 'flex items-center justify-center' : 'flex flex-col justify-between py-1'}`}
+          style={{ paddingLeft: iconOnly ? 4 : 'var(--ui-space-md)', paddingRight: iconOnly ? 4 : 'var(--ui-space-md)' }}
+        >
           {iconOnly ? (
             <IconOnlyGlyph task={task} />
           ) : shortLabelFits ? (
-            <span className="paper-title paper-label w-full text-left text-[10px] leading-none">{task.title}</span>
+            <span
+              className="paper-title paper-label w-full text-left font-normal"
+              style={{
+                fontSize: height >= 20 ? 'var(--ui-task-title)' : height >= 14 ? '13px' : '11.5px',
+                lineHeight: 1.05,
+              }}
+            >
+              {task.title}
+            </span>
           ) : isCompact ? (
             <div className="h-[2px] w-full rounded-full bg-foreground/20" title={task.title} />
           ) : (
@@ -728,7 +877,7 @@ export function TimelineTaskBlock({
                               : {}),
                         }}
                       >
-                      {dotMode && (
+                      {dotMode && !checkInsRollout && (
                         <span
                           aria-hidden
                           className="paper-priority mt-1 shrink-0 rounded-full"

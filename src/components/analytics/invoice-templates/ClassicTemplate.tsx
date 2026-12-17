@@ -1,15 +1,17 @@
 import { format, parseISO } from 'date-fns';
 import { formatCurrency } from '@/lib/billingFormat';
 import { FONT_FAMILIES } from '@/store/invoiceStyleStore';
-import { useClientStore } from '@/store/clientStore';
 import type { TemplateProps } from './types';
+import { itemQuantity, itemRate, useIssuedClientAddress } from './lineFormat';
+import { GroupRow, rowDescription, useInvoiceRows } from './invoiceRows';
 
 export function ClassicTemplate({ invoice, style }: TemplateProps) {
+  const rows = useInvoiceRows(invoice);
   const headingFont = FONT_FAMILIES[style.headingFont];
   const bodyFont = FONT_FAMILIES[style.bodyFont];
   const accent = style.accentColor;
   const issued = format(parseISO(invoice.issuedAt), 'MMMM d, yyyy');
-  const clientAddress = useClientStore(s => invoice.clientId ? s.clients.find(c => c.id === invoice.clientId)?.address || '' : '');
+  const clientAddress = useIssuedClientAddress(invoice);
 
   return (
     <div className="bg-white text-neutral-900 p-12" style={{ fontFamily: bodyFont, minHeight: '100%' }}>
@@ -74,16 +76,18 @@ export function ClassicTemplate({ invoice, style }: TemplateProps) {
           </tr>
         </thead>
         <tbody>
-          {invoice.items.map(it => (
+          {rows.map(row => row.kind === 'group'
+            ? <GroupRow key={row.key} row={row} currency={invoice.currency} cellClass="py-3 px-2 text-[12px]" rowStyle={{ borderBottom: '1px solid #E5E5E5' }} />
+            : (it => (
             <tr key={it.id} style={{ borderBottom: '1px solid #E5E5E5' }}>
-              <td className="py-3 px-2 text-[12px]">{it.description}</td>
-              <td className="py-3 px-2 text-[12px] text-right tabular-nums">{it.rateType === 'flat' ? '1' : it.hours.toFixed(2)}</td>
+              <td className="py-3 px-2 text-[12px]">{rowDescription(row)}</td>
+              <td className="py-3 px-2 text-[12px] text-right tabular-nums whitespace-nowrap">{itemQuantity(it)}</td>
               <td className="py-3 px-2 text-[12px] text-right tabular-nums">
-                {it.rateType === 'hourly' ? `${formatCurrency(it.rate, invoice.currency)}/h` : 'flat'}
+                {itemRate(it, invoice.currency)}
               </td>
               <td className="py-3 px-2 text-[12px] text-right tabular-nums">{formatCurrency(it.amount, invoice.currency)}</td>
             </tr>
-          ))}
+          ))(row.item))}
         </tbody>
       </table>
 

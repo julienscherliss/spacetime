@@ -1,7 +1,8 @@
 import { useTitlePreference } from '@/lib/taskTitle';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useTimezoneStore, getTzAbbr, TIMEZONES } from '@/store/timezoneStore';
 import type { MobilityMode } from '@/store/timezoneStore';
+import type { CheckInThreshold } from '@/lib/checkIns/types';
 import { useCalendarStore } from '@/store/calendarStore';
 import { supabase } from '@/integrations/supabase/client';
 import { X, Search, Globe, Repeat, MapPin, Calendar as CalIcon, RefreshCw, Unplug, HelpCircle, Moon, Shield, Lock, Bell, Type, Volume2, MessageSquarePlus, Sliders, Sunrise } from 'lucide-react';
@@ -29,14 +30,17 @@ import { useTaskStore, type DayToggleTarget } from '@/store/taskStore';
 import { useBillingStore } from '@/store/billingStore';
 import { useInvoiceStyleStore } from '@/store/invoiceStyleStore';
 import { currencySymbol } from '@/lib/billingFormat';
+import { OutArrow } from '@/components/OutArrow';
 
 interface SettingsPanelProps {
   open: boolean;
   onClose: () => void;
+  focusSection?: 'day-window' | null;
+  onFocusHandled?: () => void;
 }
 
-export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
-  const { timezone, setTimezone, routinesFixedTime, setRoutinesFixedTime, autoDetect, setAutoDetect, darkMode, setDarkMode, mobilityMode, setMobilityMode, notificationLevel, setNotificationLevel, persistentOverdue, setPersistentOverdue, showCompletedTasks, setShowCompletedTasks, comfortMode, setComfortMode, soundEnabled, setSoundEnabled, showBilling, setShowBilling } = useTimezoneStore();
+export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: SettingsPanelProps) {
+  const { timezone, setTimezone, routinesFixedTime, setRoutinesFixedTime, autoDetect, setAutoDetect, darkMode, setDarkMode, mobilityMode, setMobilityMode, checkInsRollout, checkInsEnabled, setCheckInsEnabled, checkInThreshold, setCheckInThreshold, notificationLevel, setNotificationLevel, persistentOverdue, setPersistentOverdue, showCompletedTasks, setShowCompletedTasks, comfortMode, setComfortMode, soundEnabled, setSoundEnabled, showBilling, setShowBilling } = useTimezoneStore();
   const { enabled: shortenTitles, setEnabled: setShortenTitles } = useTitlePreference();
   const billingSettings = useBillingStore(s => s.settings);
   const loadBilling = useBillingStore(s => s.load);
@@ -84,6 +88,25 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
     if (typeof window === 'undefined') return false;
     return localStorage.getItem('settings.showAdvanced') === '1';
   });
+  const dayWindowRef = useRef<HTMLDivElement>(null);
+  const [highlightDayWindow, setHighlightDayWindow] = useState(false);
+
+  useEffect(() => {
+    if (!open || focusSection !== 'day-window') return;
+    setShowAdvanced(true);
+    setHighlightDayWindow(true);
+    const scrollTimer = window.setTimeout(() => {
+      dayWindowRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      onFocusHandled?.();
+    }, 40);
+    const fadeTimer = window.setTimeout(() => {
+      setHighlightDayWindow(false);
+    }, 2200);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(fadeTimer);
+    };
+  }, [open, focusSection, onFocusHandled]);
   useEffect(() => {
     if (typeof window !== 'undefined') {
       localStorage.setItem('settings.showAdvanced', showAdvanced ? '1' : '0');
@@ -315,7 +338,13 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
 
           {/* Day window (start/end hours) — advanced */}
           {showAdvanced && (
-          <div className="mb-4">
+          <div
+            ref={dayWindowRef}
+            data-settings-section="day-window"
+            className={`mb-4 rounded-sm transition-colors duration-300 ${
+              highlightDayWindow ? 'bg-muted/50 ring-1 ring-foreground/25 p-2.5 -mx-2.5' : ''
+            }`}
+          >
             <div className="flex items-center gap-1.5 mb-2">
               <Sunrise size={12} strokeWidth={1.5} className="text-muted-foreground" />
               <span className="paper-settings-heading">Day window</span>
@@ -388,8 +417,52 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
             </span>
           </button>
 
-          {/* Task Mobility — advanced */}
-          {showAdvanced && (
+          {/* Task check-ins (or legacy Task mobility behind rollout switch) */}
+          {checkInsRollout ? (
+            <div className="mb-4">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={checkInsEnabled}
+                onClick={() => setCheckInsEnabled(!checkInsEnabled)}
+                className="w-full flex items-center justify-between gap-4 py-2 text-left"
+              >
+                <span className="min-w-0">
+                  <span className="block text-[12px] text-foreground">Task check-ins</span>
+                  <span className="block text-[11px] text-muted-foreground mt-1">
+                    Get suggestions when you keep moving a task to a later day.
+                  </span>
+                </span>
+                <span className={`shrink-0 w-9 h-5 rounded-full transition-colors flex items-center px-0.5 ${
+                  checkInsEnabled ? 'bg-primary justify-end' : 'bg-border justify-start'
+                }`}>
+                  <span className="w-4 h-4 rounded-full bg-white shadow-sm" />
+                </span>
+              </button>
+
+              {checkInsEnabled && (
+                <div className="mt-2 pt-2 border-t border-border/30 flex items-center justify-between gap-3">
+                  <span className="text-[11px] text-muted-foreground">First check-in after</span>
+                  <div className="flex gap-1 bg-muted/30 border border-border/50 rounded-sm p-0.5">
+                    {([2, 3, 5] as CheckInThreshold[]).map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setCheckInThreshold(n)}
+                        className={`px-2.5 py-1 rounded-[2px] text-[11px] font-mono tabular-nums transition-colors ${
+                          checkInThreshold === n
+                            ? 'bg-primary/10 text-primary border border-primary/20'
+                            : 'text-muted-foreground/60 hover:text-foreground border border-transparent'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : showAdvanced && (
           <div className="mb-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Shield size={12} strokeWidth={1.5} className="text-muted-foreground" />
@@ -1082,7 +1155,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
               className="w-full flex items-center justify-between bg-muted/20 border border-border/40 rounded-sm p-3 min-h-[44px] text-[12px] font-mono text-foreground hover:bg-muted/40 transition-colors"
             >
               <span>Privacy Policy</span>
-              <span className="text-[10px] text-muted-foreground/50">↗</span>
+              <span className="text-[10px] text-muted-foreground/50"><OutArrow /></span>
             </a>
             <a
               href="/terms"
@@ -1091,7 +1164,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
               className="w-full flex items-center justify-between bg-muted/20 border border-border/40 rounded-sm p-3 min-h-[44px] text-[12px] font-mono text-foreground hover:bg-muted/40 transition-colors"
             >
               <span>Terms of Service</span>
-              <span className="text-[10px] text-muted-foreground/50">↗</span>
+              <span className="text-[10px] text-muted-foreground/50"><OutArrow /></span>
             </a>
             <button
               onClick={() => {

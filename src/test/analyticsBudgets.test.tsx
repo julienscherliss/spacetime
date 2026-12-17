@@ -4,12 +4,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useTaskStore, type Task } from '@/store/taskStore';
 import { useCalendarStore, type CalendarEvent } from '@/store/calendarStore';
 import { useLibraryStore } from '@/store/libraryStore';
+import { useBillingStore } from '@/store/billingStore';
 import { useGoalsStore } from '@/store/goalsStore';
 import { defaultFilters, useAnalyticsData } from '@/hooks/useAnalyticsData';
 import { useGoalCelebrationWatcher } from '@/hooks/useGoalsProgress';
 import { WeekBudgets } from '@/components/WeekBudgets';
 import { TagAllocationChart } from '@/components/analytics/TagAllocationChart';
 import { TagDetailPanel } from '@/components/analytics/TagDetailPanel';
+import { ArchivePanel } from '@/components/ArchivePanel';
 import { progressPercent } from '@/lib/analytics';
 import { toast } from 'sonner';
 
@@ -146,6 +148,38 @@ it('reserves 100% for fully completed work', () => {
   expect(progressPercent(199, 200)).toBe(99);
   expect(progressPercent(200, 200)).toBe(100);
   expect(progressPercent(201, 200)).toBe(100);
+});
+
+it('uses the same Archive totals for scheduled and Library work while excluding deletions', () => {
+  const completedAt = `${start}T15:00:00`;
+  useTaskStore.setState({ tasks: [
+    task('Film edit', { duration: 120, archivedAt: completedAt, archiveReason: 'completed' }),
+    task('Film backup', { duration: 45, archivedAt: completedAt, archiveReason: 'deleted' }),
+  ] });
+  const previousItems = useLibraryStore.getState().items;
+  const billingLoaded = useBillingStore.getState().loaded;
+  useLibraryStore.setState({ items: [{
+    id: 'film-lens', title: 'Film lens return', category: 'projects', defaultDuration: 30,
+    note: '', createdAt: completedAt, completedAt, completed: true, dueDate: null,
+    isUrgent: false, isImportant: false, subtasks: [],
+  }] });
+  useBillingStore.setState({ loaded: true });
+
+  try {
+    render(<ArchivePanel open onClose={() => {}} />);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search the archive' }), { target: { value: 'film' } });
+    expect(screen.getByText('2 tasks · 2h 30m estimated')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /2h 30m$/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'All' }));
+    expect(screen.getByText('Film backup')).toBeInTheDocument();
+    expect(screen.getByText('3 tasks · 2h 30m estimated')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /2h 30m$/ })).toBeInTheDocument();
+  } finally {
+    cleanup();
+    useLibraryStore.setState({ items: previousItems });
+    useBillingStore.setState({ loaded: billingLoaded });
+  }
 });
 
 it('creates a limit in tag detail and allows a separate weekly target from Week', () => {

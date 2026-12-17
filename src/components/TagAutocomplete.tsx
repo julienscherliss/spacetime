@@ -1,5 +1,33 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { useLibraryStore, CategoryDef } from '@/store/libraryStore';
+import { useRecentTags, useTagTree } from '@/components/tagTree';
+import { NewProjectForm } from '@/components/NewProjectForm';
+import { slashTagSpans } from '@/lib/tagShortcut';
+
+/*
+ * Tag suggestions while typing a title. Shared by Quick Entry, Library, the
+ * timeline, Focus and the task editor, and built on the same search as the
+ * tag picker.
+ *
+ *   Edit first assembly #coa
+ *     Coast            Alder Films
+ *     Shoot            Alder Films · Coast
+ *     ＋ Create project “coa”
+ *
+ *   #        recent tags          ↑ ↓     move
+ *   type     search everything    Tab     choose, keep typing
+ *   space    keep searching       Escape  leave the text as typed
+ *   two spaces end a // tag; Tab chooses a suggestion
+ *   another #  replaces the tag   @date   can follow the tag
+ *
+ * Enter: an exact name is assigned and the task saved; a partial match is
+ * assigned so you can see it, without saving; with no match nothing happens
+ * until Create tag or Create project is chosen on purpose (a typo such as
+ * #coats never makes a tag by itself). // still works.
+ * Outside a sheet the list floats above the grid at 300px or wider, whatever
+ * the width of the field.
+ */
 
 interface TagAutocompleteProps {
   inputValue: string;
@@ -10,222 +38,166 @@ interface TagAutocompleteProps {
   anchorRef?: React.RefObject<HTMLElement>;
 }
 
-export function TagAutocomplete({ inputValue, onSelectTag, onSubmitAfterSelect, inputRef, placement = 'overlay' }: TagAutocompleteProps) {
-  const allCategories = useLibraryStore((s) => s.categories);
-  // Memoize so the effect below doesn't see a new array on every render and
-  // re-trigger setState → infinite update loop (would also wipe out parent
-  // edit panels that listen for state changes).
-  const categories = useMemo(
-    () => allCategories.filter((c) => !c.archived),
-    [allCategories],
-  );
-  const [suggestions, setSuggestions] = useState<CategoryDef[]>([]);
-  const [selectedIdx, setSelectedIdx] = useState(0);
+type Row =
+  | { kind: 'tag'; value: string; label: string; full: string; context?: string }
+  | { kind: 'create-tag'; name: string }
+  | { kind: 'create-project'; name: string };
 
-  // Detect #tag, #tag/subtag, #tag/sub/sub, or //subtag patterns
-  useEffect(() => {
-    // Check for // shortcut first — searches all subtags across all parents
-    const doubleSlashMatch = inputValue.match(/\/\/(\S*)$/);
-    if (doubleSlashMatch) {
-      const subQuery = doubleSlashMatch[1].toLowerCase();
-      if (!subQuery) {
-        // Show all subtags (categories with /)
-        const allSubtags = categories.filter(c => c.value.includes('/'));
-        setSuggestions(allSubtags.slice(0, 6));
-        setSelectedIdx(0);
-        return;
-      }
-      // Filter all categories (including subtags) by the query matching last segment
-      const filtered = categories.filter(c => {
-        const lastSegmentValue = c.value.split('/').pop() || '';
-        const lastSegmentLabel = c.label.split(' / ').pop()?.toLowerCase() || '';
-        return lastSegmentValue.includes(subQuery) || lastSegmentLabel.includes(subQuery);
-      });
-      setSuggestions(filtered.slice(0, 6));
-      setSelectedIdx(0);
-      return;
-    }
+/** The # (or //) being typed at the end of a title, if any. */
+export function trailingTagQuery(text: string) {
+  const shortcuts = slashTagSpans(text);
+  const slash = shortcuts[shortcuts.length - 1];
+  if (slash?.open) {
+    return { key: text.slice(0, slash.start + 2), query: slash.query, title: text.slice(0, slash.start).trim() };
+  }
+  // Keep # behavior; an @ hands over to date suggestions.
+  const m = text.match(/(^|\s)(#)([^#@]*)$/);
+  if (!m) return null;
+  const start = (m.index ?? 0) + m[1].length;
+  if (slash && slash.start > start) return null;
+  return { key: text.slice(0, start + m[2].length), query: m[3], title: text.slice(0, start).trim() };
+}
 
-    const hashMatch = inputValue.match(/#(\S*)$/);
-    if (!hashMatch) {
-      setSuggestions([]);
-      return;
-    }
+export function TagAutocomplete({ inputValue, onSelectTag, onSubmitAfterSelect, inputRef, anchorRef, placement = 'overlay' }: TagAutocompleteProps) {
+  const tree = useTagTree();
+  const recent = useRecentTags(5);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [highlight, setHighlight] = useState(0);
+  const [project, setProject] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pos, setPos] = useState<CSSProperties | null>(null);
 
-    const fullQuery = hashMatch[1].toLowerCase();
+  const t = trailingTagQuery(inputValue);
+  const active = !!t && t.key !== dismissed;
+  const q = t?.query.trim() ?? '';
 
-    if (fullQuery.includes('/')) {
-      // Subtag mode: everything before last / is parent path, after is the query
-      const lastSlash = fullQuery.lastIndexOf('/');
-      const parentPath = fullQuery.substring(0, lastSlash);
-      const subQuery = fullQuery.substring(lastSlash + 1);
+  // A new # (or a cleared one) forgets an earlier Escape.
+  useEffect(() => { if (!t || (dismissed && t.key !== dismissed)) setDismissed(null); }, [t?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const firstRowIsTag = !!q && tree.items(null, q).length > 0;
+  // With no match nothing is highlighted: creating a tag is always a choice.
+  useEffect(() => { setHighlight(!q || firstRowIsTag ? 0 : -1); setError(null); }, [q, firstRowIsTag]);
+  useEffect(() => { if (!active) setProject(null); }, [active]);
 
-      // Resolve parent: try exact value match, then label match for each segment
-      const resolveParent = () => {
-        // Try exact value match first
-        const exact = categories.find(c => c.value === parentPath);
-        if (exact) return exact;
-        // Try building path segment by segment
-        const segments = parentPath.split('/');
-        let currentValue = '';
-        for (const seg of segments) {
-          const candidates = categories.filter(c =>
-            currentValue
-              ? c.value.startsWith(currentValue + '/') && !c.value.substring(currentValue.length + 1).includes('/')
-              : !c.value.includes('/')
-          );
-          const match = candidates.find(c =>
-            c.value === (currentValue ? `${currentValue}/${seg}` : seg) ||
-            c.label.toLowerCase().split(' / ').pop() === seg
-          );
-          if (!match) return null;
-          currentValue = match.value;
-        }
-        return categories.find(c => c.value === currentValue) || null;
-      };
-
-      const parent = resolveParent();
-
-      if (parent) {
-        // Show direct children of this parent
-        const directChildren = categories.filter(c => {
-          if (!c.value.startsWith(parent.value + '/')) return false;
-          const remainder = c.value.slice(parent.value.length + 1);
-          return !remainder.includes('/');
-        });
-        const filtered = subQuery
-          ? directChildren.filter(c =>
-              c.label.split(' / ').pop()?.toLowerCase().includes(subQuery) ||
-              c.value.split('/').pop()?.includes(subQuery)
-            )
-          : directChildren;
-
-        // Check depth (max 3 levels of subtags)
-        const depth = parent.value.split('/').length;
-        if (subQuery && depth < 3 && !filtered.some(c => c.value.split('/').pop() === subQuery)) {
-          const newValue = `${parent.value}/${subQuery.replace(/\s+/g, '-')}`;
-          const parts = parent.label.split(' / ');
-          parts.push(subQuery.charAt(0).toUpperCase() + subQuery.slice(1));
-          filtered.push({ value: newValue, label: parts.join(' / ') });
-        }
-
-        setSuggestions(filtered.slice(0, 6));
-        setSelectedIdx(0);
-        return;
-      }
-
-      // Parent path not found — offer to create the full path
-      if (parentPath) {
-        const segments = fullQuery.split('/').filter(Boolean);
-        const newValue = segments.map(s => s.replace(/\s+/g, '-')).join('/');
-        const newLabel = segments.map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(' / ');
-        setSuggestions([{ value: newValue, label: newLabel }]);
-        setSelectedIdx(0);
-        return;
-      }
-
-      setSuggestions([]);
+  const rows: Row[] = [];
+  if (active) {
+    if (!q) {
+      for (const v of recent) rows.push({ kind: 'tag', value: v, label: tree.label(v).split('/').pop()!.trim(), full: tree.label(v), context: tree.contextOf(v) || undefined });
     } else {
-      // Simple #tag mode — only top-level tags
-      const filtered = fullQuery
-        ? categories.filter((c) =>
-            (c.label.toLowerCase().includes(fullQuery) || c.value.includes(fullQuery)) &&
-            !c.value.includes('/')
-          )
-        : categories.filter(c => !c.value.includes('/'));
-      setSuggestions(filtered.slice(0, 6));
-      setSelectedIdx(0);
+      const found = tree.items(null, q).slice(0, 6);
+      for (const f of found) rows.push({ kind: 'tag', value: f.value!, label: f.label, full: tree.label(f.value!), context: f.context });
+      if (!found.some(f => f.label.toLowerCase() === q.toLowerCase())) rows.push({ kind: 'create-tag', name: q });
+      rows.push({ kind: 'create-project', name: q });
     }
-  }, [inputValue, categories]);
+  }
+  const firstAction = rows.findIndex(r => r.kind !== 'tag');
 
-  // Handle keyboard nav
+  const select = (value: string, submit: boolean) => {
+    const cat = useLibraryStore.getState().categories.find(c => c.value === value);
+    if (!cat || !t) return;
+    onSelectTag(cat, t.title);
+    if (submit && onSubmitAfterSelect) onSubmitAfterSelect({ category: cat.value, title: t.title });
+  };
+
+  const isExact = (row: Row) => row.kind === 'tag' && !!q
+    && (row.label.toLowerCase() === q.toLowerCase() || row.full.toLowerCase() === q.toLowerCase());
+
+  const run = async (row: Row | undefined, submit: boolean) => {
+    if (!row) return;
+    if (row.kind === 'tag') { select(row.value, submit); return; }
+    if (row.kind === 'create-project') { setProject(row.name); return; }
+    const made = await tree.create(null, row.name);
+    if ('value' in made) select(made.value, submit);
+    else setError(made.error);
+  };
+
+  // Keys are taken on the field itself, before the form's own Enter, so
+  // choosing a tag never also saves a second copy of the task.
   useEffect(() => {
-    if (suggestions.length === 0) return;
     const el = inputRef?.current;
-    if (!el) return;
-
+    if (!el || !active || project) return;
     const handler = (e: KeyboardEvent) => {
-      if (suggestions.length === 0) return;
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setSelectedIdx((i) => Math.min(i + 1, suggestions.length - 1));
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setSelectedIdx((i) => Math.max(i - 1, 0));
-      } else if (e.key === ' ' || e.key === 'Tab' || (e.key === 'Enter' && suggestions.length > 0)) {
-        const tagMatch = inputValue.match(/#\S*$/) || inputValue.match(/\/\/\S*$/);
-        if (tagMatch && suggestions[selectedIdx]) {
-          e.preventDefault();
-          e.stopPropagation();
-          // Stop React's delegated onKeyDown (e.g. parent's Enter → submit) from
-          // also firing for this same key — otherwise selecting a tag with Enter
-          // both inserts the tag AND submits the form, creating a duplicate task.
-          (e as any).stopImmediatePropagation?.();
-          const cleaned = inputValue.replace(/#\S*$/, '').replace(/\/\/\S*$/, '').trim();
-          const selected = suggestions[selectedIdx];
-          onSelectTag(selected, cleaned);
-          setSuggestions([]);
-          if (e.key === 'Enter' && onSubmitAfterSelect) {
-            // The parent still has its pre-selection React state in this event.
-            // Pass the chosen tag and title explicitly instead of relying on
-            // a timeout (which still closes over the old render).
-            onSubmitAfterSelect({ category: selected.value, title: cleaned });
-          }
-        }
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        setSuggestions([]);
+      const take = () => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); };
+      const row = rows[highlight];
+      if (e.key === 'ArrowDown') { take(); setHighlight(i => Math.min(i + 1, rows.length - 1)); }
+      else if (e.key === 'ArrowUp') { take(); setHighlight(i => Math.max(i - 1, 0)); }
+      else if (e.key === 'Tab' && !e.shiftKey && row) { take(); void run(row, false); }
+      else if (e.key === 'Enter') {
+        take();
+        if (!row) { setError('No tag by that name. Choose Create tag or Create project.'); return; }
+        // Save straight away only for an exact name; a partial match is shown first.
+        void run(row, row.kind === 'tag' && isExact(row));
       }
+      else if (e.key === 'Escape') { take(); setDismissed(t!.key); }
     };
     el.addEventListener('keydown', handler);
     return () => el.removeEventListener('keydown', handler);
-  }, [suggestions, selectedIdx, inputValue, onSelectTag, onSubmitAfterSelect, inputRef]);
+  });
 
-  if (suggestions.length === 0) return null;
+  // Float above everything, at least 300px wide, flipping up near the bottom.
+  useLayoutEffect(() => {
+    if (!active || placement === 'inline') return;
+    const place = () => {
+      const anchor = anchorRef?.current ?? inputRef?.current;
+      if (!anchor) return;
+      const r = anchor.getBoundingClientRect();
+      const vw = window.innerWidth, vh = window.innerHeight;
+      const width = Math.min(Math.max(r.width, 300), 420, vw - 16);
+      const left = Math.max(8, Math.min(r.left, vw - width - 8));
+      const below = vh - r.bottom - 12, above = r.top - 12;
+      // Open where there is more room once the list is taller than the space
+      // below (the new-project form is), and never run past the window.
+      const need = project !== null ? 420 : 260;
+      setPos(below < need && above > below
+        ? { left, width, bottom: vh - r.top + 4, maxHeight: Math.max(160, above) }
+        : { left, width, top: r.bottom + 4, maxHeight: Math.max(160, below) });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+  }, [active, placement, inputRef, anchorRef, inputValue, project]);
 
-  return (
-    <div data-tag-autocomplete className={`${placement === 'inline' ? 'relative mb-3' : 'absolute left-0 right-0 top-full'} mt-1 z-[60] bg-card border border-border rounded-md shadow-lg py-1 max-h-48 overflow-y-auto overscroll-contain`}>
-      {suggestions.map((cat, i) => (
-        <button
-          key={cat.value}
-          type="button"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
-            const cleaned = inputValue.replace(/#\S*$/, '').replace(/\/\/\S*$/, '').trim();
-            onSelectTag(cat, cleaned);
-          }}
-          className={`w-full text-left px-3 py-2 text-[12px] font-mono tracking-wider transition-colors ${
-            i === selectedIdx
-              ? 'bg-muted/50 text-foreground'
-              : 'text-muted-foreground/70 hover:bg-muted/30 hover:text-foreground'
-          }`}
-        >
-          <span className="text-primary/50">#</span>
-          {cat.value.includes('/') ? (
-            <>
-              <span className="text-muted-foreground/40">{getParentLabel(cat.label)} / </span>
-              {getSubtagLabel(cat.label)}
-            </>
+  if (!active || (rows.length === 0 && !project)) return null;
+
+  const body = project !== null ? (
+    <NewProjectForm initialName={project}
+      onCreated={value => { setProject(null); select(value, false); requestAnimationFrame(() => inputRef?.current?.focus()); }}
+      onCancel={() => { setProject(null); requestAnimationFrame(() => inputRef?.current?.focus()); }} />
+  ) : (
+    <>
+      {!q && <p className="paper-tagdrop-heading">Recent</p>}
+      {q && firstAction === 0 && <p className="paper-tagdrop-heading">No matches</p>}
+      {rows.map((r, i) => (
+        <div key={r.kind === 'tag' ? r.value : r.kind}>
+          {i === firstAction && i > 0 && <div className="paper-tagdrop-divider" />}
+          {r.kind === 'tag' ? (
+            <button type="button" data-tag-option aria-label={r.full} className="paper-tagdrop-row" data-highlight={i === highlight || undefined}
+              onMouseDown={e => e.preventDefault()} onMouseEnter={() => setHighlight(i)} onClick={() => void run(r, false)}>
+              <span className="paper-tagdrop-name">{r.label}</span>
+              {r.context && <span className="paper-tagdrop-context">{r.context}</span>}
+            </button>
           ) : (
-            cat.label
+            <button type="button" className="paper-tagdrop-row is-action" data-highlight={i === highlight || undefined}
+              onMouseDown={e => e.preventDefault()} onMouseEnter={() => setHighlight(i)} onClick={() => void run(r, false)}>
+              {r.kind === 'create-tag' ? `＋ Create tag “${r.name}”` : `＋ Create project “${r.name}”`}
+            </button>
           )}
-        </button>
+        </div>
       ))}
-    </div>
+      {error && <p className="paper-tagpicker-note" role="alert">{error}</p>}
+    </>
   );
-}
 
-/** Extract parent part from "Parent / Subtag" label */
-function getParentLabel(label: string): string {
-  const parts = label.split(' / ');
-  return parts[0] || label;
-}
-
-/** Extract subtag part from "Parent / Subtag" label */
-function getSubtagLabel(label: string): string {
-  const parts = label.split(' / ');
-  return parts.length > 1 ? parts.slice(1).join(' / ') : label;
+  if (placement === 'inline') {
+    return <div data-tag-autocomplete data-autocomplete-list data-inline className="paper-tagdrop">{body}</div>;
+  }
+  return createPortal(
+    <div data-tag-autocomplete data-autocomplete-list className="paper-tagdrop" style={pos ?? { visibility: 'hidden' }}
+      onMouseDown={e => e.stopPropagation()}>
+      {body}
+    </div>,
+    document.body,
+  );
 }
 
 /** Check if a category value is a subtag of a parent value */

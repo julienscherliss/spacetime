@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import { supabase } from '@/integrations/supabase/client';
+import { billingWriteBlocked } from '@/lib/billing/mode';
+import { currentAccountEpoch } from '@/lib/accountEpoch';
 
 export type InvoiceTemplate = 'classic' | 'minimal' | 'bold' | 'compact' | 'editorial';
 export type FontChoice = 'sans' | 'mono' | 'serif' | 'display';
@@ -41,12 +43,12 @@ interface State {
   setLocal: (patch: Partial<InvoiceStyle>) => void;
 }
 
-function rowToStyle(r: any): InvoiceStyle {
+function rowToStyle(r: import('@/integrations/supabase/types').Tables<'invoice_style_settings'>): InvoiceStyle {
   return {
-    template: r.template,
+    template: r.template as InvoiceTemplate,
     accentColor: r.accent_color,
-    headingFont: r.heading_font,
-    bodyFont: r.body_font,
+    headingFont: r.heading_font as FontChoice,
+    bodyFont: r.body_font as FontChoice,
     businessName: r.business_name || '',
     businessAddress: r.business_address || '',
     businessEmail: r.business_email || '',
@@ -81,14 +83,18 @@ export const useInvoiceStyleStore = create<State>((set, get) => ({
 
   load: async () => {
     if (get().loading) return;
+    // A response for an account that is no longer signed in is dropped (see accountEpoch).
+    const epoch = currentAccountEpoch();
     set({ loading: true });
     const { data: { user } } = await supabase.auth.getUser();
+    if (epoch !== currentAccountEpoch()) return;
     if (!user) { set({ loading: false, loaded: true }); return; }
     const { data } = await supabase
       .from('invoice_style_settings')
       .select('*')
       .eq('user_id', user.id)
       .maybeSingle();
+    if (epoch !== currentAccountEpoch()) return;
     if (data) set({ style: rowToStyle(data), loaded: true, loading: false });
     else set({ loaded: true, loading: false });
   },
@@ -96,6 +102,8 @@ export const useInvoiceStyleStore = create<State>((set, get) => ({
   setLocal: (patch) => set(s => ({ style: { ...s.style, ...patch } })),
 
   save: async (patch) => {
+    // Billing writes follow this build's billing mode (src/lib/billing/mode.ts).
+    if (billingWriteBlocked()) return;
     const next = { ...get().style, ...patch };
     set({ style: next });
     const { data: { user } } = await supabase.auth.getUser();

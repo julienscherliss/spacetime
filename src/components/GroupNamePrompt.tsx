@@ -34,8 +34,11 @@ export function GroupNamePrompt({
   useEffect(() => {
     if (open) {
       setName(defaultName);
-      // Defer focus until after the modal mounts.
-      const id = window.setTimeout(() => inputRef.current?.focus(), 50);
+      // Defer focus + select until after the modal mounts so Enter accepts or typing replaces cleanly.
+      const id = window.setTimeout(() => {
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      }, 50);
       return () => window.clearTimeout(id);
     }
   }, [open, defaultName]);
@@ -98,7 +101,8 @@ export function GroupNamePrompt({
               <button
                 onClick={handleConfirm}
                 disabled={!name.trim()}
-                className="flex-1 py-3 rounded-sm bg-primary text-primary-foreground font-mono text-[11px] tracking-widest hover:bg-primary/90 disabled:opacity-20 disabled:cursor-not-allowed transition-colors"
+                className="flex-1 py-3 rounded-sm font-mono text-[11px] tracking-widest hover:opacity-90 disabled:opacity-20 disabled:cursor-not-allowed transition-opacity"
+                style={{ background: 'var(--paper-ink)', color: 'var(--paper-fill)' }}
               >
                 {confirmLabel}
               </button>

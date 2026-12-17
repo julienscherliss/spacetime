@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useGoalsStore } from '@/store/goalsStore';
 import { useCurrentTime } from '@/hooks/useCurrentTime';
@@ -13,18 +14,18 @@ import { MenuOption } from '@/components/PaperMenuOption';
 import { TagAllocationChart } from './TagAllocationChart';
 import { TagDetailPanel } from './TagDetailPanel';
 import { GoalsModule } from './GoalsModule';
-import { ActivityHeatmap, DailyDistribution, Reflection, Shifts } from './InsightsCharts';
+import { ActivityHeatmap, DailyDistribution, Reflection, usePeriodObservation } from './InsightsCharts';
+import { WorkBreakdown } from './WorkBreakdown';
 import {
   currentWeek, periodDates, periodFilters, periodName, previousName, resolvePeriod, unitLabels,
   type InsightsPeriod, type PeriodUnit,
 } from './insightsPeriod';
 
 /*
- * Insights, as one centered column: the period with previous and next, a
- * two-line summary, time by tag as the centerpiece, then quieter sections
- * that only appear when they have something to say. Every setting that is
- * not the period lives in Options. A tag opens in place, and coming back
- * keeps the period, the options and the scroll position.
+ * The overview leads with the selected period and time by tag. The activity
+ * history and daily distribution sit alongside them on wide screens.
+ * Tag details open in place, with the overview's filters and scroll restored
+ * when the user returns.
  */
 
 interface Props {
@@ -50,14 +51,15 @@ export function AnalyticsPanel({ open, onClose }: Props) {
   const { dateStr } = useCurrentTime();
   const today = useMemo(() => parseISO(dateStr), [dateStr]);
   const categories = useLibraryStore(s => s.categories);
-  const hasGoals = useGoalsStore(s => s.goals.length > 0);
+  const goals = useGoalsStore(s => s.goals);
 
   const [period, setPeriod] = useState<InsightsPeriod>(currentWeek);
   const [filters, setFilters] = useState<AnalyticsFilters>({ ...defaultFilters, compareMode: 'previous-period' });
   const [detailTag, setDetailTag] = useState<string | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [unitOpen, setUnitOpen] = useState(false);
-  const [addingGoal, setAddingGoal] = useState(false);
+  const [goalsOpen, setGoalsOpen] = useState(false);
+  const optionsButton = useRef<HTMLButtonElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const overviewScroll = useRef(0);
   const top = useRef(0);
@@ -114,6 +116,13 @@ export function AnalyticsPanel({ open, onClose }: Props) {
     const word = key === 'completedMinutes' ? 'completed' : 'scheduled';
     return diff ? `${formatMinutes(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} ${word} than ${before}` : `The same as ${before}`;
   })();
+
+  const time = filters.dataType === 'scheduled-time' || filters.dataType === 'completed-time';
+  const observation = usePeriodObservation(
+    data.tagBreakdown, comparing && filters.dataType === 'scheduled-time' ? previous.tagBreakdown : undefined, before,
+  ) || change || (ahead > 0 ? `${formatMinutes(ahead)} still ahead` : notDone > 0 ? `${formatMinutes(notDone)} not marked done` : '');
+  const goalPeriod = { day: 'daily', week: 'weekly', month: 'monthly', all: null, custom: null } as const;
+  const chartGoals = activeFilters.length === 0 ? goals.filter(g => g.period === goalPeriod[period.unit]) : [];
 
   const rangeArchive = () => {
     const { start, end } = data.range;
@@ -176,7 +185,7 @@ export function AnalyticsPanel({ open, onClose }: Props) {
   const options = (
     <Popover open={optionsOpen} onOpenChange={setOptionsOpen}>
       <PopoverTrigger asChild>
-        <button type="button" className="paper-quiet-button" data-active={activeFilters.length > 0 || undefined}>
+        <button ref={optionsButton} type="button" className="paper-quiet-button" data-active={activeFilters.length > 0 || undefined}>
           Options{activeFilters.length > 0 ? ` · ${activeFilters.length}` : ''}
         </button>
       </PopoverTrigger>
@@ -207,14 +216,13 @@ export function AnalyticsPanel({ open, onClose }: Props) {
             </MenuOption>
           ))}
           <div className="paper-menu-sep" />
-          <button type="button" className="paper-pop-option" onClick={() => { setOptionsOpen(false); setAddingGoal(true); }}>Set a goal or limit…</button>
+          <button type="button" className="paper-pop-option" onClick={() => { setOptionsOpen(false); setGoalsOpen(true); }}>Goals and limits…</button>
           {activeFilters.length > 0 && <button type="button" className="paper-pop-option" onClick={clearFilters}>Clear filters</button>}
         </div>
       </PopoverContent>
     </Popover>
   );
 
-  const time = filters.dataType === 'scheduled-time' || filters.dataType === 'completed-time';
   const empty = totals.taskCount === 0;
 
   return (
@@ -222,10 +230,9 @@ export function AnalyticsPanel({ open, onClose }: Props) {
       {open && (
         <motion.div ref={scroller} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}
           className="paper-library paper-insights fixed inset-0 z-50 overflow-y-auto">
-          <div className="paper-column">
             <AnimatePresence mode="wait" initial={false}>
               {detailTag ? (
-                <motion.div key={`tag-${detailTag}`} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
+                <motion.div key={`tag-${detailTag}`} className="paper-column" exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
                 <RestoreScroll scroller={scroller} to={top} />
                 <TagDetailPanel tag={detailTag} tasks={data.tasks}
                   rangeLabel={[name, dates].filter(Boolean).join(' · ')}
@@ -235,7 +242,8 @@ export function AnalyticsPanel({ open, onClose }: Props) {
                   onClose={() => setDetailTag(null)} />
                 </motion.div>
               ) : (
-                <motion.div key="overview" initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12 }}
+                <motion.div key="overview" className="paper-column paper-insights-overview"
+                  initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12 }}
                   transition={{ duration: 0.18 }}>
                   <RestoreScroll scroller={scroller} to={overviewScroll} />
                   <header className="paper-column-head">
@@ -246,85 +254,80 @@ export function AnalyticsPanel({ open, onClose }: Props) {
                     </div>
                   </header>
 
-                  {periodControls}
+                  <div className="paper-insights-content">
+                    <div className="paper-insights-summary">
+                      {periodControls}
+                      {activeFilters.length > 0 && (
+                        <p className="paper-column-note">
+                          Showing {activeFilters.join(', ')}
+                          <button type="button" onClick={clearFilters}>Clear</button>
+                        </p>
+                      )}
 
-                  {activeFilters.length > 0 && (
-                    <p className="paper-column-note">
-                      Showing {activeFilters.join(', ')}
-                      <button type="button" onClick={clearFilters}>Clear</button>
+                      {!empty && (
+                        <>
+                          <div className="paper-summary">
+                            {time ? (
+                              <>
+                                <p><span className="paper-summary-num">{formatMinutes(totals.scheduledMinutes)}</span>{' '}<span>scheduled</span></p>
+                                <p data-dim><span className="paper-summary-num">{formatMinutes(totals.completedMinutes)}</span>{' '}<span>completed</span></p>
+                              </>
+                            ) : filters.dataType === 'task-count' ? (
+                              <>
+                                <p><span className="paper-summary-num">{totals.taskCount}</span>{' '}<span>{totals.taskCount === 1 ? 'task' : 'tasks'} scheduled</span></p>
+                                <p data-dim><span className="paper-summary-num">{totals.completedCount}</span>{' '}<span>done</span></p>
+                              </>
+                            ) : (
+                              <>
+                                <p><span className="paper-summary-num">{progressPercent(totals.completedCount, totals.taskCount)}%</span>{' '}<span>of tasks done</span></p>
+                                <p data-dim><span className="paper-summary-num">{totals.completedCount}</span>{' '}<span>of {totals.taskCount}</span></p>
+                              </>
+                            )}
+                          </div>
+                          {observation && <p className="paper-summary-sub">{observation}</p>}
+                        </>
+                      )}
+                    </div>
+
+                    {empty ? (
+                      <div className="paper-history-empty paper-insights-empty">
+                        <p>Nothing scheduled {period.unit === 'day' ? 'on this day' : 'in this period'}</p>
+                        {activeFilters.length > 0
+                          ? <button type="button" onClick={clearFilters}>Clear filters</button>
+                          : <p>Planned time appears here as you schedule tasks.</p>}
+                      </div>
+                    ) : (
+                      <>
+                        <section className="paper-section paper-insights-tags" aria-label="By tag">
+                          <h2 className="paper-section-title">By tag</h2>
+                          <TagAllocationChart data={data.tagBreakdown} dataType={filters.dataType} goals={chartGoals}
+                            previous={comparing ? previous.tagBreakdown : undefined} onTagClick={openTag} />
+                          <WorkBreakdown tasks={data.tasks} />
+                        </section>
+                        {period.unit !== 'day' && <DailyDistribution days={data.dayBreakdown} today={dateStr} />}
+                        <ActivityHeatmap data={data.heatmap} today={dateStr} />
+                      </>
+                    )}
+                  </div>
+
+                  <Reflection key={`${period.unit}-${period.offset}-${period.start}-${period.end}`} range={data.range} />
+                  {totals.completedCount > 0 && (
+                    <p className="paper-column-foot">
+                      <button type="button" onClick={rangeArchive}>Completed tasks in Archive</button>
                     </p>
                   )}
 
-                  {empty ? (
-                    <div className="paper-history-empty">
-                      <p>Nothing scheduled {period.unit === 'day' ? 'on this day' : 'in this period'}</p>
-                      {activeFilters.length > 0
-                        ? <button type="button" onClick={clearFilters}>Clear filters</button>
-                        : <p>Planned time appears here as you schedule tasks.</p>}
-                    </div>
-                  ) : (
-                    <>
-                      <div className="paper-summary">
-                        {time ? (
-                          <>
-                            <p><span className="paper-summary-num">{formatMinutes(totals.scheduledMinutes)}</span> scheduled</p>
-                            <p data-dim><span className="paper-summary-num">{formatMinutes(totals.completedMinutes)}</span> completed</p>
-                          </>
-                        ) : filters.dataType === 'task-count' ? (
-                          <>
-                            <p><span className="paper-summary-num">{totals.taskCount}</span> {totals.taskCount === 1 ? 'task' : 'tasks'} scheduled</p>
-                            <p data-dim><span className="paper-summary-num">{totals.completedCount}</span> done</p>
-                          </>
-                        ) : (
-                          <>
-                            <p><span className="paper-summary-num">{progressPercent(totals.completedCount, totals.taskCount)}%</span> of tasks done</p>
-                            <p data-dim><span className="paper-summary-num">{totals.completedCount}</span> of {totals.taskCount}</p>
-                          </>
-                        )}
-                      </div>
-                      <p className="paper-summary-sub">
-                        {[
-                          ahead > 0 ? `${formatMinutes(ahead)} still ahead` : '',
-                          notDone > 0 ? `${formatMinutes(notDone)} not marked done` : '',
-                          change,
-                        ].filter(Boolean).join(' · ')}
-                      </p>
-
-                      <section className="paper-section paper-section-lead" aria-label="Time by tag">
-                        <h2 className="paper-section-title">By tag</h2>
-                        <TagAllocationChart data={data.tagBreakdown} dataType={filters.dataType}
-                          previous={comparing ? previous.tagBreakdown : undefined} onTagClick={openTag} />
-                      </section>
-
-                      {(hasGoals || addingGoal) && (
-                        <section className="paper-section" aria-label="Goals and limits">
-                          <h2 className="paper-section-title">Goals and limits</h2>
-                          <GoalsModule key={addingGoal ? 'adding' : 'list'} startAdding={addingGoal} onDone={() => setAddingGoal(false)} />
-                        </section>
-                      )}
-
-                      {period.unit !== 'day' && <DailyDistribution days={data.dayBreakdown} today={dateStr} />}
-
-                      {comparing && <Shifts now={data.tagBreakdown} before={previous.tagBreakdown} previousLabel={before} />}
-
-                      <ActivityHeatmap data={data.heatmap} today={dateStr} />
-
-                      <Reflection range={data.range} />
-
-                      {(!hasGoals || totals.completedCount > 0) && (
-                        <p className="paper-column-foot">
-                          {!hasGoals && !addingGoal && <button type="button" onClick={() => setAddingGoal(true)}>Set a goal or limit</button>}
-                          {totals.completedCount > 0 && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('open-archive', { detail: {
-                            start: format(data.range.start, 'yyyy-MM-dd'), end: format(data.range.end, 'yyyy-MM-dd'), view: 'completed',
-                          } }))}>Completed tasks in Archive</button>}
-                        </p>
-                      )}
-                    </>
-                  )}
+                  <Dialog open={goalsOpen} onOpenChange={setGoalsOpen}>
+                    <DialogContent aria-describedby={undefined}
+                      className="paper-library max-h-[85dvh] w-[calc(100%-2rem)] max-w-[480px] overflow-y-auto rounded-lg"
+                      onCloseAutoFocus={e => { e.preventDefault(); optionsButton.current?.focus(); }}>
+                      <DialogTitle className="paper-section-title">Goals and limits</DialogTitle>
+                      <GoalsModule />
+                    </DialogContent>
+                  </Dialog>
                 </motion.div>
               )}
             </AnimatePresence>
-          </div>
         </motion.div>
       )}
     </AnimatePresence>

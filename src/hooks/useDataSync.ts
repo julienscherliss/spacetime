@@ -1,9 +1,9 @@
 import { rowToTask } from '@/lib/taskRow';
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
-import { useTaskStore, Task } from '@/store/taskStore';
+import { useTaskStore, DEFAULT_TASK_PREFERENCES, normalizeTaskPreferences, Task } from '@/store/taskStore';
 import { withoutHistory, clearHistory } from '@/lib/undoHistory';
-import { useLibraryStore, LibraryTask, CategoryDef } from '@/store/libraryStore';
+import { useLibraryStore, normalizeLibraryDueHorizon, LibraryTask, CategoryDef } from '@/store/libraryStore';
 import { useGoalsStore } from '@/store/goalsStore';
 import { useReflectionStore } from '@/store/reflectionStore';
 import { useCalendarStore } from '@/store/calendarStore';
@@ -96,7 +96,32 @@ function rowToLibraryItem(row: any): LibraryTask {
     completed: row.completed ?? false,
     completedAt: row.completed_at ?? null,
     deletedAt: row.deleted_at ?? null,
+    // Only present while hidden, so visible items keep their existing shape (and sync snapshots).
+    ...(row.hidden_until ? { hiddenUntil: String(row.hidden_until).slice(0, 10) } : {}),
   };
+}
+
+/*
+ * Hide until is stored in library_items.hidden_until. Older databases don't
+ * have that column yet: until a load shows it exists, rows are written exactly
+ * as before and the Library doesn't offer Hide until.
+ */
+let libraryHideColumn = false;
+function setLibraryHideColumn(available: boolean) {
+  libraryHideColumn = available;
+  if (useLibraryStore.getState().hideAvailable !== available) useLibraryStore.setState({ hideAvailable: available });
+}
+async function detectLibraryHideColumn(rows: Array<Record<string, unknown>> | null, userId: string): Promise<boolean> {
+  if (rows && rows.length > 0) return 'hidden_until' in rows[0];
+  // An empty library still needs a capability check. It is optional: failure
+  // must never prevent the user's tasks and categories from loading.
+  try {
+    const { error } = await supabase.from('library_items').select('hidden_until')
+      .eq('user_id', userId).limit(1);
+    return !error;
+  } catch {
+    return false;
+  }
 }
 
 function libraryItemToRow(item: LibraryTask, userId: string) {
@@ -115,6 +140,7 @@ function libraryItemToRow(item: LibraryTask, userId: string) {
     completed: item.completed ?? false,
     completed_at: item.completedAt ?? null,
     deleted_at: item.deletedAt ?? null,
+    ...(libraryHideColumn ? { hidden_until: item.hiddenUntil ?? null } : {}),
   };
 }
 
@@ -404,9 +430,12 @@ async function fetchAllRows(table: 'tasks' | 'library_items' | 'library_categori
 
 // ─── Clear all user-scoped state ───────────────────────
 
-function clearAllUserState(): boolean {
+let hadActiveSyncUser = false;
+
+function clearAllUserState(resetPreferences = true): boolean {
   syncStatus = 'idle';
   syncEpoch += 1;
+  setLibraryHideColumn(false);
   if (taskSaveTimeout) { clearTimeout(taskSaveTimeout); taskSaveTimeout = null; }
   if (libSaveTimeout) { clearTimeout(libSaveTimeout); libSaveTimeout = null; }
   if (catSaveTimeout) { clearTimeout(catSaveTimeout); catSaveTimeout = null; }
@@ -414,8 +443,11 @@ function clearAllUserState(): boolean {
   catch { blockRecovery(); return false; }
   if (ownedCacheEnabled) closeOwnedCache();
   withoutHistory(() => {
-    useTaskStore.setState({ tasks: [], editingTaskId: null, focusTaskId: null, focusEntryPanel: null });
-    useLibraryStore.setState({ items: [], categories: [], hideFutureTasks: false });
+    useTaskStore.setState({
+      ...(resetPreferences ? DEFAULT_TASK_PREFERENCES : {}),
+      tasks: [], editingTaskId: null, focusTaskId: null, focusEntryPanel: null,
+    });
+    useLibraryStore.setState({ items: [], categories: [], dueHorizon: 'all' });
   });
   clearHistory();
   useGoalsStore.setState({ goals: [], lastCelebrated: {} });
@@ -809,9 +841,13 @@ export async function loadFromDB(
     }
 
     const remoteTasks = (taskRes.data || []).map(rowToTask);
+    const hideColumnAvailable = options.skipLibrary ? libraryHideColumn : await detectLibraryHideColumn(libRes.data, userId);
+    if (epoch !== syncEpoch || hasUnsavedChanges() || sessionIsSigningOut() || !ownsActiveCache(userId)) return false;
+    if (!options.skipLibrary) setLibraryHideColumn(hideColumnAvailable);
     const remoteItems = (libRes.data || []).map(rowToLibraryItem);
     const remoteCategories = (catRes.data || []).map(rowToCategory);
-    const cachedTasks = options.restart?.entries['task-storage'] ? JSON.parse(options.restart.entries['task-storage']).state.tasks : null;
+    const cachedTaskState = options.restart?.entries['task-storage'] ? JSON.parse(options.restart.entries['task-storage']).state : null;
+    const cachedTasks = cachedTaskState?.tasks ?? null;
     const cachedLibrary = options.restart?.entries['do-library-store'] ? JSON.parse(options.restart.entries['do-library-store']).state : null;
     const base = options.restart?.baseline;
     const dirtyTasks = cachedTasks && (!base || snapshotTasks(cachedTasks) !== base.tasks);
@@ -827,8 +863,11 @@ export async function loadFromDB(
 
     if (!options.skipTasks) {
       const tasks = canRestore && dirtyTasks ? cachedTasks : remoteTasks;
+      // Restore only UI/window preferences from the verified owner's cache;
+      // never rehydrate stale tasks over the freshly loaded rows.
+      const taskPrefs = options.restart ? normalizeTaskPreferences(cachedTaskState) : {};
       // Server state is not an undoable change, and earlier steps may no longer apply.
-      withoutHistory(() => useTaskStore.setState({ tasks }));
+      withoutHistory(() => useTaskStore.setState({ ...taskPrefs, tasks }));
       clearHistory();
       lastSyncedTaskSnapshot = snapshotTasks(remoteTasks);
       pendingTaskSelfEchoIds.clear();
@@ -845,7 +884,7 @@ export async function loadFromDB(
       withoutHistory(() => useLibraryStore.setState({
         // Restore only these view preferences from the verified owner's cache;
         // never rehydrate stale library content over the freshly loaded rows.
-        ...(options.restart && !options.skipLibrary ? { showDetails: cachedLibrary?.showDetails === true, hideFutureTasks: cachedLibrary?.hideFutureTasks === true } : {}),
+        ...(options.restart && !options.skipLibrary ? { showDetails: cachedLibrary?.showDetails === true, dueHorizon: normalizeLibraryDueHorizon(cachedLibrary?.dueHorizon, cachedLibrary?.hideFutureTasks) } : {}),
         ...(!options.skipLibrary ? { items: canRestore && dirtyLibrary ? cachedLibrary.items : remoteItems } : {}),
         ...(!options.skipCategories ? { categories: canRestore && dirtyCategories ? cachedLibrary.categories : remoteCategories } : {}),
       }));
@@ -877,7 +916,7 @@ export function isInitialSyncComplete() {
   return initialSyncComplete;
 }
 
-export function useDataSync(user: User | null) {
+export function useDataSync(user: User | null, authLoading = false) {
   const [readyUserId, setReadyUserId] = useState<string | null>(null);
   const [connectionError, setConnectionError] = useState(false);
   const initialLoadDone = useRef(false);
@@ -913,16 +952,20 @@ export function useDataSync(user: User | null) {
 
   // ─── Initial load & user change ──────────────────────
   useEffect(() => {
+    if (authLoading) return;
     let cancelled = false;
     setReadyUserId(null);
     setConnectionError(false);
     initialLoadDone.current = false;
     initialSyncComplete = false;
     userIdRef.current = null;
-    if (!clearAllUserState()) return;
+    const resetPreferences = ownedCacheEnabled || hadActiveSyncUser || !user;
+    if (!clearAllUserState(resetPreferences)) return;
     if (!user) {
+      hadActiveSyncUser = false;
       return;
     }
+    hadActiveSyncUser = true;
 
     const initialize = async () => {
       let restart: RestartCopy | undefined;
@@ -951,7 +994,7 @@ export function useDataSync(user: User | null) {
     };
     void initialize().catch(() => { if (!cancelled) setConnectionError(true); });
     return () => { cancelled = true; };
-  }, [user?.id]);
+  }, [user?.id, authLoading]);
 
   // ─── Subscribe to task store → write-through save ────
   useEffect(() => {

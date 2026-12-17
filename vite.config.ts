@@ -20,6 +20,12 @@ export default defineConfig(({ mode }) => {
       throw new Error("Owned backend URL and project do not match");
     }
   }
+  if (mode === 'production') {
+    // Enable transactional client invoicing through the Supabase ledger.
+    define['import.meta.env.VITE_BILLING_MODE'] = JSON.stringify('ledger');
+    define['import.meta.env.VITE_BILLING_EARLIER'] = JSON.stringify('automatic');
+    define['import.meta.env.VITE_BILLING_CLIENT_SETUP'] = JSON.stringify('enabled');
+  }
   if (mode === 'sample') {
     // Prevent account access even if the normal development environment is configured.
     define['import.meta.env.VITE_SUPABASE_URL'] = JSON.stringify('http://127.0.0.1:5176/offline');
