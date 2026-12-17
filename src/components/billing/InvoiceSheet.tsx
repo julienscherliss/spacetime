@@ -14,7 +14,7 @@ import { InvoiceRender } from '@/components/analytics/invoice-templates/InvoiceR
 import { UnitField } from './UnitField';
 import { measureKeepBlocks, pageGeometry, planPages } from '@/lib/invoicePages';
 import {
-  READ_ONLY_REASON, TERMS_LABELS, billingMode, blankManualLine, draftItems, draftTotal, dueDateFor, formatMinor, getBillingRepository, groupByProject, groupTagOf, isBlankLine,
+  READ_ONLY_REASON, INVOICE_EDITING_REASON, invoiceWritesAllowed, TERMS_LABELS, billingMode, blankManualLine, draftItems, draftTotal, dueDateFor, formatMinor, getBillingRepository, groupByProject, groupTagOf, isBlankLine,
   lineAmount, newOpKey, parseMoney, setLineMinutes, splitLine, startDraft, validateDraft,
   type Draft, type DraftLine, type ProjectSummary, type RangeState, type Terms,
 } from '@/lib/billing';
@@ -155,7 +155,7 @@ export function InvoiceSheet({ request, range, onClose }: { request: SheetReques
     // One route per build (src/lib/billing/mode.ts): the ledger, or explicitly the
     // original tables. A failed or unsupported ledger request never falls through.
     const mode = billingMode();
-    if (mode === 'read-only') { setBusy(false); setError(READ_ONLY_REASON); return; }
+    if (!invoiceWritesAllowed()) { setBusy(false); setError(mode === 'editing' ? INVOICE_EDITING_REASON : READ_ONLY_REASON); return; }
     if (mode === 'ledger') {
       const r = await repo.issue(issueKey.current, { draft: active, invoiceNumber: number, issueDate, dueDate, notes, snapshot },
         { projects: overview.projects, range, historyLoaded: loaded && !loadError });
@@ -206,8 +206,8 @@ export function InvoiceSheet({ request, range, onClose }: { request: SheetReques
         <p className="paper-billing-actions paper-invoice-bar">
           <span>{formatMinor(draftTotal(active), active.currency, { exact: true })} · {TERMS_LABELS[terms]}</span>
           <button type="button" onClick={() => setStep('edit')}>Back to editing</button>
-          {billingMode() === 'read-only'
-            ? <span className="paper-invoice-pages">{READ_ONLY_REASON}</span>
+          {!invoiceWritesAllowed()
+            ? <span className="paper-invoice-pages">{billingMode() === 'editing' ? INVOICE_EDITING_REASON : READ_ONLY_REASON}</span>
             : <button type="button" className="is-primary" disabled={busy || problems.length > 0} onClick={issue}>{busy ? 'Issuing…' : 'Issue & download'}</button>}
         </p>
       </div>

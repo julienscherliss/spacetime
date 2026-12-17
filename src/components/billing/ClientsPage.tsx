@@ -6,9 +6,10 @@ import { format, parseISO } from 'date-fns';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useBillingStore, type TagBillingSettings } from '@/store/billingStore';
 import { useClientStore, type Client } from '@/store/clientStore';
+import { useLibraryStore } from '@/store/libraryStore';
 import { useCurrentTime } from '@/hooks/useCurrentTime';
 import { useBillingOverview, useBillingSettings } from '@/hooks/useBillingData';
-import { billingMode, clientSetupAllowed, clientKeyOf, clientProjects, formatMinor } from '@/lib/billing';
+import { billingMode, invoiceWritesAllowed, clientSetupAllowed, clientKeyOf, clientProjects, formatMinor } from '@/lib/billing';
 import { invoiceStanding, StatusText } from './HistoryPage';
 import { useTagLabel } from './BillingSetup';
 import { ClientProjectSetup } from './ClientProjectSetup';
@@ -187,10 +188,13 @@ export function ClientDetail({ clientId, initialTag, onHistory, onOpenInvoice, o
   const { dateStr: today } = useCurrentTime();
   const [addingProject, setAddingProject] = useState(false);
   // This build may not write billing (src/lib/billing/mode.ts): show, don't offer to change.
-  const viewOnly = billingMode() === 'read-only';
+  const categories = useLibraryStore(s => s.categories);
   const setupAllowed = clientSetupAllowed();
 
   const projects = useMemo(() => clientProjects(settings, nameOnly !== null ? nameMatcher(nameOnly) : matcher(client)), [settings, client, nameOnly]);
+  const archivedTags = new Set(categories.filter(c => c.archived).map(c => c.value));
+  const archivedProjects = projects.filter(p => archivedTags.has(p.tagValue));
+  const activeProjects = projects.filter(p => !archivedTags.has(p.tagValue));
   // Arriving for a project or one of its subtags (from Billing or a tag): open that project and bring it into view.
   const arrival = initialTag
     ? projects.filter(p => initialTag === p.tagValue || initialTag.startsWith(`${p.tagValue}/`))
@@ -209,6 +213,12 @@ export function ClientDetail({ clientId, initialTag, onHistory, onOpenInvoice, o
 
   if (clientId !== NO_CLIENT && nameOnly === null && !client) return <div className="paper-history-empty"><p>This client is no longer available</p></div>;
 
+  const projectRow = (p: TagBillingSettings) => (
+    <ProjectItem key={p.tagValue} project={p} client={client} unassigned={clientId === NO_CLIENT}
+      archived={archivedTags.has(p.tagValue)} open={openTag === p.tagValue}
+      onToggle={() => setOpenTag(openTag === p.tagValue ? null : p.tagValue)} onOpen={() => setOpenTag(p.tagValue)} onMessage={onMessage} />
+  );
+
   return (
     <div className="paper-client-layout">
       <div className="paper-client-side">
@@ -222,9 +232,7 @@ export function ClientDetail({ clientId, initialTag, onHistory, onOpenInvoice, o
       ) : (
         <>
           <h2 className="paper-tag-heading">Projects without a client</h2>
-          <p className="paper-summary-sub">{viewOnly
-            ? 'No client is saved for these projects, and their earlier invoices don\'t point to a single one.'
-            : 'Open a project and choose a client from its menu before invoicing it.'}</p>
+          <p className="paper-summary-sub">{setupAllowed ? 'Choose Assign client beside a project.' : 'No client is saved for these projects.'}</p>
         </>
       )}
 
@@ -235,7 +243,7 @@ export function ClientDetail({ clientId, initialTag, onHistory, onOpenInvoice, o
             <span className="paper-client-unbilled-label">Unbilled</span>
             <span className="paper-client-unbilled-amount">{[...unbilled].map(([c, v]) => formatMinor(v, c)).join(' + ')}</span>
           </button>
-          {client && !viewOnly && [...unbilled.keys()].map(currency => (
+          {client && invoiceWritesAllowed() && [...unbilled.keys()].map(currency => (
             <button key={currency} type="button" className="paper-quiet-button paper-client-invoice-action" onClick={() => onCreateInvoice(key, currency)}>
               Create invoice{unbilled.size > 1 ? ` in ${currency}` : ''}<OutArrow />
             </button>
@@ -255,11 +263,12 @@ export function ClientDetail({ clientId, initialTag, onHistory, onOpenInvoice, o
           )}
         </div>
         <ul className="paper-projects">
-          {projects.map(p => (
-            <ProjectItem key={p.tagValue} project={p} client={client} open={openTag === p.tagValue}
-              onToggle={() => setOpenTag(openTag === p.tagValue ? null : p.tagValue)} onOpen={() => setOpenTag(p.tagValue)} onMessage={onMessage} />
-          ))}
+          {activeProjects.map(projectRow)}
         </ul>
+        {archivedProjects.length > 0 && <details className="paper-inactive-clients" open={arrival && archivedProjects.some(p => p.tagValue === arrival) || undefined}>
+          <summary><ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" /><span>Archived projects</span><span className="paper-inactive-count">{archivedProjects.length}</span></summary>
+          <ul className="paper-projects">{archivedProjects.map(projectRow)}</ul>
+        </details>}
         {projects.length === 0 && !addingProject && <p className="paper-billing-meta">{!setupAllowed ? 'No projects yet.' : 'No projects yet. Add a project or use an existing tag.'}</p>}
         {client && addingProject && setupAllowed && <ClientProjectSetup client={client} onDone={tag => { setAddingProject(false); if (tag) setOpenTag(tag); }} />}
       </section>
@@ -337,24 +346,59 @@ export function ContactFields({ client, onSave, readOnly = false }: {
 }
 
 /** A project: its name, its price and a menu; its pricing grows with what the project needs (see ProjectCharges). */
-function ProjectItem({ project, client, open, onToggle, onOpen, onMessage }: {
-  project: TagBillingSettings; client: Client | null; open: boolean; onToggle: () => void; onOpen: () => void; onMessage: (m: string) => void;
+function ProjectItem({ project, client, unassigned, archived, open, onToggle, onOpen, onMessage }: {
+  project: TagBillingSettings; client: Client | null; unassigned: boolean; archived: boolean; open: boolean; onToggle: () => void; onOpen: () => void; onMessage: (m: string) => void;
 }) {
   const label = useTagLabel();
   const name = label(project.tagValue).slice(-1)[0];
   return (
     <ProjectCharges project={project} client={client} name={name} open={open} onToggle={onToggle} onOpen={onOpen} onMessage={onMessage}
-      renderMenu={actions => (billingMode() === 'read-only' ? null : <ProjectMenu project={project} name={name} client={client} actions={actions} onMessage={onMessage} />)} />
+      renderMenu={actions => <>
+        {unassigned && !archived && clientSetupAllowed() && <AssignProjectClient project={project} name={name} onMessage={onMessage} />}
+        {billingMode() !== 'read-only' && <ProjectMenu project={project} name={name} client={client} actions={actions} onMessage={onMessage} archived={archived} unassigned={unassigned} />}
+      </>} />
   );
 }
 
-function ProjectMenu({ project, name, client, actions, onMessage }: {
-  project: TagBillingSettings; name: string; client: Client | null; actions: ProjectAction[]; onMessage: (m: string) => void;
+export function AssignProjectClient({ project, name, onMessage }: { project: TagBillingSettings; name: string; onMessage: (m: string) => void }) {
+  const clients = useClientStore(s => s.clients);
+  const setup = useBillingStore(s => s.setupClientProject);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const options = clients.filter(c => !c.archived && c.name.toLowerCase().includes(query.trim().toLowerCase())).sort((a, b) => a.name.localeCompare(b.name));
+  return <Popover open={open} onOpenChange={o => { if (!busy) { setOpen(o); setQuery(''); setError(''); } }}>
+    <PopoverTrigger asChild><button type="button" className="paper-project-assign" aria-label={`Assign client for ${name}`}>Assign client</button></PopoverTrigger>
+    <PopoverContent align="end" className="paper-pop paper-menu-pop paper-assign-pop z-[70]">
+      <input autoFocus aria-label="Find client" placeholder="Find client" value={query} onChange={e => setQuery(e.target.value)} disabled={busy} />
+      <div className="paper-assign-options">
+        {options.map(c => <button type="button" className="paper-pop-option" key={c.id} disabled={busy} onClick={async () => {
+          setBusy(true); setError('');
+          try {
+            const result = await setup({ tagValue: project.tagValue, clientId: c.id, mode: 'project' });
+            if ('error' in result) { setError(result.error); return; }
+            setOpen(false); onMessage(`${name} assigned to ${c.name}.`);
+          } catch { setError('The project was not assigned. Try again.'); }
+          finally { setBusy(false); }
+        }}>{c.name}</button>)}
+        {options.length === 0 && <p className="paper-pop-label">{query ? 'No matching clients' : 'Add a client in Clients first.'}</p>}
+      </div>
+      {error && <p className="paper-billing-alert" role="alert">{error}</p>}
+    </PopoverContent>
+  </Popover>;
+}
+
+function ProjectMenu({ project, name, client, actions, onMessage, archived, unassigned }: {
+  project: TagBillingSettings; name: string; client: Client | null; actions: ProjectAction[]; onMessage: (m: string) => void; archived: boolean; unassigned: boolean;
 }) {
   const upsert = useBillingStore(s => s.upsertSettings);
+  const archive = useLibraryStore(s => s.archiveCategory);
+  const restore = useLibraryStore(s => s.unarchiveCategory);
+  const hasTag = useLibraryStore(s => s.categories.some(c => c.value === project.tagValue));
   const clients = useClientStore(s => s.clients);
   const [open, setOpen] = useState(false);
-  const [step, setStep] = useState<'menu' | 'client' | 'none'>('menu');
+  const [step, setStep] = useState<'menu' | 'client' | 'none' | 'archive'>('menu');
   return (
     <Popover open={open} onOpenChange={o => { setOpen(o); if (!o) setStep('menu'); }}>
       <PopoverTrigger asChild>
@@ -367,7 +411,8 @@ function ProjectMenu({ project, name, client, actions, onMessage }: {
               <button key={a.label} type="button" className="paper-pop-option" onClick={() => { setOpen(false); a.run(); }}>{a.label}</button>
             ))}
             {actions.length > 0 && <div className="paper-pop-divider" role="separator" />}
-            <button type="button" className="paper-pop-option" onClick={() => setStep('client')}>Change client…</button>
+            {!unassigned && <button type="button" className="paper-pop-option" onClick={() => setStep('client')}>Change client…</button>}
+            {hasTag && (archived ? <button type="button" className="paper-pop-option" onClick={() => { restore(project.tagValue); setOpen(false); }}>Restore tag</button> : <button type="button" className="paper-pop-option" onClick={() => setStep('archive')}>Archive tag…</button>)}
             <button type="button" className="paper-pop-option" onClick={() => setStep('none')}>Make non-billable…</button>
           </>
         )}
@@ -376,19 +421,25 @@ function ProjectMenu({ project, name, client, actions, onMessage }: {
             <p className="paper-pop-label">Bill {name} to</p>
             {clients.filter(c => !c.archived).map(c => (
               <button key={c.id} type="button" className="paper-pop-option" aria-current={client?.id === c.id || undefined} onClick={async () => {
-                await upsert(project.tagValue, { clientId: c.id, clientName: c.name });
+                const result = await upsert(project.tagValue, { clientId: c.id, clientName: c.name });
+                if ('error' in result) { onMessage(result.error); return; }
                 setOpen(false); setStep('menu');
                 if (c.id !== client?.id) onMessage(`${name} is now billed to ${c.name}.`);
               }}>{c.name}</button>
             ))}
           </>
         )}
+        {step === 'archive' && <div className="paper-pop-confirm" role="alertdialog" aria-label={`Archive ${name}?`}>
+          <p>Hide this tag and its subtags from planning. Tasks and billing history stay intact, including unbilled work. Restore from Archive anytime.</p>
+          <p className="paper-billing-actions"><button type="button" className="is-primary" onClick={() => { archive(project.tagValue); setOpen(false); }}>Archive tag</button><button type="button" onClick={() => setStep('menu')}>Cancel</button></p>
+        </div>}
         {step === 'none' && (
           <div className="paper-pop-confirm" role="alertdialog" aria-label={`Make ${name} non-billable?`}>
             <p>Stop billing {name}? It leaves the projects {client ? `for ${client.name}` : 'in this list'}, and its time is no longer invoiced. Issued invoices and its prices stay as they are; add it back with Add project.</p>
             <p className="paper-billing-actions">
               <button type="button" className="is-primary" onClick={async () => {
-                await upsert(project.tagValue, { billable: false, parentOnly: false });
+                const result = await upsert(project.tagValue, { billable: false, parentOnly: false });
+                if ('error' in result) { onMessage(result.error); return; }
                 setOpen(false); setStep('menu');
                 onMessage(`${name} is no longer billed.`);
               }}>Make non-billable</button>

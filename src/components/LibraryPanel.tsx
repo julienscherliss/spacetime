@@ -733,7 +733,7 @@ export function LibraryPanel() {
               /* ═══ DESKTOP: 3-panel layout ═══ */
               <div className="flex flex-col h-full">
                 {/* Top bar */}
-                <div className="flex items-center justify-between px-4 py-3 border-b border-border/50">
+                <div className="paper-library-topbar flex items-center justify-between px-4 py-3 border-b border-border/50">
                   <h2 className="paper-library-heading">Library</h2>
                   <div className="flex items-center gap-1.5 sm:gap-3">
                     {detailsToggle}
@@ -760,7 +760,7 @@ export function LibraryPanel() {
                   {!sidebarMode && (
                   <div className="paper-library-rail w-[256px] shrink-0 border-r border-border/30 flex flex-col overflow-y-auto">
                     {/* Sort selector */}
-                    <div className="px-3 py-3 border-b border-border/20">
+                    <div className="paper-library-sort px-3 py-3 border-b border-border/20">
                       <div className="relative">
                         <button
                           onClick={() => setShowSort(!showSort)}
@@ -1090,7 +1090,7 @@ export function LibraryPanel() {
               /* ═══ MOBILE: original full-screen layout ═══ */
               <>
                 {/* Top bar */}
-                <div className="flex items-center justify-between px-4 py-3 border-b border-border/50">
+                <div className="paper-library-topbar flex items-center justify-between px-4 py-3 border-b border-border/50">
                   <h2 className="paper-library-heading">Library</h2>
                   <div className="flex items-center gap-1.5 sm:gap-3">
                     {detailsToggle}

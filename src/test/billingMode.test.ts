@@ -75,6 +75,21 @@ describe('billing mode', () => {
     expect(calls).toEqual([]);
   });
 
+  it('permits pricing and contact changes in editing mode but rejects invoice writes', async () => {
+    vi.stubEnv('VITE_BILLING_MODE', 'editing');
+    const { billing, mode } = await load();
+    expect(mode.billingMode()).toBe('editing');
+    expect(mode.billingWriteBlocked()).toBeNull();
+    expect(mode.invoiceWritesAllowed()).toBe(false);
+    expect(await billing.getState().createInvoice(invoiceInput)).toBeNull();
+    await billing.getState().setInvoiceStatus('i1', 'paid');
+    await billing.getState().updateInvoice('i1', { notes: 'x' });
+    await billing.getState().deleteInvoice('i1');
+    expect(calls).toEqual([]);
+    await billing.getState().upsertSettings('coast', { hourlyRate: 80 });
+    expect(calls.some(c => c.startsWith('tag_billing_settings.'))).toBe(true);
+  });
+
   it('assigns an existing project using only owner columns, not price or invoice writes', async () => {
     vi.stubEnv('VITE_BILLING_CLIENT_SETUP', 'enabled');
     const { billing, clients } = await load();

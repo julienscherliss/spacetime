@@ -21,8 +21,8 @@ export default defineConfig(({ mode }) => {
     }
   }
   if (mode === 'production') {
-    // Web pilot: allow client/project setup only; keep invoice and existing pricing writes disabled until the separately approved ledger rollout.
-    define['import.meta.env.VITE_BILLING_MODE'] = JSON.stringify('read-only');
+    // Web pilot: enable pricing and client/project editing, while retaining the automatic calculation. Invoice issuance still requires the ledger.
+    define['import.meta.env.VITE_BILLING_MODE'] = JSON.stringify('editing');
     define['import.meta.env.VITE_BILLING_EARLIER'] = JSON.stringify('automatic');
     define['import.meta.env.VITE_BILLING_CLIENT_SETUP'] = JSON.stringify('enabled');
   }

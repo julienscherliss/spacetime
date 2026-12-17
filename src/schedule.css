@@ -2449,3 +2449,49 @@ button.paper-pricing-status:not(:disabled):hover { text-decoration-color: curren
   html:not(.comfort) .paper-library [data-autocomplete-list] button,
   html:not(.comfort) .paper-grid [data-autocomplete-list] button { min-height: 32px; padding: 5px 8px; }
 }
+
+/* Desktop panels share a compact type/spacing rhythm; avoid page zoom and
+   avoid shrinking the billing document or mobile touch targets. */
+.paper-project-assign { flex: none; color: var(--paper-dim); font: 400 var(--type-meta, 13px)/1.3 var(--paper-font); padding: 5px 0; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--paper-line); }
+.paper-project-assign:hover, .paper-project-assign:focus-visible { color: var(--paper-ink); text-decoration-color: currentColor; }
+.paper-assign-pop { width: min(260px, calc(100vw - 24px)); padding: 8px; }
+.paper-assign-pop > input { width: 100%; min-height: 34px; padding: 5px 8px; background: transparent; border-bottom: 1px solid var(--paper-line); font: 400 var(--paper-body, 14px) var(--paper-font); }
+.paper-assign-options { max-height: 220px; overflow-y: auto; }
+.paper-assign-pop .paper-billing-alert { padding: 8px; font-size: 12px; }
+@media (max-width: 767px) {
+  .paper-project-head:has(.paper-project-assign) { flex-wrap: wrap; }
+  .paper-project-assign { min-height: 40px; }
+}
+@media (min-width: 768px) {
+  html:not(.comfort) .paper-library:not(.paper-billing) {
+    --type-title: 24px; --type-body: 14px; --type-heading: 12px; --type-meta: 11px; --type-money: 13px;
+    --space-section: 32px; --space-heading: 9px; --row-h: 36px; --indent: 16px;
+  }
+  html:not(.comfort) [data-library-panel] .paper-library-heading { font-size: 23px; }
+  html:not(.comfort) [data-library-panel] .paper-library-top-action { font-size: 11px; min-height: 30px; }
+  html:not(.comfort) [data-library-panel] .paper-library-topbar { padding: 6px 12px; }
+  html:not(.comfort) [data-library-panel] .paper-library-rail { width: 188px; }
+  html:not(.comfort) [data-library-panel] .paper-library-rail .paper-tag-chip { font-size: 13px; padding: 5px 9px; min-height: 31px; }
+  html:not(.comfort) [data-library-panel] .paper-library-rail .paper-rail-action { min-height: 29px; padding-block: 4px; font-size: 12px; }
+  html:not(.comfort) [data-library-panel] .paper-library-rail .paper-library-sort { padding-block: 6px; }
+  html:not(.comfort) [data-library-panel] [data-tutorial="library-add"] { padding-block: 5px; }
+  html:not(.comfort) [data-library-panel] [data-tutorial="library-add"] input { min-height: 33px; font-size: 14px; }
+  html:not(.comfort) [data-library-panel] [data-library-row] { min-height: 36px; padding-block: 6px; }
+  html:not(.comfort) [data-library-panel] [data-library-row] > .flex-1 > div:nth-child(2):empty { display: none; }
+  html:not(.comfort) [data-library-panel] [data-library-row] .paper-num { font-size: 11px; }
+  html:not(.comfort) .paper-library:not(.paper-billing) .paper-column-head { min-height: 36px; margin-bottom: 10px; }
+  html:not(.comfort) .paper-library:not(.paper-billing) .paper-icon-button { min-width: 32px; min-height: 32px; }
+  html:not(.comfort) .paper-library:not(.paper-billing) .paper-tabtext { font-size: 12px; min-height: 29px; }
+  html:not(.comfort) .paper-library:not(.paper-billing) .paper-summary { font-size: clamp(21px, 2.3vw, 27px); margin-top: 18px; }
+  html:not(.comfort) .paper-insights-content { gap: 31px clamp(32px, 5vw, 68px); margin-top: 18px; }
+  html:not(.comfort) .paper-library:not(.paper-billing) .paper-tagbar-hit { min-height: 35px; column-gap: 12px; }
+  html:not(.comfort) .paper-library:not(.paper-billing) .paper-tagbar-track { height: 8px; }
+  html:not(.comfort) .paper-library:not(.paper-billing) :is(.paper-tagbar-value, .paper-tagbar-exact, .paper-tagbar-legend, .paper-chart-caption, .paper-columns-label, .paper-section-actions, .paper-tagbar-more) { font-size: 11px; }
+  html:not(.comfort) .paper-library:not(.paper-billing) .paper-sentences { font-size: 13px; }
+  html:not(.comfort) .paper-library:not(.paper-billing) .paper-columns { height: 106px; }
+  html:not(.comfort) .paper-library:not(.paper-billing) .paper-history-row { min-height: 35px; padding-block: 5px; }
+  html:not(.comfort) .paper-library:not(.paper-billing) .paper-settings-heading { font-size: 14px; }
+  html:not(.comfort) .paper-library:not(.paper-billing) .paper-filter-toggle { min-height: 32px; font-size: 12px; }
+  html:not(.comfort) .paper-library:not(.paper-billing) .paper-tag-pill { min-height: 29px; font-size: 12px; }
+  html:not(.comfort) .paper-library:not(.paper-billing) .paper-sheet-title-input { font-size: 21px !important; }
+}

@@ -16,7 +16,7 @@ import { useBillingOverview, useBillingSettings } from '@/hooks/useBillingData';
 import { useBillingLabels } from '@/hooks/useBillingLabels';
 import { formatMinutes } from '@/lib/analytics';
 import {
-  billingMode, clientSetupAllowed, formatMinor, groupByProject, hourlyAmount, isPlainCharge, readRange, totalsByCurrency, unitLabel,
+  billingMode, invoiceWritesAllowed, clientSetupAllowed, formatMinor, groupByProject, hourlyAmount, isPlainCharge, readRange, totalsByCurrency, unitLabel,
   type ClientGroup, type ProjectIssue, type ProjectSummary,
 } from '@/lib/billing';
 import { InvoiceSheet, type SheetRequest } from './InvoiceSheet';
@@ -141,6 +141,7 @@ export function BillingOverlay({ open, onClose }: { open: boolean; onClose: () =
               {billingMode() === 'read-only' && (
                 <p className="paper-billing-viewonly" role="note">{clientSetupAllowed() ? "Client and project setup is available. Existing pricing and invoicing are paused for now." : "View only. Billing changes and invoicing are paused in this version while the invoice update is tested; everything shown is your current billing."}</p>
               )}
+              {billingMode() === 'editing' && <p className="paper-billing-viewonly" role="note">Projects, pricing and charges are editable. Invoice issuing is paused until the ledger is connected.</p>}
               {leaving && unsaved.length > 0 && (
                 <div className="paper-billing-alert" role="alertdialog" aria-label="Unsaved pricing">
                   <p>{unsaved.join(', ')} {unsaved.length === 1 ? 'has' : 'have'} pricing changes that are not saved.</p>
@@ -574,7 +575,7 @@ function ClientRow({ group, open, onToggle, labelOf, taskTitle, onCreate, onOpen
               );
             })}
           </ul>
-          {billingMode() !== 'read-only' && (
+          {invoiceWritesAllowed() && (
             <p className="paper-billing-actions">
               <button type="button" className="is-primary" disabled={blocked} onClick={onCreate}>Create invoice</button>
             </p>

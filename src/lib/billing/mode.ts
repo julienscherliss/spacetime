@@ -18,9 +18,10 @@
  */
 import { getBillingRepository } from './repository';
 
-export type BillingMode = 'ledger' | 'legacy' | 'read-only';
+export type BillingMode = 'ledger' | 'legacy' | 'editing' | 'read-only';
 
 export const READ_ONLY_REASON = 'Billing is view-only in this version while the invoice update is tested. Nothing was changed.';
+export const INVOICE_EDITING_REASON = 'Pricing and projects can be edited. Issuing invoices requires the new invoice ledger.';
 export const LEGACY_INVOICE_CLOSED = 'Invoices are issued through the new invoice ledger in this version.';
 
 let override: BillingMode | null = null;
@@ -44,6 +45,7 @@ export function billingMode(): BillingMode {
   const ledgerReady = getBillingRepository().available;
   if (ledgerReady && (want === 'ledger' || inMemoryBuild())) return 'ledger';
   if (want === 'legacy') return 'legacy';
+  if (want === 'editing') return 'editing';
   return 'read-only';
 }
 
@@ -57,10 +59,17 @@ export function legacyInvoiceWriteBlocked(): string | null {
   const mode = billingMode();
   if (mode === 'read-only') return READ_ONLY_REASON;
   if (mode === 'ledger') return LEGACY_INVOICE_CLOSED;
+  if (mode === 'editing') return INVOICE_EDITING_REASON;
   return null;
 }
 
 /** Client/project setup can be opened independently of financial writes. */
 export function clientSetupAllowed(): boolean {
   return billingMode() !== 'read-only' || String(import.meta.env.VITE_BILLING_CLIENT_SETUP ?? '') === 'enabled';
+}
+
+/** Issuing must have an explicit, working invoice write route. */
+export function invoiceWritesAllowed(): boolean {
+  const mode = billingMode();
+  return mode === 'legacy' || mode === 'ledger';
 }

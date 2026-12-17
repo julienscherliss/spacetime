@@ -4,7 +4,7 @@ import { clientProjectOptions, validateClientProjectSetup } from '@/lib/billing/
 import { useBillingStore, type Invoice, type TagBillingSettings } from '@/store/billingStore';
 import { useClientStore, type Client } from '@/store/clientStore';
 import { useLibraryStore } from '@/store/libraryStore';
-import { ContactFields } from '@/components/billing/ClientsPage';
+import { AssignProjectClient, ContactFields } from '@/components/billing/ClientsPage';
 import { ClientProjectSetup } from '@/components/billing/ClientProjectSetup';
 
 const client: Client = { id: 'c', name: 'Alder', email: '', address: '', notes: '', archived: false, createdAt: '', updatedAt: '' };
@@ -38,6 +38,21 @@ describe('client project setup', () => {
     await waitFor(() => expect(done).toHaveBeenCalledWith('old'));
     expect(setup).toHaveBeenCalledWith({ tagValue: 'old', clientId: 'c', mode: 'project', pricing: undefined });
     expect(add).not.toHaveBeenCalled();
+  });
+  it('assigns from the unassigned project row and reports failures without changing pricing', async () => {
+    const setup = vi.fn().mockResolvedValueOnce({ ok: false, error: 'Try again.' }).mockResolvedValueOnce({ ok: true });
+    const message = vi.fn();
+    useBillingStore.setState({ setupClientProject: setup });
+    useClientStore.setState({ clients: [client] });
+    render(<AssignProjectClient project={project('old')} name="Old" onMessage={message} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Assign client for Old' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find client' }), { target: { value: 'ald' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Alder' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Try again.');
+    expect(message).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Alder' }));
+    await waitFor(() => expect(message).toHaveBeenCalledWith('Old assigned to Alder.'));
+    expect(setup).toHaveBeenCalledWith({ tagValue: 'old', clientId: 'c', mode: 'project' });
   });
   it('explicitly converts an existing tag and defaults to decide later', async () => {
     const setup = vi.fn(async () => ({ ok: true as const })); const add = vi.fn();

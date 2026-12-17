@@ -39,8 +39,8 @@ export function useEarlierContext() {
   const loadError = useBillingStore(s => s.loadError);
   const effective = useBillingSettings();
   return useMemo(() => {
-    const archived = new Set(categories.filter(c => c.archived).map(c => c.value));
-    const active = effective.filter(s => !archived.has(s.tagValue));
+    // Tag archival changes planning visibility, never financial ownership.
+    const active = effective;
     const history = model !== 'baseline'
       ? normalizeHistory(invoices.filter(i => !i.allocations && i.status !== 'draft'), sourceSchema)
       : null;
@@ -88,8 +88,7 @@ export function useBillingOverview(options: { range?: DateRange; excludeInvoiceI
 
 /**
  * One project's summary, e.g. for a tag's detail in Insights or its charges in
- * Clients. A project whose tag is archived is left out of the overview; its own
- * summary is still worked out here, so its charges keep their status.
+ * Clients. Archived tags retain their financial ownership and balances.
  */
 export function useProjectSummary(tagValue: string): ProjectSummary | undefined {
   const overview = useBillingOverview();
