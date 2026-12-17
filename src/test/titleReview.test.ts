@@ -33,3 +33,11 @@ it('preserves full text and changes only title/details, rejecting stale edits an
   expect(applyTitleReview(stale, 'Set up website', epoch, today)).toBe(false);
   expect(applyTitleReview(stale, 'Set up website', epoch + 1, today)).toBe(false);
 });
+
+it('allows a synced copy with identical title and note to be shortened', () => {
+  const id = useLibraryStore.getState().addFromSchedule({ title, note: 'Original note' });
+  const [entry] = collectTitleReview(today);
+  useLibraryStore.setState({ items: useLibraryStore.getState().items.map(item => ({ ...item })) });
+  expect(applyTitleReview(entry, 'Set up website', currentAccountEpoch(), today)).toBe(true);
+  expect(useLibraryStore.getState().items.find(item => item.id === id)).toMatchObject({ title: 'Set up website', note: 'Original note\n\n' + title });
+});

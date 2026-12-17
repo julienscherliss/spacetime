@@ -32,15 +32,20 @@ export function applyTitleReview(entry: TitleReviewEntry, proposed: string, epoc
   if (epoch !== currentAccountEpoch() || !title || title === item.title || title.length >= item.title.length) return false;
   if (entry.kind === 'task') {
     const store = useTaskStore.getState();
-    if (store.editingTaskId === item.id || store.tasks.find(task => task.id === item.id) !== entry.item ||
-        !canReviewTask(entry.item, today)) return false;
-    const result = withOriginal(item.title, entry.item.description ?? '', title);
+    const current = store.tasks.find(task => task.id === item.id);
+    // A normal realtime refresh replaces object identity even when nothing changed.
+    // Compare only the fields this operation writes; never overwrite an actual edit.
+    if (!current || store.editingTaskId === item.id || current.title !== entry.item.title ||
+        (current.description ?? '') !== (entry.item.description ?? '') ||
+        !canReviewTask(current, today)) return false;
+    const result = withOriginal(current.title, current.description ?? '', title);
     store.updateTask(item.id, { title: result.title, description: result.details });
   } else {
     const store = useLibraryStore.getState();
-    if (store.editingItemId === item.id || store.items.find(task => task.id === item.id) !== entry.item ||
-        !canReviewLibrary(entry.item)) return false;
-    const result = withOriginal(item.title, entry.item.note, title);
+    const current = store.items.find(task => task.id === item.id);
+    if (!current || store.editingItemId === item.id || current.title !== entry.item.title ||
+        (current.note ?? '') !== (entry.item.note ?? '') || !canReviewLibrary(current)) return false;
+    const result = withOriginal(current.title, current.note ?? '', title);
     store.updateItem(item.id, { title: result.title, note: result.details });
   }
   return true;
