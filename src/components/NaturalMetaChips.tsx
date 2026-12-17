@@ -1,4 +1,4 @@
-import { CalendarDays, Clock, Tag, X } from 'lucide-react';
+import { CalendarDays, Clock, EyeOff, Tag, X } from 'lucide-react';
 import type { ParsedMetaSpan } from '@/lib/titleMeta';
 
 interface NaturalMetaChipsProps {
@@ -32,7 +32,7 @@ export function NaturalMetaChips({
   return (
     <>
       {visible.map((span) => {
-        const Icon = span.kind === 'tag' ? Tag : span.kind === 'date' ? CalendarDays : Clock;
+        const Icon = span.kind === 'tag' ? Tag : span.kind === 'date' ? CalendarDays : span.kind === 'hide' ? EyeOff : Clock;
         return (
           <button
             key={span.id}

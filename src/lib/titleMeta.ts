@@ -8,6 +8,7 @@ import { slashTagSpans } from '@/lib/tagShortcut';
  *   Send the rough cut by Friday              -> Send the rough cut · Due Friday
  *   Color grade for an hour and a half //coast -> Color grade · 90m · Coast
  *   Review the 45-minute cut                  -> Review the 45-minute cut
+ *   Order lumber hide until Friday            -> Order lumber · Hidden until Fri (Library only)
  *
  * Parsing is span-aware and non-destructive: callers keep the user's raw text
  * intact while typing, preview each detected attribute as a removable chip, and
@@ -15,7 +16,7 @@ import { slashTagSpans } from '@/lib/tagShortcut';
  * the title verbatim.
  */
 
-export type MetaSpanKind = 'date' | 'time' | 'duration' | 'tag';
+export type MetaSpanKind = 'date' | 'time' | 'duration' | 'tag' | 'hide';
 
 export interface ParsedMetaSpan {
   id: string;
@@ -33,6 +34,8 @@ export interface ParsedTitleMeta {
   title: string;
   category?: string;
   dueDate?: string;
+  /** "hide until Friday": the Library's Hide until day (only with allowHide). */
+  hiddenUntil?: string;
   time?: string;
   duration?: number;
   spans: ParsedMetaSpan[];
@@ -45,6 +48,8 @@ export interface ParseTitleOptions {
   allowDate?: boolean;
   allowTime?: boolean;
   allowDuration?: boolean;
+  /** Library captures: read "hide until <date>" as Hide until rather than a due date. */
+  allowHide?: boolean;
 }
 
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -80,6 +85,10 @@ function parseNumberToken(raw: string): number | null {
   if (lower in NUMBER_WORDS) return NUMBER_WORDS[lower];
   const n = Number(lower);
   return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function formatHideBadge(dateStr: string, now: Date): string {
+  return formatDueBadge(dateStr, now).replace(/^Due /, 'Hidden until ');
 }
 
 function formatDueBadge(dateStr: string, now: Date): string {
@@ -386,6 +395,33 @@ function findDateCandidates(
   }
 
   return null;
+}
+
+/** "hide until Friday", "hidden till Jan 10", "snooze until next week". */
+function findHideCandidate(
+  text: string,
+  now: Date,
+  occupied: Array<[number, number]>,
+  counts: Map<string, number>,
+  ignored: ReadonlySet<string>,
+): { span: ParsedMetaSpan | null; blocked: Array<[number, number]> } {
+  const re = /(?:^|\s)((?:hide|hidden|snooze)\s+(?:until|till|til)\s+)/gi;
+  const blocked: Array<[number, number]> = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const start = m.index + (m[0].length - m[1].length);
+    const cueEnd = start + m[1].length;
+    const date = findDateCandidates(text.slice(cueEnd), now, [], new Map(), new Set());
+    if (!date || date.start !== 0) continue;
+    const end = cueEnd + date.end;
+    if (overlaps(occupied, start, end)) continue;
+    const raw = text.slice(start, end);
+    const id = makeSpanId('hide', raw, counts);
+    // A dismissed phrase stays plain text; its date must not turn into a due date either.
+    if (ignored.has(id)) { blocked.push([start, end]); continue; }
+    return { span: { id, kind: 'hide', start, end, raw, label: formatHideBadge(String(date.value), now), value: String(date.value) }, blocked };
+  }
+  return { span: null, blocked };
 }
 
 interface TimeAtom {
@@ -732,6 +768,7 @@ export function parseTitleMeta(text: string, tags: TagDef[], options: ParseTitle
     allowDate = true,
     allowTime = true,
     allowDuration = true,
+    allowHide = false,
   } = options;
 
   const live = tags.filter(t => !t.archived);
@@ -766,6 +803,14 @@ export function parseTitleMeta(text: string, tags: TagDef[], options: ParseTitle
       spans.push(dur);
     }
   }
+  if (allowHide) {
+    const hide = findHideCandidate(text, now, occupied, counts, ignored);
+    occupied.push(...hide.blocked);
+    if (hide.span) {
+      occupied.push([hide.span.start, hide.span.end]);
+      spans.push(hide.span);
+    }
+  }
   if (allowDate) {
     const dt = findDateCandidates(text, now, occupied, counts, ignored);
     if (dt) {
@@ -794,6 +839,8 @@ export function parseTitleMeta(text: string, tags: TagDef[], options: ParseTitle
   const durationSpan = spans.find(s => s.kind === 'duration');
   if (tagSpan) result.category = String(tagSpan.value);
   if (dateSpan) result.dueDate = String(dateSpan.value);
+  const hideSpan = spans.find(s => s.kind === 'hide');
+  if (hideSpan) result.hiddenUntil = String(hideSpan.value);
   if (timeSpan) result.time = String(timeSpan.value);
   if (rangeSpan?.duration && allowDuration) result.duration = rangeSpan.duration;
   else if (durationSpan) result.duration = Number(durationSpan.value);

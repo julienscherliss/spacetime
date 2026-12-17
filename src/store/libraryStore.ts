@@ -40,6 +40,12 @@ export interface LibraryTask {
   isUrgent: boolean;
   isImportant: boolean;
   dueDate: string | null;
+  /**
+   * Hide until (local YYYY-MM-DD): the day the task comes back into the Library.
+   * Independent of the due date (when it must be done) and of scheduling (when
+   * it will be worked on); never later than the due date. Absent when visible.
+   */
+  hiddenUntil?: string;
   /** Stable logical work identity preserved across Library <-> Schedule transfers. */
   logicalTaskId?: string;
   subtasks: LibrarySubtask[];
@@ -55,8 +61,29 @@ export interface LibraryTask {
 }
 
 export type LibraryDraft = Pick<LibraryTask, 'title'> & Partial<Pick<LibraryTask,
-  'category' | 'note' | 'isUrgent' | 'isImportant' | 'dueDate' | 'logicalTaskId' | 'subtasks' | 'attachments' | 'icon'
+  'category' | 'note' | 'isUrgent' | 'isImportant' | 'dueDate' | 'logicalTaskId' | 'subtasks' | 'attachments' | 'icon' | 'hiddenUntil'
 >> & { duration?: number };
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A task is out of the Library until its Hide until day arrives; it then returns on its own, quietly. */
+export function isHiddenFromLibrary(item: Pick<LibraryTask, 'hiddenUntil'>, today: Date = new Date()): boolean {
+  return !!item.hiddenUntil && DAY.test(item.hiddenUntil) && getLocalDayDiff(item.hiddenUntil, today) > 0;
+}
+
+/**
+ * The Hide until day to store: never after the due date (a task can't be
+ * hidden past when it's needed), and nothing once the day has arrived.
+ */
+export function normalizeHiddenUntil(
+  hiddenUntil: string | null | undefined,
+  dueDate: string | null | undefined,
+  today: Date = new Date(),
+): string | undefined {
+  if (!hiddenUntil || !DAY.test(hiddenUntil)) return undefined;
+  const day = dueDate && DAY.test(dueDate) && hiddenUntil > dueDate ? dueDate : hiddenUntil;
+  return getLocalDayDiff(day, today) > 0 ? day : undefined;
+}
 
 export function libraryFieldsFromTask(task: Task): LibraryDraft {
   return {
@@ -155,6 +182,12 @@ interface LibraryState {
   setFilter: (patch: Partial<FilterState>) => void;
   addItem: (title: string, category?: LibraryCategory, dueDate?: string | null) => string;
   updateItem: (id: string, updates: Partial<Pick<LibraryTask, 'title' | 'note' | 'category' | 'defaultDuration' | 'isUrgent' | 'isImportant' | 'dueDate' | 'logicalTaskId' | 'subtasks' | 'attachments' | 'icon'>>) => void;
+  /** Hide a task until a day (null shows it now). Clamped to its due date. */
+  setHiddenUntil: (id: string, day: string | null) => void;
+  /** Hidden tasks under the current filters, soonest return first. */
+  getHiddenItems: () => LibraryTask[];
+  /** Whether the account's database can store Hide until (set by sync after load). */
+  hideAvailable: boolean;
   deleteItem: (id: string) => void;
   completeItem: (id: string) => void;
   uncompleteItem: (id: string) => void;
@@ -175,6 +208,43 @@ interface LibraryState {
 }
 
 const generateId = () => crypto.randomUUID();
+
+/** The Library's tag, urgency and due-date filters. */
+function applyFilters(list: LibraryTask[], filters: FilterState): LibraryTask[] {
+  let filtered = list;
+  if (filters.category === 'none') {
+    filtered = filtered.filter((i) => !i.category);
+  } else if (filters.category === WORK_FILTER) {
+    const work = workTagSource?.() ?? new Set<string>();
+    filtered = filtered.filter((i) => !!i.category && work.has(i.category));
+  } else if (filters.category !== 'all') {
+    // Include subtags: if filtering by "work", also show "work/design"
+    filtered = filtered.filter((i) =>
+      i.category === filters.category ||
+      (i.category && i.category.startsWith(filters.category + '/'))
+    );
+  }
+  if (filters.urgency === 'urgent') {
+    filtered = filtered.filter((i) => i.isUrgent);
+  } else if (filters.urgency === 'important') {
+    filtered = filtered.filter((i) => i.isImportant);
+  }
+  if (filters.hasDueDate === true) {
+    filtered = filtered.filter((i) => i.dueDate);
+  } else if (filters.hasDueDate === false) {
+    filtered = filtered.filter((i) => !i.dueDate);
+  }
+  return filtered;
+}
+
+/** Apply a Hide until day (or keep the current one), clamped to the due date; drops the field when visible. */
+function withHiddenUntil(item: LibraryTask, day: string | null | undefined): LibraryTask {
+  const next = { ...item };
+  const hiddenUntil = normalizeHiddenUntil(day, next.dueDate);
+  if (hiddenUntil) next.hiddenUntil = hiddenUntil;
+  else delete next.hiddenUntil;
+  return next;
+}
 
 /** The Library's Work filter: every tag in the virtual Work folder, subtags included. */
 export const WORK_FILTER = '__work';
@@ -225,6 +295,7 @@ export const useLibraryStore = create<LibraryState>()(
       sidebarMode: false,
       showDetails: false,
       dueHorizon: 'all',
+      hideAvailable: false,
       reopenAfterCarryDrop: false,
       sortMode: 'due',
       filterCategory: 'all',
@@ -275,11 +346,11 @@ export const useLibraryStore = create<LibraryState>()(
 
       updateItem: (id, updates) =>
         set((s) => ({
-          items: s.items.map((i) => (i.id === id ? {
+          items: s.items.map((i) => (i.id === id ? withHiddenUntil({
             ...i,
             ...updates,
             category: updates.category !== undefined ? normalizeCategoryValue(updates.category) : i.category,
-          } : i)),
+          }, i.hiddenUntil) : i)),
           categories: mergeCategories(
             s.items.map((i) => (i.id === id ? {
               ...i,
@@ -333,6 +404,16 @@ export const useLibraryStore = create<LibraryState>()(
           ),
         })),
 
+      setHiddenUntil: (id, day) =>
+        set((s) => ({ items: s.items.map((i) => (i.id === id ? withHiddenUntil(i, day) : i)) })),
+
+      getHiddenItems: () => {
+        const { items, filters } = get();
+        const today = new Date();
+        return applyFilters(items.filter((i) => !i.completed && !i.deletedAt && isHiddenFromLibrary(i, today)), filters)
+          .sort((a, b) => (a.hiddenUntil! < b.hiddenUntil! ? -1 : a.hiddenUntil! > b.hiddenUntil! ? 1 : a.title.localeCompare(b.title)));
+      },
+
       addFromSchedule: (source, duration = 30) => {
         const draft = typeof source === 'string' ? { title: source } : source;
         // Whitelist persisted fields so prompt anchors and callbacks stay out of storage.
@@ -351,6 +432,8 @@ export const useLibraryStore = create<LibraryState>()(
           attachments: draft.attachments,
           icon: draft.icon,
         };
+        const hiddenUntil = normalizeHiddenUntil(draft.hiddenUntil, item.dueDate);
+        if (hiddenUntil) item.hiddenUntil = hiddenUntil;
         set((s) => {
           const items = [item, ...s.items];
           return { items, categories: mergeCategories(items, s.categories) };
@@ -360,35 +443,9 @@ export const useLibraryStore = create<LibraryState>()(
 
       getFilteredItems: () => {
         const { items, sortMode, filters } = get();
-        let filtered = items.filter((i) => !i.completed && !i.deletedAt);
-
-        // Category filter
-        if (filters.category === 'none') {
-          filtered = filtered.filter((i) => !i.category);
-        } else if (filters.category === WORK_FILTER) {
-          const work = workTagSource?.() ?? new Set<string>();
-          filtered = filtered.filter((i) => !!i.category && work.has(i.category));
-        } else if (filters.category !== 'all') {
-          // Include subtags: if filtering by "work", also show "work/design"
-          filtered = filtered.filter((i) => 
-            i.category === filters.category || 
-            (i.category && i.category.startsWith(filters.category + '/'))
-          );
-        }
-
-        // Urgency filter
-        if (filters.urgency === 'urgent') {
-          filtered = filtered.filter((i) => i.isUrgent);
-        } else if (filters.urgency === 'important') {
-          filtered = filtered.filter((i) => i.isImportant);
-        }
-
-        // Due date filter
-        if (filters.hasDueDate === true) {
-          filtered = filtered.filter((i) => i.dueDate);
-        } else if (filters.hasDueDate === false) {
-          filtered = filtered.filter((i) => !i.dueDate);
-        }
+        // Hidden tasks (Hide until) stay out of the Library and its previews until their day.
+        const today = new Date();
+        let filtered = applyFilters(items.filter((i) => !i.completed && !i.deletedAt && !isHiddenFromLibrary(i, today)), filters);
 
         switch (sortMode) {
           case 'alpha':

@@ -25,6 +25,7 @@ import { useTaskStore } from '@/store/taskStore';
 import { InlineLibraryDetails, LibraryExpandButton, useInlineLibraryDraft } from '@/components/InlineLibraryDetails';
 import { LibraryEditModal } from '@/components/LibraryEditModal';
 import { LibraryDetailPane } from '@/components/LibraryDetailPane';
+import { hideUntilLabel } from '@/components/HideUntilPicker';
 import { Calendar } from '@/components/ui/calendar';
 import { useWorkData } from '@/components/tagTree';
 import { useNaturalTitleMeta } from '@/hooks/useNaturalTitleMeta';
@@ -443,7 +444,8 @@ export function LibraryPanel() {
   const addDetails = useInlineLibraryDraft();
   const [quickDueDate, setQuickDueDate] = useState('');
   const [quickCategory, setQuickCategory] = useState('');
-  const { parsed, dismissSpan, resetIgnored, reparse } = useNaturalTitleMeta(input, categories);
+  const hideAvailable = useLibraryStore((s) => s.hideAvailable);
+  const { parsed, dismissSpan, resetIgnored, reparse } = useNaturalTitleMeta(input, categories, { allowHide: hideAvailable });
   const [showSort, setShowSort] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [showNewCat, setShowNewCat] = useState(false);
@@ -596,6 +598,8 @@ export function LibraryPanel() {
   ) : null;
   const allItems = useLibraryStore((s) => s.items);
   const totalCount = allItems.filter((i) => !i.completed && !i.deletedAt).length;
+  // Hide until: one collapsed section at the bottom, under the same filters.
+  const hiddenSection = <HiddenSection onEdit={(item) => setEditingItem(editingLibraryItem(item))} />;
 
   const activeFilterCount = [
     filters.category !== 'all',
@@ -668,6 +672,7 @@ export function LibraryPanel() {
       fields: addDetails.fields(),
       category: autoCategory,
       dueDate,
+      hiddenUntil: split.hiddenUntil,
       scheduledTime: split.time,
       durationTouched: addDetails.durationTouched,
       parsedDuration: split.duration,
@@ -1072,6 +1077,7 @@ export function LibraryPanel() {
                         </div>
                       )}
                       {hiddenSummary}
+                      {hiddenSection}
                     </div>
                   </div>
 
@@ -1433,6 +1439,7 @@ export function LibraryPanel() {
                     </div>
                   )}
                   {hiddenSummary}
+                  {hiddenSection}
                 </div>
 
               </>
@@ -1467,5 +1474,49 @@ export function LibraryPanel() {
 
       <TagManagerPanel open={tagModalOpen} onClose={() => setTagModalOpen(false)} />
     </>
+  );
+}
+
+/**
+ * Tasks hidden until a later day (Hide until), soonest first. Collapsed by
+ * default; each can be opened, or shown now. They come back on their own.
+ */
+function HiddenSection({ onEdit }: { onEdit: (item: LibraryTask) => void }) {
+  const [open, setOpen] = useState(false);
+  // Subscribe to the inputs getHiddenItems reads, so the list follows edits and filters.
+  useLibraryStore((s) => s.items);
+  useLibraryStore((s) => s.filters);
+  const hideAvailable = useLibraryStore((s) => s.hideAvailable);
+  const hidden = useLibraryStore.getState().getHiddenItems();
+  const setHiddenUntil = useLibraryStore((s) => s.setHiddenUntil);
+  if (!hideAvailable || hidden.length === 0) return null;
+  const today = new Date();
+  return (
+    <section className="paper-library-hidden mt-6 px-1" aria-label="Hidden tasks">
+      <button type="button" className="flex w-full items-center gap-1.5 py-2 text-[12px] text-muted-foreground hover:text-foreground transition-colors"
+        aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <ChevronRight size={13} strokeWidth={1.5} className={`transition-transform ${open ? 'rotate-90' : ''}`} />
+        <span>Hidden</span>
+        <span className="ml-auto font-mono text-[11px] tabular-nums">{hidden.length}</span>
+      </button>
+      {open && (
+        <ul className="pb-2">
+          {hidden.map((item) => (
+            <li key={item.id} className="group flex items-center gap-3 border-t border-border/30 py-2">
+              <button type="button" className="min-w-0 flex-1 truncate text-left text-[13px] text-foreground/80 hover:text-foreground" onClick={() => onEdit(item)}>
+                {item.title}
+              </button>
+              <span className="shrink-0 font-mono text-[10px] text-muted-foreground/70">
+                {hideUntilLabel(item.hiddenUntil!, today).replace('Hidden until ', 'Until ')}
+              </span>
+              <button type="button" className="shrink-0 text-[11px] text-muted-foreground/70 hover:text-foreground transition-colors"
+                onClick={() => setHiddenUntil(item.id, null)}>
+                Show now
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

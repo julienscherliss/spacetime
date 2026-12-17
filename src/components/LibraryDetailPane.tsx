@@ -23,6 +23,7 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { formatLocalDate, parseLocalDate } from '@/lib/dateOnly';
 import { removeAttachmentFile } from '@/lib/attachmentUrl';
 import { parseSubtaskText } from '@/lib/parseSubtaskText';
+import { HideUntilPicker } from '@/components/HideUntilPicker';
 
 function formatDuration(m: number): string {
   const h = Math.floor(m / 60);
@@ -86,7 +87,9 @@ interface LibraryDetailPaneProps {
 }
 
 export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
-  const { updateItem, deleteItem, categories, addCategory } = useLibraryStore();
+  const { updateItem, deleteItem, categories, addCategory, setHiddenUntil, hideAvailable } = useLibraryStore();
+  // Read live: Hide until is saved at once, apart from the debounced fields.
+  const hiddenUntil = useLibraryStore((s) => s.items.find((i) => i.id === item.id)?.hiddenUntil);
   const [title, setTitle] = useState(item.title);
   const [note, setNote] = useState(item.note || '');
   const [duration, setDuration] = useState(item.defaultDuration);
@@ -115,10 +118,10 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
   const { parsed, ignored, dismissSpan, seedFromText, reparse } = useNaturalTitleMeta(
     title,
     categories,
-    { allowTime: false },
+    { allowTime: false, allowHide: hideAvailable },
   );
 
-  const dismissKind = (kind: 'date' | 'duration' | 'tag') => {
+  const dismissKind = (kind: 'date' | 'duration' | 'tag' | 'hide') => {
     parsed.spans.filter((s) => s.kind === kind).forEach(dismissSpan);
   };
 
@@ -189,6 +192,8 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
       attachments,
       icon: icon || undefined,
     });
+    // After the due date, so "hide until" is held to it.
+    if (live.hiddenUntil) setHiddenUntil(item.id, live.hiddenUntil);
   };
   latestDoSaveRef.current = () => doSave();
 
@@ -404,6 +409,17 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
               </div>
             </PopoverContent>
           </Popover>
+
+          {hideAvailable && (
+            <HideUntilPicker
+              hiddenUntil={hiddenUntil}
+              dueDate={dueDate || null}
+              onChange={(day) => { dismissKind('hide'); setHiddenUntil(item.id, day); }}
+              className={(active) => `flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
+                active ? 'text-foreground/70 bg-muted/40 hover:bg-muted/60' : 'text-muted-foreground/40 bg-muted/30 hover:bg-muted/50'
+              }`}
+            />
+          )}
 
           <Popover open={showCatPicker} onOpenChange={setShowCatPicker}>
             <PopoverTrigger asChild>

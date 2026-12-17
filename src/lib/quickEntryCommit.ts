@@ -16,6 +16,8 @@ interface CommitQuickEntryArgs {
   fields: Omit<LibraryDraft, 'title' | 'category' | 'dueDate'>;
   category?: string;
   dueDate: string;
+  /** "hide until Friday": saved straight to the Library, hidden until that day. */
+  hiddenUntil?: string;
   scheduledTime?: string;
   durationTouched: boolean;
   parsedDuration?: number;
@@ -37,6 +39,7 @@ export function commitQuickEntry({
   fields,
   category,
   dueDate,
+  hiddenUntil,
   scheduledTime,
   durationTouched,
   parsedDuration,
@@ -74,8 +77,9 @@ export function commitQuickEntry({
 
   const captured = libraryTitleFields(title, fields.note);
   const libraryDraft = { ...fields, duration, ...captured, category: category || undefined };
-  if (dueDate || expanded) {
-    const id = useLibraryStore.getState().addFromSchedule({ ...libraryDraft, dueDate: dueDate || null });
+  if (dueDate || expanded || hiddenUntil) {
+    // A task hidden until later needs no due-date prompt now.
+    const id = useLibraryStore.getState().addFromSchedule({ ...libraryDraft, dueDate: dueDate || null, ...(hiddenUntil ? { hiddenUntil } : {}) });
     void finishLibraryCapture(id);
     onLibrarySaved?.();
   } else {

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useLibraryStore, LibraryTask, LibrarySubtask } from '@/store/libraryStore';
-import { X, Trash2, Clock, AlertTriangle, Tag, CalendarDays, Plus, Check, Paperclip, Upload, FileText, Sparkles, MoreHorizontal } from 'lucide-react';
+import { X, Trash2, Clock, AlertTriangle, Tag, CalendarDays, EyeOff, Plus, Check, Paperclip, Upload, FileText, Sparkles, MoreHorizontal } from 'lucide-react';
 import { IconPicker } from '@/components/IconPicker';
 import { getIconByName } from '@/lib/iconLibrary';
 import { resolveCategoryIcon } from '@/lib/resolveTaskIcon';
@@ -18,7 +18,8 @@ import { autosizeTextarea } from '@/lib/autosizeTextarea';
 import { describeDue } from '@/lib/dueLabel';
 import { removeAttachmentFile } from '@/lib/attachmentUrl';
 import { parseSubtaskText } from '@/lib/parseSubtaskText';
-import { SheetSwap, TagPanel, DurationPanel, DuePanel, PanelList, type SheetPanelName } from '@/components/SheetPanels';
+import { SheetSwap, TagPanel, DurationPanel, DuePanel, HideUntilPanel, PanelList, type SheetPanelName } from '@/components/SheetPanels';
+import { hideUntilLabel } from '@/components/HideUntilPicker';
 
 function formatDuration(m: number): string {
   const h = Math.floor(m / 60);
@@ -77,7 +78,9 @@ function SubtaskRow({ subtask, onToggle, onDelete, onChange }: {
 }
 
 export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
-  const { updateItem, deleteItem, categories } = useLibraryStore();
+  const { updateItem, deleteItem, categories, setHiddenUntil, hideAvailable } = useLibraryStore();
+  // Read live: Hide until is saved at once, apart from the editor's debounced fields.
+  const hiddenUntil = useLibraryStore((s) => s.items.find((i) => i.id === item.id)?.hiddenUntil);
   const [title, setTitle] = useState(item.title);
   const [note, setNote] = useState(item.note || '');
   const [duration, setDuration] = useState(item.defaultDuration);
@@ -106,10 +109,10 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
   const { parsed, dismissSpan, seedFromText, reparse } = useNaturalTitleMeta(
     title,
     categories,
-    { allowTime: false },
+    { allowTime: false, allowHide: hideAvailable },
   );
 
-  const dismissKind = (kind: 'date' | 'duration' | 'tag') => {
+  const dismissKind = (kind: 'date' | 'duration' | 'tag' | 'hide') => {
     parsed.spans.filter((s) => s.kind === kind).forEach(dismissSpan);
   };
 
@@ -139,6 +142,7 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
     if (live.dueDate) setDueDate(live.dueDate);
     if (live.category) setCategory(live.category);
     if (live.duration) setDuration(live.duration);
+    if (live.hiddenUntil) setHiddenUntil(item.id, live.hiddenUntil);
   };
 
   const handleSave = () => {
@@ -170,6 +174,8 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
       attachments,
       icon: icon || undefined,
     });
+    // After the due date, so "hide until" is held to it.
+    if (live.hiddenUntil) setHiddenUntil(item.id, live.hiddenUntil);
     setSaveStatus('saved');
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     saveTimeoutRef.current = setTimeout(() => onClose(), 400);
@@ -325,6 +331,11 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
             <button type="button" className="paper-meta" data-active={panel === 'due'} aria-expanded={panel === 'due'} data-state-tone={dueBadge?.overdue ? 'warning' : dueDate ? 'set' : 'empty'} aria-label="Due date" onClick={() => togglePanel('due')}>
               <CalendarDays strokeWidth={1.5} />{dueBadge ? dueBadge.text : 'Due'}
             </button>
+            {hideAvailable && (
+              <button type="button" className="paper-meta" data-active={panel === 'hide'} aria-expanded={panel === 'hide'} data-state-tone={hiddenUntil ? 'set' : 'empty'} aria-label="Hide until" onClick={() => togglePanel('hide')}>
+                <EyeOff strokeWidth={1.5} />{hiddenUntil ? hideUntilLabel(hiddenUntil) : 'Hide until'}
+              </button>
+            )}
             <button type="button" className="paper-meta" data-active={panel === 'tag'} aria-expanded={panel === 'tag'} data-state-tone={category ? 'set' : 'empty'} aria-label="Tag" onClick={() => togglePanel('tag')}>
               <Tag strokeWidth={1.5} />{catLabel || 'Tag'}
             </button>
@@ -349,6 +360,8 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
               <SheetSwap id="duration"><DurationPanel value={duration} onChange={(m) => { dismissKind('duration'); setDuration(m); }} onDone={closePanel} /></SheetSwap>
             ) : panel === 'due' ? (
               <SheetSwap id="due"><DuePanel value={dueDate} onChange={(d) => { dismissKind('date'); setDueDate(d); }} onDone={closePanel} /></SheetSwap>
+            ) : panel === 'hide' ? (
+              <SheetSwap id="hide"><HideUntilPanel value={hiddenUntil ?? ''} dueDate={dueDate} onChange={(day) => { dismissKind('hide'); setHiddenUntil(item.id, day); }} onDone={closePanel} /></SheetSwap>
             ) : panel === 'attachment' ? (
               <SheetSwap id="attachment">
                 <PanelList onDone={closePanel}>

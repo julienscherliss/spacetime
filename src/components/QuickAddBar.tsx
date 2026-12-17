@@ -35,7 +35,8 @@ export function QuickAddBar() {
   const tagName = (value: string) => (categories.find((c) => c.value === value)?.label || value).split('/').pop()!.trim();
   const details = useInlineLibraryDraft();
   const { hint: entryHint } = useNaturalEntryHint();
-  const { parsed, dismissSpan, resetIgnored, reparse } = useNaturalTitleMeta(input, categories);
+  const hideAvailable = useLibraryStore((s) => s.hideAvailable);
+  const { parsed, dismissSpan, resetIgnored, reparse } = useNaturalTitleMeta(input, categories, { allowHide: hideAvailable });
   const [chipDismissed, setChipDismissed] = useState(() => hasDismissedNaturalChip());
   const inputRef = useRef<HTMLInputElement>(null);
   const awaitingPromptRef = useRef(false);
@@ -97,6 +98,7 @@ export function QuickAddBar() {
       fields: details.fields(),
       category: autoCategory,
       dueDate,
+      hiddenUntil: typed.hiddenUntil,
       scheduledTime: typed.time,
       durationTouched: details.durationTouched,
       parsedDuration: typed.duration,

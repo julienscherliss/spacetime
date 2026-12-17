@@ -7,6 +7,7 @@ import { Calendar as CalendarPicker } from '@/components/ui/calendar';
 import { formatLocalDate, parseLocalDate } from '@/lib/dateOnly';
 import { formatMinutes } from '@/lib/analytics';
 import { TagPanel as WorkTagPanel } from './TagPanel';
+import { hideUntilOptions } from './HideUntilPicker';
 
 /*
  * One surface, one decision at a time. A metadata control in a sheet swaps the
@@ -15,7 +16,7 @@ import { TagPanel as WorkTagPanel } from './TagPanel';
  * Escape returns without a change.
  */
 
-export type SheetPanelName = 'duration' | 'due' | 'tag' | 'attachment' | 'more';
+export type SheetPanelName = 'duration' | 'due' | 'hide' | 'tag' | 'attachment' | 'more';
 
 /** Fades between the task body and a panel, keeping the top of the sheet anchored. */
 export function SheetSwap({ id, children }: { id: string; children: ReactNode }) {
@@ -111,6 +112,38 @@ export function DuePanel({ value, onChange, onDone }: { value: string; onChange:
         selected={value ? parseLocalDate(value) : undefined}
         defaultMonth={value ? parseLocalDate(value) : undefined}
         onSelect={(d) => choose(d ? formatLocalDate(d) : '')}
+        className="paper-calendar"
+        classNames={{ day_today: 'paper-day-today' }}
+      />
+    </div>
+  );
+}
+
+/**
+ * Hide until: when a Library task comes back into view. Never past its due
+ * date; "Show now" brings it back immediately.
+ */
+export function HideUntilPanel({ value, dueDate, onChange, onDone }: { value: string; dueDate: string; onChange: (day: string | null) => void; onDone: () => void }) {
+  useEscape(onDone);
+  const choose = (day: string | null) => { onChange(day); onDone(); };
+  const options = hideUntilOptions();
+  const tomorrow = options[0].day;
+  const allowed = (day: string) => day >= tomorrow && (!dueDate || day <= dueDate);
+  return (
+    <div className="paper-panel paper-panel-due" role="group" aria-label="Hide until">
+      <div className="paper-panel-presets">
+        {options.map(({ label, day }) => (
+          <button key={label} type="button" className="paper-panel-option" disabled={!allowed(day)} aria-pressed={value === day} onClick={() => choose(day)}>{label}</button>
+        ))}
+        {value && <button type="button" className="paper-panel-option is-quiet" onClick={() => choose(null)}>Show now</button>}
+        {dueDate && <p className="paper-panel-note">Not past its due date</p>}
+      </div>
+      <CalendarPicker
+        mode="single"
+        selected={value ? parseLocalDate(value) : undefined}
+        defaultMonth={value ? parseLocalDate(value) : undefined}
+        disabled={(d) => !allowed(formatLocalDate(d))}
+        onSelect={(d) => { if (d) choose(formatLocalDate(d)); }}
         className="paper-calendar"
         classNames={{ day_today: 'paper-day-today' }}
       />

@@ -96,7 +96,26 @@ function rowToLibraryItem(row: any): LibraryTask {
     completed: row.completed ?? false,
     completedAt: row.completed_at ?? null,
     deletedAt: row.deleted_at ?? null,
+    // Only present while hidden, so visible items keep their existing shape (and sync snapshots).
+    ...(row.hidden_until ? { hiddenUntil: String(row.hidden_until).slice(0, 10) } : {}),
   };
+}
+
+/*
+ * Hide until is stored in library_items.hidden_until. Older databases don't
+ * have that column yet: until a load shows it exists, rows are written exactly
+ * as before and the Library doesn't offer Hide until.
+ */
+let libraryHideColumn = false;
+function setLibraryHideColumn(available: boolean) {
+  libraryHideColumn = available;
+  if (useLibraryStore.getState().hideAvailable !== available) useLibraryStore.setState({ hideAvailable: available });
+}
+async function detectLibraryHideColumn(rows: Array<Record<string, unknown>> | null) {
+  if (rows && rows.length > 0) return setLibraryHideColumn('hidden_until' in rows[0]);
+  // No rows to look at: ask for the column alone (a read; an unknown column is an error).
+  const { error } = await supabase.from('library_items').select('hidden_until').limit(1);
+  setLibraryHideColumn(!error);
 }
 
 function libraryItemToRow(item: LibraryTask, userId: string) {
@@ -115,6 +134,7 @@ function libraryItemToRow(item: LibraryTask, userId: string) {
     completed: item.completed ?? false,
     completed_at: item.completedAt ?? null,
     deleted_at: item.deletedAt ?? null,
+    ...(libraryHideColumn ? { hidden_until: item.hiddenUntil ?? null } : {}),
   };
 }
 
@@ -814,6 +834,8 @@ export async function loadFromDB(
     }
 
     const remoteTasks = (taskRes.data || []).map(rowToTask);
+    if (!options.skipLibrary) await detectLibraryHideColumn(libRes.data);
+    if (epoch !== syncEpoch || hasUnsavedChanges() || sessionIsSigningOut() || !ownsActiveCache(userId)) return false;
     const remoteItems = (libRes.data || []).map(rowToLibraryItem);
     const remoteCategories = (catRes.data || []).map(rowToCategory);
     const cachedTaskState = options.restart?.entries['task-storage'] ? JSON.parse(options.restart.entries['task-storage']).state : null;

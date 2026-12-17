@@ -576,6 +576,7 @@ export type Database = {
           default_duration: number | null
           deleted_at: string | null
           due_date: string | null
+          hidden_until: string | null
           id: string
           is_important: boolean
           is_urgent: boolean
@@ -593,6 +594,7 @@ export type Database = {
           default_duration?: number | null
           deleted_at?: string | null
           due_date?: string | null
+          hidden_until?: string | null
           id?: string
           is_important?: boolean
           is_urgent?: boolean
@@ -610,6 +612,7 @@ export type Database = {
           default_duration?: number | null
           deleted_at?: string | null
           due_date?: string | null
+          hidden_until?: string | null
           id?: string
           is_important?: boolean
           is_urgent?: boolean

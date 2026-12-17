@@ -41,7 +41,7 @@ export function useNaturalTitleMeta(
   const parsed: ParsedTitleMeta = useMemo(
     () => parseTitleMeta(text, tags, { ...options, ignored }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [text, tags, ignored, options.allowPlainTags, options.allowDate, options.allowTime, options.allowDuration],
+    [text, tags, ignored, options.allowPlainTags, options.allowDate, options.allowTime, options.allowDuration, options.allowHide],
   );
 
   const dismissSpan = useCallback((span: ParsedMetaSpan) => {
@@ -68,13 +68,13 @@ export function useNaturalTitleMeta(
       setIgnored(next);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tags, options.allowPlainTags, options.allowDate, options.allowTime, options.allowDuration],
+    [tags, options.allowPlainTags, options.allowDate, options.allowTime, options.allowDuration, options.allowHide],
   );
 
   const reparse = useCallback(
     (sourceText: string) => parseTitleMeta(sourceText, tags, { ...options, ignored: ignoredRef.current }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tags, options.allowPlainTags, options.allowDate, options.allowTime, options.allowDuration],
+    [tags, options.allowPlainTags, options.allowDate, options.allowTime, options.allowDuration, options.allowHide],
   );
 
   return { parsed, ignored, ignoredRef, dismissSpan, resetIgnored, seedFromText, reparse };
