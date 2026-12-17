@@ -50,13 +50,19 @@ export function ClientProjectSetup({ client, onDone }: { client: Client; onDone:
   return (
     <form className="paper-setup paper-client-project-setup" aria-label="Add project" onSubmit={e => { e.preventDefault(); void create(); }}>
       <label className="paper-setup-field">Project
-        <input autoFocus autoComplete="off" data-1p-ignore placeholder="Search tags or type a new name" value={selected?.label ?? query} disabled={busy}
+        <input autoFocus autoComplete="off" data-1p-ignore placeholder="Search or enter a project name" value={selected?.label ?? query} disabled={busy}
           onChange={e => { setQuery(e.target.value); setSelected(null); setError(''); }} />
       </label>
       {!selected && options.length > 0 && <div className="paper-client-project-options" aria-label="Existing projects and tags">
-        {options.map(o => <button key={o.value} type="button" aria-label={`${o.label} ${o.kind === 'project' ? 'Unassigned project' : 'Existing tag'}`} disabled={busy} onClick={() => { setSelected(o); setError(''); }}>
-          <span>{o.label}</span><small>{o.kind === 'project' ? 'Unassigned project' : 'Existing tag'}</small>
-        </button>)}
+        {(['project', 'tag'] as const).map(kind => {
+          const group = options.filter(o => o.kind === kind);
+          return group.length > 0 && <div key={kind} className="paper-client-project-group">
+            <div className="paper-client-project-group-label">{kind === 'project' ? 'Unassigned projects' : 'Existing tags'}</div>
+            {group.map(o => <button key={o.value} type="button" aria-label={`${o.label} ${kind === 'project' ? 'Unassigned project' : 'Existing tag'}`} disabled={busy} onClick={() => { setSelected(o); setError(''); }}>
+              {o.label}
+            </button>)}
+          </div>;
+        })}
       </div>}
       {duplicate && <p className="paper-setup-hint">Choose a matching tag above if available, or use a different project name.</p>}
       {selected?.kind === 'project' ? <p className="paper-setup-hint">Assign to {client.name}. Existing prices, tasks and invoices stay unchanged.</p> : <>

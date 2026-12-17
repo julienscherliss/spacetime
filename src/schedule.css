@@ -2308,9 +2308,20 @@ button.paper-pricing-status:not(:disabled):hover { text-decoration-color: curren
 /* Contact fields are their own click targets, not text in front of a second field. */
 .paper-client-contact:not([data-readonly]) :is(.paper-client-email, textarea) { border-bottom-color: var(--paper-line); }
 .paper-client-contact[data-readonly] :is(input, textarea) { cursor: default; border-bottom-color: transparent; }
-.paper-client-project-setup { max-width: 520px; }
-.paper-client-project-setup .paper-setup-field { max-width: none; }
-.paper-client-project-options { max-height: 220px; overflow-y: auto; border-bottom: 1px solid var(--paper-line); }
-.paper-client-project-options button { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: 12px; padding: 9px 0; text-align: left; font-size: var(--type-body); }
-.paper-client-project-options button:hover, .paper-client-project-options button:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
-.paper-client-project-options small { color: var(--paper-dim); font-size: var(--type-meta); flex-shrink: 0; }
+/* The inline project chooser is a compact picker, not a billing table. */
+.paper-client-project-setup { max-width: 380px; gap: 9px; }
+.paper-client-project-setup .paper-setup-field { max-width: none; font-size: 12px; gap: 3px; }
+.paper-client-project-setup .paper-setup-field :is(input, select) { font: 400 14px var(--paper-font) !important; min-height: 32px; padding: 5px 7px; }
+.paper-client-project-setup .paper-setup-hint { font-size: 13px; line-height: 1.4; }
+.paper-client-project-setup .paper-billing-actions { margin-top: 2px; gap: 12px; }
+.paper-client-project-setup .paper-billing-actions button { font-size: 13px; min-height: 32px; padding: 6px 12px; }
+.paper-client-project-options { max-height: 168px; overflow-y: auto; border: 1px solid var(--paper-line); border-radius: 4px; padding: 4px; }
+.paper-client-project-group + .paper-client-project-group { border-top: 1px solid var(--paper-line); margin-top: 4px; padding-top: 4px; }
+.paper-client-project-group-label { font-size: 11px; color: var(--paper-dim); padding: 4px 7px 2px; }
+.paper-client-project-options button { display: block; width: 100%; min-height: 28px; padding: 4px 7px; border-radius: 3px; text-align: left; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+.paper-client-project-options button:hover, .paper-client-project-options button:focus-visible { background: var(--paper-hover, rgba(127,127,127,.10)); }
+@media (pointer: coarse) {
+  .paper-client-project-setup .paper-setup-field :is(input, select),
+  .paper-client-project-setup .paper-billing-actions button,
+  .paper-client-project-options button { min-height: 40px; font-size: 16px !important; }
+}
