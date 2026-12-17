@@ -94,13 +94,13 @@ export function useAuth() {
       markSigningOut();
     } catch (_) {}
     // Clear user-scoped stores before sign-out to prevent stale data flash
-    const { useTaskStore } = await import('@/store/taskStore');
+    const { useTaskStore, DEFAULT_TASK_PREFERENCES } = await import('@/store/taskStore');
     const { useLibraryStore } = await import('@/store/libraryStore');
     const { useCarryStore } = await import('@/store/carryStore');
     const { useCalendarStore } = await import('@/store/calendarStore');
     const { withoutHistory, clearHistory } = await import('@/lib/undoHistory');
     withoutHistory(() => {
-      useTaskStore.setState({ tasks: [], editingTaskId: null, focusTaskId: null, focusEntryPanel: null });
+      useTaskStore.setState({ ...DEFAULT_TASK_PREFERENCES, tasks: [], editingTaskId: null, focusTaskId: null, focusEntryPanel: null });
       useLibraryStore.setState({ items: [], dueHorizon: 'all' });
     });
     clearHistory();
@@ -125,6 +125,7 @@ export function useAuth() {
     });
     try {
       localStorage.removeItem('do-task-store');
+      localStorage.removeItem('task-storage');
       localStorage.removeItem('do-library-store');
       localStorage.removeItem('do-calendar-store');
     } catch (_) {}

@@ -41,7 +41,7 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [checkoutPolling, setCheckoutPolling] = useState(false);
   const [showPasswordPrompt, setShowPasswordPrompt] = useState(false);
-  const dataSync = useDataSync(user);
+  const dataSync = useDataSync(user, authLoading);
 
   // Sync color schemes across devices/tabs
   useEffect(() => {

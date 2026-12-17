@@ -27,6 +27,65 @@ export type WeekSubMode = 'timeline' | 'list';
 /** Which alternate view the DAY tab toggles to when re-tapped. */
 export type DayToggleTarget = 'list' | 'sequencer';
 
+export const DEFAULT_TASK_PREFERENCES = {
+  viewMode: 'day' as ViewMode,
+  daySubMode: 'timeline' as DaySubMode,
+  weekSubMode: 'timeline' as WeekSubMode,
+  dayToggleTarget: 'sequencer' as DayToggleTarget,
+  hasInitializedSubModes: false,
+  dayStartHour: 6,
+  dayEndHour: 21,
+  routinesEnabled: true,
+};
+
+/** Clamp and validate persisted task-store UI preferences from cached storage. */
+export function normalizeTaskPreferences(raw: unknown): typeof DEFAULT_TASK_PREFERENCES {
+  const s = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const hasHours =
+    typeof s.dayStartHour === 'number' && Number.isFinite(s.dayStartHour) &&
+    typeof s.dayEndHour === 'number' && Number.isFinite(s.dayEndHour);
+  const dayStartHour = hasHours
+    ? Math.max(0, Math.min(23, Math.floor(s.dayStartHour as number)))
+    : DEFAULT_TASK_PREFERENCES.dayStartHour;
+  const dayEndHour = hasHours
+    ? Math.max(dayStartHour + 1, Math.min(24, Math.floor(s.dayEndHour as number)))
+    : DEFAULT_TASK_PREFERENCES.dayEndHour;
+  const viewMode: ViewMode =
+    s.viewMode === 'focus' || s.viewMode === 'day' || s.viewMode === 'week' || s.viewMode === 'calendar'
+      ? s.viewMode
+      : DEFAULT_TASK_PREFERENCES.viewMode;
+  const daySubMode: DaySubMode =
+    s.daySubMode === 'timeline' || s.daySubMode === 'list' || s.daySubMode === 'sequencer'
+      ? s.daySubMode
+      : DEFAULT_TASK_PREFERENCES.daySubMode;
+  const weekSubMode: WeekSubMode =
+    s.weekSubMode === 'timeline' || s.weekSubMode === 'list'
+      ? s.weekSubMode
+      : DEFAULT_TASK_PREFERENCES.weekSubMode;
+  const dayToggleTarget: DayToggleTarget =
+    s.dayToggleTarget === 'list' || s.dayToggleTarget === 'sequencer'
+      ? s.dayToggleTarget
+      : DEFAULT_TASK_PREFERENCES.dayToggleTarget;
+  const hasInitializedSubModes =
+    typeof s.hasInitializedSubModes === 'boolean'
+      ? s.hasInitializedSubModes
+      : DEFAULT_TASK_PREFERENCES.hasInitializedSubModes;
+  const routinesEnabled =
+    typeof s.routinesEnabled === 'boolean'
+      ? s.routinesEnabled
+      : DEFAULT_TASK_PREFERENCES.routinesEnabled;
+  return {
+    viewMode,
+    daySubMode,
+    weekSubMode,
+    dayToggleTarget,
+    hasInitializedSubModes,
+    dayStartHour,
+    dayEndHour,
+    routinesEnabled,
+  };
+}
+
 export type CustomUnit = 'days' | 'weeks' | 'months' | 'years';
 
 /** Position-in-month for "Nth weekday" recurrence. -1 = last. */
@@ -606,14 +665,7 @@ export const useTaskStore = create<TaskState>()(
   persist(
     (set, get) => ({
       tasks: [],
-      viewMode: 'day',
-      daySubMode: 'timeline',
-      weekSubMode: 'timeline',
-      dayToggleTarget: 'sequencer',
-      hasInitializedSubModes: false,
-      dayStartHour: 6,
-      dayEndHour: 21,
-      routinesEnabled: true,
+      ...DEFAULT_TASK_PREFERENCES,
       focusTaskId: null,
       focusEntryPanel: null,
       editingTaskId: null,
