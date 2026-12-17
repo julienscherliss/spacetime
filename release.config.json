@@ -1,8 +1,8 @@
 {
-  "mac": "1.0.31",
-  "ios": 31,
-  "webBaseSource": "2b0c210aba6e187567647672f440c61ac8c1752a",
+  "mac": "1.0.32",
+  "ios": 32,
+  "webBaseSource": "3e0d99e69cc11360d4f19ee0b25ee1d7e024ae69",
   "repo": "julienscherliss/spacetime",
   "website": "https://launchspacetime.com",
-  "notes": "Paper-style redesign across Week, Library, Focus, Insights, and Billing; local title AI and Hide until in Library; connected transactional client invoicing ledger; Day window and task persistence fixes. Existing account data is retained."
+  "notes": "Updated iOS and Mac M2 icons; hide deleted/archived tasks and fix top safe-area cutoff in Month view; cleaner mobile task/Library editor attributes with top-bar burger menu and centered modal; retain mobile bottom nav and lock scroll in Library; faster view switching."
 }

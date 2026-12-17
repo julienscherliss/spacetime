@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useLibraryStore, LibraryTask, LibrarySubtask } from '@/store/libraryStore';
-import { X, Trash2, Clock, AlertTriangle, Tag, CalendarDays, EyeOff, Plus, Check, Paperclip, Upload, FileText, Sparkles, MoreHorizontal } from 'lucide-react';
+import { X, Trash2, Clock, AlertTriangle, Tag, CalendarDays, EyeOff, Plus, Check, Paperclip, Upload, FileText, Sparkles, Menu } from 'lucide-react';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { IconPicker } from '@/components/IconPicker';
 import { getIconByName } from '@/lib/iconLibrary';
 import { resolveCategoryIcon } from '@/lib/resolveTaskIcon';
@@ -95,11 +96,31 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
   const [isUploading, setIsUploading] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   
+  const isMobile = useIsMobile();
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saved'>('idle');
   const [showIconPicker, setShowIconPicker] = useState(false);
   const [panel, setPanel] = useState<SheetPanelName | null>(null);
+  const [viewport, setViewport] = useState<{ height: number; top: number } | null>(null);
   const togglePanel = (next: SheetPanelName) => { setShowIconPicker(false); setPanel(current => current === next ? null : next); };
   const closePanel = () => { setShowIconPicker(false); setPanel(null); };
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const vv = window.visualViewport;
+    if (!vv) {
+      return () => { document.body.style.overflow = prevOverflow; };
+    }
+    const refresh = () => setViewport({ height: vv.height, top: vv.offsetTop });
+    refresh();
+    vv.addEventListener('resize', refresh);
+    vv.addEventListener('scroll', refresh);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      vv.removeEventListener('resize', refresh);
+      vv.removeEventListener('scroll', refresh);
+    };
+  }, []);
   const titleRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const newSubtaskRef = useRef<HTMLTextAreaElement>(null);
@@ -257,7 +278,8 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.15 }}
-      className="paper-sheet-overlay fixed inset-0 z-[9999] flex items-end sm:items-start sm:pt-[14vh] justify-center"
+      className="paper-sheet-overlay fixed inset-0 z-[9999] flex items-center sm:items-start sm:pt-[14vh] justify-center p-2 sm:p-0"
+      style={viewport ? { height: viewport.height, top: viewport.top, bottom: 'auto' } : undefined}
       onClick={handleSave}
     >
       <motion.div
@@ -265,13 +287,18 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: 24 }}
         transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-        className="paper-sheet paper-library-editor w-full sm:max-w-[560px] max-h-[90vh] overflow-y-auto"
+        className="paper-sheet paper-library-editor w-full sm:max-w-[560px] max-h-[84dvh] overflow-y-auto overscroll-contain"
+        style={{
+          maxHeight: viewport
+            ? Math.max(0, Math.min(viewport.height - 24, isMobile ? (window.innerHeight > 600 ? window.innerHeight * 0.68 : viewport.height - 24) : window.innerHeight * 0.84))
+            : undefined,
+        }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* ─── Header ─── */}
         <div className="paper-sheet-head">
           <p className="paper-sheet-destination">Library</p>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             {saveStatus === 'saved' && (
               <motion.span
                 initial={{ opacity: 0 }}
@@ -281,6 +308,16 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
                 <Check size={13} /> Saved
               </motion.span>
             )}
+            <button
+              type="button"
+              aria-label="More options"
+              aria-expanded={panel === 'more'}
+              title="More options"
+              onClick={() => togglePanel('more')}
+              className="paper-meta paper-meta-more !min-h-11 !m-0"
+            >
+              <Menu strokeWidth={1.5} />
+            </button>
             <button
               onClick={handleSave}
               className="paper-sheet-done min-h-11"
@@ -323,34 +360,37 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
             />
           </div>
 
-          {/* ─── Metadata: duration, due and tag; each opens its panel in place ─── */}
+          {/* ─── Metadata: entered/applied attributes on mobile; full row on desktop; everything else behind burger menu ─── */}
           <div className="paper-meta-row">
             <button type="button" className="paper-meta" data-active={panel === 'duration'} aria-expanded={panel === 'duration'} aria-label="Duration" onClick={() => togglePanel('duration')}>
               <Clock strokeWidth={1.5} />{formatDuration(duration)}
             </button>
-            <button type="button" className="paper-meta" data-active={panel === 'due'} aria-expanded={panel === 'due'} data-state-tone={dueBadge?.overdue ? 'warning' : dueDate ? 'set' : 'empty'} aria-label="Due date" onClick={() => togglePanel('due')}>
-              <CalendarDays strokeWidth={1.5} />{dueBadge ? dueBadge.text : 'Due'}
-            </button>
-            {hideAvailable && (
+            {(!isMobile || dueDate) && (
+              <button type="button" className="paper-meta" data-active={panel === 'due'} aria-expanded={panel === 'due'} data-state-tone={dueBadge?.overdue ? 'warning' : dueDate ? 'set' : 'empty'} aria-label="Due date" onClick={() => togglePanel('due')}>
+                <CalendarDays strokeWidth={1.5} />{dueBadge ? dueBadge.text : 'Due'}
+              </button>
+            )}
+            {hideAvailable && (!isMobile || hiddenUntil) && (
               <button type="button" className="paper-meta" data-active={panel === 'hide'} aria-expanded={panel === 'hide'} data-state-tone={hiddenUntil ? 'set' : 'empty'} aria-label="Hide until" onClick={() => togglePanel('hide')}>
                 <EyeOff strokeWidth={1.5} />{hiddenUntil ? hideUntilLabel(hiddenUntil) : 'Hide until'}
               </button>
             )}
-            <button type="button" className="paper-meta" data-active={panel === 'tag'} aria-expanded={panel === 'tag'} data-state-tone={category ? 'set' : 'empty'} aria-label="Tag" onClick={() => togglePanel('tag')}>
-              <Tag strokeWidth={1.5} />{catLabel || 'Tag'}
-            </button>
+            {(!isMobile || category) && (
+              <button type="button" className="paper-meta" data-active={panel === 'tag'} aria-expanded={panel === 'tag'} data-state-tone={category ? 'set' : 'empty'} aria-label="Tag" onClick={() => togglePanel('tag')}>
+                <Tag strokeWidth={1.5} />{catLabel || 'Tag'}
+              </button>
+            )}
             {icon && (() => { const SetIcon = getIconByName(icon); return SetIcon ? <span className="paper-meta" data-state-tone="set" aria-label="Icon set"><SetIcon strokeWidth={1.5} /></span> : null; })()}
             {isUrgent && <span className="paper-meta" data-state-tone="set"><Clock strokeWidth={1.5} />Urgent</span>}
             {isImportant && <span className="paper-meta" data-state-tone="set"><AlertTriangle strokeWidth={1.5} />Important</span>}
-            <button type="button" className="paper-meta paper-meta-icon" data-active={panel === 'attachment'} aria-expanded={panel === 'attachment'}
-              aria-label={isUploading ? 'Uploading attachment' : attachments.length ? `Attachments (${attachments.length})` : 'Attachments'} title="Attachments"
-              onClick={() => togglePanel('attachment')}>
-              {isUploading ? <Upload strokeWidth={1.5} className="animate-pulse" /> : <Paperclip strokeWidth={1.5} />}
-              {attachments.length > 0 && attachments.length}
-            </button>
-            <button type="button" className="paper-meta paper-meta-more" data-active={panel === 'more'} aria-expanded={panel === 'more'} aria-label="More options" title="More options" onClick={() => togglePanel('more')}>
-              <MoreHorizontal strokeWidth={1.5} />
-            </button>
+            {(!isMobile || attachments.length > 0) && (
+              <button type="button" className="paper-meta paper-meta-icon" data-active={panel === 'attachment'} aria-expanded={panel === 'attachment'}
+                aria-label={isUploading ? 'Uploading attachment' : attachments.length ? `Attachments (${attachments.length})` : 'Attachments'} title="Attachments"
+                onClick={() => togglePanel('attachment')}>
+                {isUploading ? <Upload strokeWidth={1.5} className="animate-pulse" /> : <Paperclip strokeWidth={1.5} />}
+                {attachments.length > 0 && attachments.length}
+              </button>
+            )}
           </div>
 
           <AnimatePresence mode="wait" initial={false}>
@@ -418,6 +458,23 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
                   </PanelList>
                 ) : (
                   <PanelList onDone={closePanel}>
+                    <button type="button" className="paper-panel-option" onClick={() => setPanel('duration')}>
+                      <Clock strokeWidth={1.5} />Duration · {formatDuration(duration)}
+                    </button>
+                    <button type="button" className="paper-panel-option" onClick={() => setPanel('due')}>
+                      <CalendarDays strokeWidth={1.5} />{dueBadge ? `Due · ${dueBadge.text}` : 'Due date'}
+                    </button>
+                    {hideAvailable && (
+                      <button type="button" className="paper-panel-option" onClick={() => setPanel('hide')}>
+                        <EyeOff strokeWidth={1.5} />{hiddenUntil ? hideUntilLabel(hiddenUntil) : 'Hide until'}
+                      </button>
+                    )}
+                    <button type="button" className="paper-panel-option" onClick={() => setPanel('tag')}>
+                      <Tag strokeWidth={1.5} />{catLabel ? `Tag · ${catLabel}` : 'Tag'}
+                    </button>
+                    <button type="button" className="paper-panel-option" onClick={() => setPanel('attachment')}>
+                      <Paperclip strokeWidth={1.5} />{attachments.length > 0 ? `Attachments (${attachments.length})` : 'Attachments'}
+                    </button>
                     <button type="button" className="paper-panel-option" onClick={() => setShowIconPicker(true)}>
                       <Sparkles strokeWidth={1.5} />{icon ? 'Change icon' : 'Choose icon'}
                     </button>

@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useTaskStore, Priority, RecurrencePattern, CustomUnit, NthWeekday, NthWeek } from '@/store/taskStore';
 import { useCheckInsStore } from '@/store/checkInsStore';
 import { SubtaskList, Subtask, SubtaskListHandle } from '@/components/SubtaskList';
-import { X, Trash2, Repeat, ChevronDown, Archive, Link, Unlink, Clock, Calendar, Inbox, CalendarCheck, XCircle, Paperclip, ExternalLink, Check, AlertTriangle, Tag, Upload, FileText, Bell, PauseCircle, Layers, Sparkles, ArrowLeft, Flag, ListChecks, MoreHorizontal } from 'lucide-react';
+import { X, Trash2, Repeat, ChevronDown, Archive, Link, Unlink, Clock, Calendar, Inbox, CalendarCheck, XCircle, Paperclip, ExternalLink, Check, AlertTriangle, Tag, Upload, FileText, Bell, PauseCircle, Layers, Sparkles, ArrowLeft, Flag, ListChecks, Menu } from 'lucide-react';
 import { GroupNamePrompt } from '@/components/GroupNamePrompt';
 import { AttachmentLightbox } from '@/components/AttachmentLightbox';
 import { AttachmentThumb } from '@/components/AttachmentThumb';
@@ -14,7 +14,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { libraryFieldsFromTask, useLibraryStore } from '@/store/libraryStore';
 import { useLibraryDuePrompt } from '@/components/LibraryDueDatePrompt';
 import { IconPicker } from '@/components/IconPicker';
-import { getIconByName, suggestIcons } from '@/lib/iconLibrary';
+import { getIconByName } from '@/lib/iconLibrary';
 import { resolveCategoryIcon } from '@/lib/resolveTaskIcon';
 import { TagAutocomplete } from '@/components/TagAutocomplete';
 import { TagPickerMenu } from '@/components/TagPickerMenu';
@@ -238,6 +238,7 @@ export function TaskEditPanel() {
   const [dueDate, setDueDate] = useState<string>(task?.dueDate || '');
   const [showDuePicker, setShowDuePicker] = useState(false);
   const [showDurationPicker, setShowDurationPicker] = useState(false);
+  const [durationEdited, setDurationEdited] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [attachments, setAttachments] = useState<{ name: string; url: string; type: string }[]>(
     task?.attachments || []
@@ -251,11 +252,6 @@ export function TaskEditPanel() {
   const titleInputRef = useRef<HTMLInputElement>(null);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const subtaskListRef = useRef<SubtaskListHandle>(null);
-  // Tracks the last icon name auto-picked for this task from its title.
-  // While taskIcon equals this value (or null), we'll keep refreshing the
-  // suggestion as the title changes. If the user picks a different icon
-  // manually, taskIcon diverges from the ref and we stop auto-suggesting.
-  const autoIconRef = useRef<string | null>(null);
   const hydratedTaskIdRef = useRef<string | null>(null);
   const openedAtRef = useRef(0);
   const libraryCategories = useLibraryStore((s) => s.categories);
@@ -313,9 +309,10 @@ export function TaskEditPanel() {
       setDueDate(task.dueDate || '');
       setTaskCategory(task.category || '');
       setTaskIcon(task.icon || null);
-      autoIconRef.current = null;
       setShowDuePicker(false);
       setShowCatPicker(false);
+      setShowDurationPicker(false);
+      setDurationEdited(false);
       setSaveStatus('idle');
       setAttachments(task.attachments || []);
       setIsUploading(false);
@@ -334,24 +331,6 @@ export function TaskEditPanel() {
       titleInputRef.current.focus();
     }
   }, [task?.id, isMobile]);
-
-  // Auto-suggest an icon based on the task title.
-  // Only runs when the task has no persisted icon yet, and only keeps
-  // updating while taskIcon is either unset or still matches the last
-  // auto-pick (so manual user choices are respected and never overwritten).
-  useEffect(() => {
-    if (!task) return;
-    if (task.icon) return; // already has a persisted icon — don't override
-    const userHasManualPick = taskIcon !== null && taskIcon !== autoIconRef.current;
-    if (userHasManualPick) return;
-    const trimmed = title.trim();
-    if (trimmed.length < 3) return;
-    const suggestion = suggestIcons(trimmed, 1)[0];
-    if (!suggestion) return;
-    if (suggestion.name === taskIcon) return;
-    autoIconRef.current = suggestion.name;
-    setTaskIcon(suggestion.name);
-  }, [title, task?.id, task?.icon, taskIcon]);
 
   const buildRecurrence = (): RecurrencePattern | undefined => {
     const taskDay = task?.date ? new Date(task.date + 'T12:00:00').getDay() : new Date().getDay();
@@ -654,9 +633,9 @@ export function TaskEditPanel() {
       );
     });
   const attributes = [
-    <button key="due" data-active={panel === 'due'} aria-expanded={panel === 'due'} aria-label="Edit due date" title={dueDate ? describeDue(dueDate, new Date(today + 'T12:00:00')).sentence : 'Due date'} className="paper-meta" data-state-tone={dueDays !== null && dueDays < 0 ? 'warning' : dueDate ? 'set' : 'empty'} onClick={()=>togglePanel('due')}><CalendarCheck strokeWidth={1.5}/>{dueDate ? dueLabel : 'Due'}</button>,
+    ...(!isMobile || dueDate ? [<button key="due" data-active={panel === 'due'} aria-expanded={panel === 'due'} aria-label="Edit due date" title={dueDate ? describeDue(dueDate, new Date(today + 'T12:00:00')).sentence : 'Due date'} className="paper-meta" data-state-tone={dueDays !== null && dueDays < 0 ? 'warning' : dueDate ? 'set' : 'empty'} onClick={()=>togglePanel('due')}><CalendarCheck strokeWidth={1.5}/>{dueDate ? dueLabel : 'Due'}</button>] : []),
     ...(!dueDate && task?.linkedParentLibraryId && task.parentDueDate ? [<span key="parent-due" className="paper-meta" title={`Parent due date: ${task.parentDueDate}`}><CalendarCheck strokeWidth={1.5}/>Parent due {describeDue(task.parentDueDate, new Date(today + 'T12:00:00')).text}</span>] : []),
-    <button key="tag" data-active={panel === 'tag'} aria-expanded={panel === 'tag'} aria-label="Edit tag" title={tagPath || undefined} className={`paper-meta ${!taskCategory?'missing-tag':''}`} data-state-tone={taskCategory ? 'set' : 'empty'} onClick={()=>togglePanel('tag')}><Tag strokeWidth={1.5}/>{tagLabel || 'Tag'}</button>,
+    ...(!isMobile || taskCategory ? [<button key="tag" data-active={panel === 'tag'} aria-expanded={panel === 'tag'} aria-label="Edit tag" title={tagPath || undefined} className={`paper-meta ${!taskCategory?'missing-tag':''}`} data-state-tone={taskCategory ? 'set' : 'empty'} onClick={()=>togglePanel('tag')}><Tag strokeWidth={1.5}/>{tagLabel || 'Tag'}</button>] : []),
     ...(reminders.length ? [<button key="reminders" className="paper-meta" data-state-tone="set" aria-label="Edit reminders" title="Reminders" onClick={()=>setShowReminderModal(true)}><Bell strokeWidth={1.5}/>{reminders.length > 1 ? reminders.length : ''}</button>] : []),
     ...(taskIcon ? [
       <Popover key="icon" open={showAttrIconPicker} onOpenChange={setShowAttrIconPicker}>
@@ -681,7 +660,20 @@ export function TaskEditPanel() {
     ...(recurrenceType !== 'none' ? [<button key="repeat" className="paper-meta" data-state-tone="set" aria-label="Edit repeat" onClick={()=>openSetting(()=>setShowRecurrence(true))}><Repeat strokeWidth={1.5}/>{recurrenceLabel(buildRecurrence())}</button>] : []),
     ...(isRoutine && recurrenceType !== 'none' ? [<button key="routine" className="paper-meta" data-state-tone="set" aria-label="Turn off routine" onClick={()=>setIsRoutine(false)}><ListChecks strokeWidth={1.5}/>Routine</button>] : []),
   ];
-  const settingControls = (<div className={`task-editor-controls ${showSettings?'settings-controls':'quick-controls'}`} hidden={!showSettings && !editingDetails && !showDuePicker && !showCatPicker && !showIconPicker && !showPriorityPicker && !showRecurrence}>
+  const settingControls = (<div className={`task-editor-controls ${showSettings?'settings-controls':'quick-controls'}`} hidden={!showSettings && !editingDetails && !showDurationPicker && !showDuePicker && !showCatPicker && !showIconPicker && !showPriorityPicker && !showRecurrence}>
+              {/* Duration */}
+              <Popover open={showDurationPicker} onOpenChange={setShowDurationPicker}>
+                <PopoverTrigger asChild>
+                  <button data-setting="duration" aria-label="Duration" title="Duration" className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors text-foreground/70 bg-muted/40 hover:bg-muted/60">
+                    <Clock size={11} strokeWidth={1.5} />
+                    <span>{formatMinutes(task?.duration ?? 30)}</span>
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent className="task-editor-popover w-56 p-3 z-[10000]" side="bottom" collisionPadding={16} align="start" onClick={(e) => e.stopPropagation()}>
+                  <DurationPicker duration={task?.duration ?? 30} onChange={(m) => { if (!task) return; dismissKind('duration'); setDurationEdited(true); updateTask(task.id, { duration: m }); }} />
+                </PopoverContent>
+              </Popover>
+
               {/* Due date */}
               <Popover open={showDuePicker} onOpenChange={setShowDuePicker}>
                 <PopoverTrigger asChild>
@@ -960,6 +952,17 @@ export function TaskEditPanel() {
                     </motion.span>
                   )}
                 </AnimatePresence>
+                {!showSettings && (
+                  <button
+                    type="button"
+                    aria-label="Open task settings"
+                    title="Task settings"
+                    className="task-editor-menu task-editor-menu-right"
+                    onClick={()=>{closePanel();setShowSettings(true);setEditingDetails(false);setShowRecurrence(false);}}
+                  >
+                    <Menu strokeWidth={1.5}/>
+                  </button>
+                )}
                 <button aria-label="Done editing task" onClick={() => handleClose(true)}
                   className="text-[11px] font-mono tracking-wider text-foreground/60 hover:text-foreground transition-colors">
                   Done
@@ -1074,27 +1077,32 @@ export function TaskEditPanel() {
                 />
               </div>
 
-              {/* ─── Metadata: due and tag always, set attributes after; everything else behind ••• ─── */}
-              <div className="paper-meta-row task-editor-attributes" aria-label="Applied task attributes" hidden={showSettings}>
-                {task.duration ? <button type="button" className="paper-meta" data-state-tone="set" data-active={panel === 'duration'} aria-expanded={panel === 'duration'} aria-label="Duration" onClick={() => togglePanel('duration')}><Clock strokeWidth={1.5}/>{formatMinutes(task.duration)}</button> : null}
-                {attributes}
-                <button className="paper-meta paper-meta-icon" data-active={panel === 'attachment'} aria-expanded={panel === 'attachment'}
-                  aria-label={attachments.length ? `Attachments (${attachments.length})` : 'Attachments'} title="Attachments"
-                  onClick={() => togglePanel('attachment')}>
-                  {isUploading ? <Upload strokeWidth={1.5} className="animate-pulse"/> : <Paperclip strokeWidth={1.5}/>}
-                  {attachments.length > 0 && attachments.length}
-                </button>
-                <button aria-label="Open task settings" title="More options" className="paper-meta paper-meta-more"
-                  onClick={()=>{closePanel();setShowSettings(true);setEditingDetails(false);setShowRecurrence(false);}}>
-                  <MoreHorizontal strokeWidth={1.5}/>
-                </button>
-              </div>
+              {/* ─── Metadata: entered/applied attributes only on mobile; full bar on desktop; everything else behind burger menu ─── */}
+              {(() => {
+                const showDurationChip = Boolean(task.duration && (!isMobile || !task.time || task.inWaitingRoom || durationEdited));
+                const showAttachmentChip = !isMobile || attachments.length > 0;
+                if (!showDurationChip && attributes.length === 0 && !showAttachmentChip) return null;
+                return (
+                  <div className="paper-meta-row task-editor-attributes" aria-label="Applied task attributes" hidden={showSettings}>
+                    {showDurationChip ? <button type="button" className="paper-meta" data-state-tone="set" data-active={panel === 'duration'} aria-expanded={panel === 'duration'} aria-label="Duration" onClick={() => togglePanel('duration')}><Clock strokeWidth={1.5}/>{formatMinutes(task.duration)}</button> : null}
+                    {attributes}
+                    {showAttachmentChip && (
+                      <button className="paper-meta paper-meta-icon" data-active={panel === 'attachment'} aria-expanded={panel === 'attachment'}
+                        aria-label={attachments.length ? `Attachments (${attachments.length})` : 'Attachments'} title="Attachments"
+                        onClick={() => togglePanel('attachment')}>
+                        {isUploading ? <Upload strokeWidth={1.5} className="animate-pulse"/> : <Paperclip strokeWidth={1.5}/>}
+                        {attachments.length > 0 && attachments.length}
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
 
               <AnimatePresence mode="wait" initial={false}>
                 {panel && !showSettings && (
                   panel === 'tag' ? <SheetSwap id="tag"><TagPanel value={taskCategory} onChange={(v) => { dismissKind('tag'); setTaskCategory(v); }} onDone={closePanel} /></SheetSwap>
                   : panel === 'due' ? <SheetSwap id="due"><DuePanel value={dueDate} onChange={(d) => { dismissKind('date'); setDueDate(d); }} onDone={closePanel} /></SheetSwap>
-                  : panel === 'duration' ? <SheetSwap id="duration"><DurationPanel value={task.duration ?? 30} onChange={(minutes) => { dismissKind('duration'); updateTask(task.id, { duration: minutes }); }} onDone={closePanel} /></SheetSwap>
+                  : panel === 'duration' ? <SheetSwap id="duration"><DurationPanel value={task.duration ?? 30} onChange={(minutes) => { dismissKind('duration'); setDurationEdited(true); updateTask(task.id, { duration: minutes }); }} onDone={closePanel} /></SheetSwap>
                   : <SheetSwap id="attachment">
                       <PanelList onDone={closePanel}>
                         {attachments.map((att, i) => (

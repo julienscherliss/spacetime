@@ -283,3 +283,37 @@ it('hides a Library task and returns it from the collapsed Hidden section', asyn
   expect(store.getState().items.find(item => item.id === id)?.hiddenUntil).toBeUndefined();
   expect(screen.queryByRole('button', { name: 'Hidden tasks (1)' })).not.toBeInTheDocument();
 });
+
+it('locks background scroll and leaves bottom nav clear on mobile Library, and centers the detail modal', async () => {
+  const prevWidth = window.innerWidth;
+  const prevOverflow = document.body.style.overflow;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+  try {
+    const { useLibraryStore: store } = await import('@/store/libraryStore');
+    const { LibraryPanel } = await import('@/components/LibraryPanel');
+    const { LibraryEditModal } = await import('@/components/LibraryEditModal');
+    const item = {
+      id: 'mob-lib-1', title: 'Grant Nookies', note: '', category: '', defaultDuration: 15,
+      createdAt: '2026-12-10T00:00:00Z', isUrgent: false, isImportant: false, dueDate: null, subtasks: [],
+    };
+    store.setState({ items: [item], panelOpen: true, sidebarMode: false });
+
+    const { container } = render(<LibraryPanel />);
+    const panel = container.querySelector('[data-library-panel]') as HTMLElement;
+    expect(panel.className).toContain('z-[35]');
+    expect(panel.className).toContain('bottom-[calc(64px+env(safe-area-inset-bottom,0px))]');
+    expect(document.body.style.overflow).toBe('hidden');
+
+    act(() => store.getState().setPanelOpen(false));
+    expect(document.body.style.overflow).toBe(prevOverflow);
+
+    const modalView = render(<LibraryEditModal item={item} onClose={() => {}} />);
+    const overlay = modalView.container.querySelector('.paper-sheet-overlay') as HTMLElement;
+    expect(overlay.className).toContain('items-center');
+    expect(overlay.className).not.toContain('items-end');
+    expect(modalView.getByRole('button', { name: 'More options' }).closest('.paper-sheet-head')).not.toBeNull();
+  } finally {
+    document.body.style.overflow = prevOverflow;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevWidth });
+  }
+});

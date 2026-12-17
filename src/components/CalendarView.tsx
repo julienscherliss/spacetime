@@ -1,12 +1,13 @@
 import { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTaskStore, Task } from '@/store/taskStore';
+import { useTimezoneStore } from '@/store/timezoneStore';
 import { useCarryStore } from '@/store/carryStore';
 import { useDragHandoffStore } from '@/store/dragHandoffStore';
 
 import { formatMinutes } from '@/lib/analytics';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { getLocalDateKeyFromIso } from '@/utils/taskVisibility';
+import { getLocalDateKeyFromIso, getTaskScheduleDate, shouldShowScheduledTask } from '@/utils/taskVisibility';
 import { useCurrentTime, formatTime12h } from '@/hooks/useCurrentTime';
 import { useTrackpadSwipe } from '@/hooks/useTrackpadSwipe';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
@@ -18,6 +19,7 @@ export function CalendarView() {
     setViewMode, setNavigateToDate, setDaySubMode,
     setListReturnZoom, setShowListReturn, completeTask, uncompleteTask,
   } = useTaskStore();
+  const showCompletedTasks = useTimezoneStore((s) => s.showCompletedTasks);
   const isMobile = useIsMobile();
   const { dateStr: today } = useCurrentTime();
   const [currentMonth, setCurrentMonth] = useState(() => new Date(today + 'T12:00:00'));
@@ -189,15 +191,16 @@ export function CalendarView() {
     }
   }, [calendarData, generateRecurringInstances]);
 
-  const filteredTasks = useMemo(() => {
-    if (routinesEnabled) return tasks;
-    return tasks.filter((t) => t.type !== 'recurring');
-  }, [tasks, routinesEnabled]);
+  const filteredTasks = useMemo(
+    () => tasks.filter((t) => shouldShowScheduledTask(t, { showCompleted: showCompletedTasks, routinesEnabled })),
+    [tasks, showCompletedTasks, routinesEnabled],
+  );
 
   const taskCountByDate = useMemo(() => {
     const counts: Record<string, number> = {};
     filteredTasks.forEach((t) => {
-      if (!t.completed) counts[t.date] = (counts[t.date] || 0) + 1;
+      const date = getTaskScheduleDate(t);
+      if (!t.completed && date) counts[date] = (counts[date] || 0) + 1;
     });
     return counts;
   }, [filteredTasks]);
@@ -205,7 +208,9 @@ export function CalendarView() {
   const maxTasks = Math.max(1, ...Object.values(taskCountByDate));
 
   const selectedTasks = selectedDate
-    ? filteredTasks.filter((t) => t.date === selectedDate).sort((a, b) => (a.time || '').localeCompare(b.time || ''))
+    ? filteredTasks
+      .filter((t) => getTaskScheduleDate(t) === selectedDate)
+      .sort((a, b) => (a.time || '').localeCompare(b.time || ''))
     : [];
 
   // ─── Interactions matching DayListView ───────────────────
@@ -261,11 +266,11 @@ export function CalendarView() {
   return (
     <div
       ref={containerRef}
-      className={`paper-month overscroll-x-none mx-auto px-3 sm:px-4 py-4 ${isMobile ? 'min-h-[calc(100vh-8rem)]' : ''}`}
+      className={`paper-month overscroll-x-none mx-auto px-3 sm:px-4 pt-[max(0.5rem,env(safe-area-inset-top))] pb-4 sm:py-4 ${isMobile ? 'min-h-[calc(100vh-8rem)]' : ''}`}
     >
       <div className="paper-month-cal overflow-x-clip">
       {/* Header */}
-      <div className="paper-list-head flex items-center justify-between mb-4">
+      <div className="paper-list-head sticky top-[env(safe-area-inset-top)] md:static z-30 bg-background py-2 md:py-0 flex items-center justify-between mb-3 md:mb-4">
         <h2 className="paper-list-range">
           {currentMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
         </h2>

@@ -24,8 +24,11 @@
   color: hsl(var(--foreground) / .6);
 }
 .task-editor-header-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.task-editor-menu { flex-shrink: 0; width: 44px; height: 44px; margin-left: -12px; display: grid; place-items: center; }
-.task-editor-menu svg { width: 20px; height: 20px; stroke-width: 1.5; }
+.task-editor-menu { flex-shrink: 0; width: 44px; height: 44px; display: grid; place-items: center; color: hsl(var(--foreground) / .6); }
+.task-editor-menu:hover { color: hsl(var(--foreground)); }
+.task-editor-header-left .task-editor-menu { margin-left: -12px; }
+.task-editor-menu-right { margin-right: -6px; }
+.task-editor-menu svg { width: 19px; height: 19px; stroke-width: 1.5; }
 .task-editor-header > div:last-child { flex-shrink: 0; }
 .task-editor-header button[aria-label="Done editing task"] { min-height: 44px; font-size: 13px; }
 .task-editor-attributes { display: flex; flex-wrap: wrap; align-items: center; gap: 0; min-width: 0; }
