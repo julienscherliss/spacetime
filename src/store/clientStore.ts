@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { supabase } from '@/integrations/supabase/client';
-import { billingWriteBlocked } from '@/lib/billing/mode';
+import { billingWriteBlocked, clientSetupAllowed } from '@/lib/billing/mode';
 import { currentAccountEpoch } from '@/lib/accountEpoch';
 
 export interface Client {
@@ -22,7 +22,7 @@ interface State {
   failedAt: number | null;
   load: () => Promise<void>;
   createClient: (input: { name: string; email?: string; address?: string; notes?: string }) => Promise<Client | null>;
-  updateClient: (id: string, patch: Partial<Pick<Client, 'name' | 'email' | 'address' | 'notes' | 'archived'>>) => Promise<void>;
+  updateClient: (id: string, patch: Partial<Pick<Client, 'name' | 'email' | 'address' | 'notes' | 'archived'>>) => Promise<boolean>;
   deleteClient: (id: string) => Promise<void>;
   /** Find or create a client by name (case-insensitive). Used when migrating from free-text clientName. */
   findOrCreateByName: (name: string) => Promise<Client | null>;
@@ -74,24 +74,28 @@ export const useClientStore = create<State>((set, get) => ({
 
   createClient: async ({ name, email = '', address = '', notes = '' }) => {
     // Billing writes follow this build's billing mode (src/lib/billing/mode.ts).
-    if (billingWriteBlocked()) return null;
+    if (!clientSetupAllowed()) return null;
     const trimmed = name.trim();
     if (!trimmed) return null;
+    const epoch = currentAccountEpoch();
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return null;
+    if (!user || epoch !== currentAccountEpoch()) return null;
     const { data, error } = await supabase
       .from('clients')
       .insert({ user_id: user.id, name: trimmed, email, address, notes })
       .select()
       .single();
-    if (error || !data) return null;
+    if (error || !data || epoch !== currentAccountEpoch()) return null;
     const client = rowToClient(data);
     set(s => ({ clients: [...s.clients, client].sort((a, b) => a.name.localeCompare(b.name)) }));
     return client;
   },
 
   updateClient: async (id, patch) => {
-    if (billingWriteBlocked()) return;
+    if (!clientSetupAllowed() || (billingWriteBlocked() && Object.keys(patch).some(k => !['name', 'email', 'address'].includes(k)))) return false;
+    const epoch = currentAccountEpoch();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user || epoch !== currentAccountEpoch()) return false;
     const row: Record<string, unknown> = {};
     if (patch.name !== undefined) row.name = patch.name.trim();
     if (patch.email !== undefined) row.email = patch.email;
@@ -101,14 +105,16 @@ export const useClientStore = create<State>((set, get) => ({
     const { data, error } = await supabase
       .from('clients')
       .update(row as never)
+      .eq('user_id', user.id)
       .eq('id', id)
       .select()
       .single();
-    if (error || !data) return;
+    if (error || !data || epoch !== currentAccountEpoch()) return false;
     const client = rowToClient(data);
     set(s => ({
       clients: s.clients.map(c => c.id === id ? client : c).sort((a, b) => a.name.localeCompare(b.name)),
     }));
+    return true;
   },
 
   deleteClient: async (id) => {

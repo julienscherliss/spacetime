@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { supabase } from '@/integrations/supabase/client';
-import { billingWriteBlocked, legacyInvoiceWriteBlocked } from '@/lib/billing/mode';
+import { billingWriteBlocked, legacyInvoiceWriteBlocked, clientSetupAllowed } from '@/lib/billing/mode';
 import { currentAccountEpoch, nextAccountEpoch } from '@/lib/accountEpoch';
+import { validateClientProjectSetup, type ClientProjectInput } from '@/lib/billing/clientProjectSetup';
 import type { Tables } from '@/integrations/supabase/types';
 
 export type RateType = 'hourly' | 'flat';
@@ -132,6 +133,8 @@ interface BillingState {
   /** Forget everything account-specific (sign-out or a different account). */
   reset: () => void;
   upsertSettings: (tagValue: string, patch: Partial<Omit<TagBillingSettings, 'id' | 'tagValue'>>) => Promise<WriteResult>;
+  /** Limited setup path, never writes invoice history or existing prices. */
+  setupClientProject: (input: ClientProjectInput) => Promise<WriteResult>;
   /** Remove a tag's own settings, so its time is included in the nearest project again. */
   removeSettings: (tagValue: string) => Promise<WriteResult>;
   getSettings: (tagValue: string) => TagBillingSettings | undefined;
@@ -309,6 +312,48 @@ export const useBillingStore = create<BillingState>((set, get) => ({
         ? s.settings.map(x => x.tagValue === tagValue ? row : x)
         : [...s.settings, row],
     }));
+    return { ok: true };
+  },
+
+  setupClientProject: async input => {
+    if (!clientSetupAllowed()) return { ok: false, error: 'Client setup is view-only.' };
+    const epoch = currentAccountEpoch();
+    const [{ useLibraryStore }, { useClientStore }, { useInvoiceStyleStore }] = await Promise.all([
+      import('./libraryStore'), import('./clientStore'), import('./invoiceStyleStore'),
+    ]);
+    const state = get();
+    const clientState = useClientStore.getState();
+    if (!state.loaded || state.loadError || !clientState.loaded || epoch !== currentAccountEpoch()) return { ok: false, error: 'Billing or clients are still loading. Try again.' };
+    const error = validateClientProjectSetup(input, useLibraryStore.getState().categories, state.settings, state.invoices, clientState.clients);
+    if (error) return { ok: false, error };
+    const client = clientState.clients.find(c => c.id === input.clientId)!;
+    const existing = state.settings.find(s => s.tagValue === input.tagValue);
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user || epoch !== currentAccountEpoch() || (state.ownerId && state.ownerId !== user.id)) return { ok: false, error: 'Sign in again before changing billing.' };
+    const owner = { client_id: client.id, client_name: client.name };
+    const pricing = input.pricing;
+    const currency = pricing && pricing.kind !== 'later' ? pricing.currency : existing?.currency || useInvoiceStyleStore.getState().style.defaultCurrency || 'USD';
+    const flatItems = pricing?.kind === 'fixed' ? [{ id: newChargeId(), description: 'Project fee', amount: pricing.amount, quantity: 1, readyAt: null }] : [];
+    const row = {
+      ...owner, billable: true, parent_only: false, rate_type: pricing?.kind === 'hourly' ? 'hourly' : 'flat',
+      hourly_rate: pricing?.kind === 'hourly' ? pricing.amount : 0, flat_rate: flatItemsTotal(flatItems), flat_items: flatItems, currency,
+    };
+    // A regular assignment changes ONLY the client columns. New setup uses
+    // insert (not upsert), so an unseen conflicting project cannot be replaced.
+    // A version check protects an existing row from a concurrent edit.
+    let result;
+    if (existing) {
+      let q = supabase.from('tag_billing_settings').update(input.mode === 'project' ? owner : row)
+        .eq('user_id', user.id).eq('id', existing.id).is('client_id', null).or('client_name.is.null,client_name.eq.');
+      if (existing.updatedAt) q = q.eq('updated_at', existing.updatedAt);
+      result = await q.select().single();
+    } else {
+      result = await supabase.from('tag_billing_settings').insert({ ...row, user_id: user.id, tag_value: input.tagValue }).select().single();
+    }
+    if (epoch !== currentAccountEpoch()) return { ok: false, error: 'Your account changed. Reopen Billing.' };
+    if (result.error || !result.data) return { ok: false, error: result.error?.message || 'Project was not saved. Try again.' };
+    const saved = rowToSettings(result.data);
+    set(s => ({ settings: [...s.settings.filter(x => x.tagValue !== saved.tagValue), saved] }));
     return { ok: true };
   },
 

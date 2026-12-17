@@ -8,10 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  */
 
 const calls: string[] = [];
+const updates: unknown[] = [];
 const chain = (table: string) => {
   const q: Record<string, unknown> = {};
-  for (const m of ['select', 'eq', 'order', 'single', 'maybeSingle', 'update', 'delete', 'upsert', 'insert', 'range']) {
-    q[m] = (..._args: unknown[]) => { calls.push(`${table}.${m}`); return q; };
+  for (const m of ['select', 'eq', 'order', 'single', 'maybeSingle', 'update', 'delete', 'upsert', 'insert', 'range', 'is', 'or']) {
+    q[m] = (..._args: unknown[]) => { calls.push(`${table}.${m}`); if (m === 'update') updates.push(_args[0]); return q; };
   }
   (q as { then: unknown }).then = (resolve: (v: unknown) => void) => resolve({ data: null, error: { message: 'stub' } });
   return q;
@@ -23,7 +24,7 @@ vi.mock('@/integrations/supabase/client', () => ({
   },
 }));
 
-beforeEach(() => { calls.length = 0; vi.resetModules(); });
+beforeEach(() => { calls.length = 0; updates.length = 0; vi.resetModules(); });
 afterEach(() => vi.unstubAllEnvs());
 
 async function load() {
@@ -52,6 +53,41 @@ describe('billing mode', () => {
     await clients.getState().deleteClient('c1');
     await style.getState().save({ businessName: 'Changed' });
     expect(calls).toEqual([]);
+  });
+
+  it('opens only client setup when explicitly enabled, not existing pricing or invoices', async () => {
+    vi.stubEnv('VITE_BILLING_CLIENT_SETUP', 'enabled');
+    const { billing, clients, style, mode } = await load();
+    expect(mode.billingMode()).toBe('read-only');
+    expect(mode.clientSetupAllowed()).toBe(true);
+    await clients.getState().createClient({ name: 'New client' });
+    await clients.getState().updateClient('c1', { email: 'hello@example.test' });
+    expect(calls).toContain('clients.insert');
+    expect(calls).toContain('clients.update');
+    calls.length = 0;
+    await clients.getState().updateClient('c1', { archived: true });
+    await clients.getState().deleteClient('c1');
+    await billing.getState().upsertSettings('old', { hourlyRate: 900 });
+    await billing.getState().removeSettings('old');
+    await billing.getState().createInvoice(invoiceInput);
+    await billing.getState().setInvoiceStatus('i1', 'paid');
+    await style.getState().save({ businessName: 'changed' });
+    expect(calls).toEqual([]);
+  });
+
+  it('assigns an existing project using only owner columns, not price or invoice writes', async () => {
+    vi.stubEnv('VITE_BILLING_CLIENT_SETUP', 'enabled');
+    const { billing, clients } = await load();
+    const { useLibraryStore } = await import('@/store/libraryStore');
+    clients.setState({ loaded: true, clients: [{ id: 'c1', name: 'Alder', email: '', address: '', notes: '', archived: false, createdAt: '', updatedAt: '' }] });
+    useLibraryStore.setState({ categories: [{ value: 'old', label: 'Old' }] });
+    billing.setState({ ownerId: 'u1', settings: [{ id: 'p1', tagValue: 'old', billable: true, parentOnly: false, rateType: 'hourly', hourlyRate: 125, flatRate: 0, flatItems: [], clientName: '', clientId: null, currency: 'USD' }] });
+    const result = await billing.getState().setupClientProject({ tagValue: 'old', clientId: 'c1', mode: 'project' });
+    expect(result).toEqual({ ok: false, error: 'stub' });
+    expect(updates).toEqual([{ client_id: 'c1', client_name: 'Alder' }]);
+    expect(calls.every(c => c.startsWith('tag_billing_settings.'))).toBe(true);
+    expect(billing.getState().settings[0].hourlyRate).toBe(125);
+    expect(billing.getState().settings[0].clientId).toBeNull();
   });
 
   it('treats an unknown or ledger request without a working ledger as read-only', async () => {

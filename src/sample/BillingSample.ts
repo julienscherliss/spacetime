@@ -4,6 +4,7 @@ import { useBillingStore, flatItemsTotal, type Invoice, type TagBillingSettings 
 import { useClientStore } from '@/store/clientStore';
 import { useInvoiceStyleStore, DEFAULT_STYLE } from '@/store/invoiceStyleStore';
 import { createMemoryRepository, setBillingRepository, setBillingModeOverride } from '@/lib/billing';
+import { validateClientProjectSetup } from '@/lib/billing/clientProjectSetup';
 import { clearHistory } from '@/lib/undoHistory';
 import { billingCategories, billingClients, billingSettings, billingTasks } from './billingFixture';
 import { useEarlierWorkStore } from '@/store/earlierWorkStore';
@@ -204,6 +205,7 @@ useClientStore.setState({
     useClientStore.setState(s => ({ clients: s.clients.map(c => (c.id === id ? { ...c, ...patch, updatedAt: new Date().toISOString() } : c)) }));
     // Keep project client names in step, as the database join would.
     if (patch.name) useBillingStore.setState(s => ({ settings: s.settings.map(x => (x.clientId === id ? { ...x, clientName: patch.name! } : x)) }));
+    return true;
   },
 });
 useBillingStore.setState({
@@ -229,6 +231,25 @@ useBillingStore.setState({
     };
     useBillingStore.setState(s => ({ settings: existing ? s.settings.map(x => (x.tagValue === tagValue ? next : x)) : [...s.settings, next] }));
     return { ok: true };
+  },
+  setupClientProject: async input => {
+    const state = useBillingStore.getState();
+    const clients = useClientStore.getState().clients;
+    if (!state.loaded || state.loadError) return { ok: false, error: 'Billing could not load.' };
+    const error = validateClientProjectSetup(input, useLibraryStore.getState().categories, state.settings, state.invoices, clients);
+    if (error) return { ok: false, error };
+    const client = clients.find(c => c.id === input.clientId)!;
+    const owner = { clientId: client.id, clientName: client.name };
+    if (input.mode === 'project') {
+      if (settingsFailOnce) { settingsFailOnce = false; return { ok: false, error: 'The connection dropped. Nothing was saved; try again.' }; }
+      useBillingStore.setState(s => ({ settings: s.settings.map(r => r.tagValue === input.tagValue ? { ...r, ...owner, updatedAt: new Date().toISOString() } : r) }));
+      return { ok: true };
+    }
+    const p = input.pricing;
+    return state.upsertSettings(input.tagValue, { ...owner, billable: true, parentOnly: false,
+      rateType: p?.kind === 'hourly' ? 'hourly' : 'flat', hourlyRate: p?.kind === 'hourly' ? p.amount : 0,
+      flatItems: p?.kind === 'fixed' ? [{ description: 'Project fee', amount: p.amount, quantity: 1, readyAt: null }] : [],
+      currency: p && p.kind !== 'later' ? p.currency : undefined });
   },
   removeSettings: async tagValue => {
     useBillingStore.setState(s => ({ settings: s.settings.filter(x => x.tagValue !== tagValue) }));

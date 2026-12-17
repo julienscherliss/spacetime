@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { isInactiveClient } from '@/lib/billing/clientActivity';
 import { storedToMinor } from '@/lib/billing/money';
 import { ChevronRight, MoreHorizontal, Plus } from 'lucide-react';
@@ -8,9 +8,10 @@ import { useBillingStore, type TagBillingSettings } from '@/store/billingStore';
 import { useClientStore, type Client } from '@/store/clientStore';
 import { useCurrentTime } from '@/hooks/useCurrentTime';
 import { useBillingOverview, useBillingSettings } from '@/hooks/useBillingData';
-import { billingMode, clientKeyOf, clientProjects, formatMinor } from '@/lib/billing';
+import { billingMode, clientSetupAllowed, clientKeyOf, clientProjects, formatMinor } from '@/lib/billing';
 import { invoiceStanding, StatusText } from './HistoryPage';
-import { ProjectSetup, useTagLabel } from './BillingSetup';
+import { useTagLabel } from './BillingSetup';
+import { ClientProjectSetup } from './ClientProjectSetup';
 import { ProjectCharges, type ProjectAction } from './ProjectCharges';
 import { OutArrow } from '@/components/OutArrow';
 
@@ -86,7 +87,7 @@ export function ClientsPage({ onOpen }: { onOpen: (clientId: string) => void }) 
   const createClient = useClientStore(s => s.createClient);
   // Projects saved without a client appear under the client their earlier invoices went to, when that is certain.
   const settings = useBillingSettings();
-  const viewOnly = billingMode() === 'read-only';
+  const viewOnly = !clientSetupAllowed();
   const balances = useClientBalances();
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
@@ -187,6 +188,7 @@ export function ClientDetail({ clientId, initialTag, onHistory, onOpenInvoice, o
   const [addingProject, setAddingProject] = useState(false);
   // This build may not write billing (src/lib/billing/mode.ts): show, don't offer to change.
   const viewOnly = billingMode() === 'read-only';
+  const setupAllowed = clientSetupAllowed();
 
   const projects = useMemo(() => clientProjects(settings, nameOnly !== null ? nameMatcher(nameOnly) : matcher(client)), [settings, client, nameOnly]);
   // Arriving for a project or one of its subtags (from Billing or a tag): open that project and bring it into view.
@@ -211,7 +213,7 @@ export function ClientDetail({ clientId, initialTag, onHistory, onOpenInvoice, o
     <div className="paper-client-layout">
       <div className="paper-client-side">
       {client ? (
-        <ContactFields key={client.id} client={client} readOnly={viewOnly} onSave={async patch => { await updateClient(client.id, patch); }} />
+        <ContactFields key={client.id} client={client} readOnly={!setupAllowed} onSave={patch => updateClient(client.id, patch)} />
       ) : nameOnly !== null ? (
         <>
           <h2 className="paper-tag-heading">{nameOnly}</h2>
@@ -246,7 +248,7 @@ export function ClientDetail({ clientId, initialTag, onHistory, onOpenInvoice, o
       <section className="paper-section" aria-label="Projects">
         <div className="paper-section-head">
           <h3 className="paper-section-title">Projects</h3>
-          {client && !addingProject && !viewOnly && (
+          {client && !addingProject && setupAllowed && (
             <button type="button" className="paper-quiet-button paper-section-action" onClick={() => setAddingProject(true)}>
               <Plus size={14} strokeWidth={1.5} aria-hidden /> Add project
             </button>
@@ -258,8 +260,8 @@ export function ClientDetail({ clientId, initialTag, onHistory, onOpenInvoice, o
               onToggle={() => setOpenTag(openTag === p.tagValue ? null : p.tagValue)} onOpen={() => setOpenTag(p.tagValue)} onMessage={onMessage} />
           ))}
         </ul>
-        {projects.length === 0 && !addingProject && <p className="paper-billing-meta">{viewOnly ? 'No projects yet.' : 'No projects yet. Make any tag billable, or add a project here.'}</p>}
-        {client && addingProject && <ProjectSetup client={client} onDone={tag => { setAddingProject(false); if (tag) setOpenTag(tag); }} />}
+        {projects.length === 0 && !addingProject && <p className="paper-billing-meta">{!setupAllowed ? 'No projects yet.' : 'No projects yet. Add a project or use an existing tag.'}</p>}
+        {client && addingProject && setupAllowed && <ClientProjectSetup client={client} onDone={tag => { setAddingProject(false); if (tag) setOpenTag(tag); }} />}
       </section>
 
       {(client || nameOnly !== null) && recent.length > 0 && (
@@ -295,40 +297,41 @@ export function ClientDetail({ clientId, initialTag, onHistory, onOpenInvoice, o
  * field saves when you leave it (Enter does the same); Escape puts it back.
  * An empty name keeps the old one.
  */
-function ContactFields({ client, onSave, readOnly = false }: {
-  client: Client; readOnly?: boolean; onSave: (patch: Partial<Pick<Client, 'name' | 'email' | 'address'>>) => Promise<void>;
+export function ContactFields({ client, onSave, readOnly = false }: {
+  client: Client; readOnly?: boolean; onSave: (patch: Partial<Pick<Client, 'name' | 'email' | 'address'>>) => Promise<boolean>;
 }) {
   const [name, setName] = useState(client.name);
   const [email, setEmail] = useState(client.email);
   const [address, setAddress] = useState(client.address);
-  const [editingEmail, setEditingEmail] = useState(false);
-  useEffect(() => { setName(client.name); setEmail(client.email); setAddress(client.address); }, [client.name, client.email, client.address]);
-  const commit = (patch: Partial<Pick<Client, 'name' | 'email' | 'address'>>) => {
+  const [error, setError] = useState('');
+  const cancel = useRef(false);
+  useEffect(() => { setName(client.name); }, [client.name]);
+  useEffect(() => { setEmail(client.email); }, [client.email]);
+  useEffect(() => { setAddress(client.address); }, [client.address]);
+  const commit = async (patch: Partial<Pick<Client, 'name' | 'email' | 'address'>>) => {
+    if (readOnly || cancel.current) { cancel.current = false; return; }
     const changed = Object.entries(patch).some(([k, v]) => client[k as keyof Client] !== v);
-    if (changed) void onSave(patch);
+    if (!changed) return;
+    setError('');
+    try { if (!await onSave(patch)) setError('Contact details were not saved. Try again.'); }
+    catch { setError('Contact details were not saved. Try again.'); }
   };
-  // Enter finishes a one-line field (the address keeps its line breaks); Escape puts the field back.
   const keys = (revert: () => void) => (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const el = e.currentTarget;
     if (e.key === 'Enter' && el instanceof HTMLInputElement) { e.preventDefault(); el.blur(); }
-    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); revert(); requestAnimationFrame(() => el.blur()); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel.current = true; revert(); el.blur(); }
   };
   return (
-    <div className="paper-client-contact is-inline">
+    <div className="paper-client-contact is-inline" data-readonly={readOnly || undefined}>
       <input autoComplete="off" data-1p-ignore readOnly={readOnly} className="paper-client-name" aria-label="Client name" value={name}
         onChange={e => setName(e.target.value)} onKeyDown={keys(() => setName(client.name))}
-        onBlur={() => { const v = name.trim(); if (!v) setName(client.name); else commit({ name: v }); }} />
-      {/* Shown as text until clicked: an email field at rest draws password-manager icons. */}
-      {editingEmail ? (
-        <input autoFocus autoComplete="off" data-1p-ignore data-lpignore="true" aria-label="Email" placeholder="Add email" value={email}
-          onChange={e => setEmail(e.target.value)} onKeyDown={keys(() => setEmail(client.email))}
-          onBlur={() => { commit({ email: email.trim() }); setEditingEmail(false); }} />
-      ) : (
-        <button type="button" className="paper-client-field" data-empty={!email || undefined} aria-label={email ? `Email: ${email}. Edit` : 'Add email'}
-          onClick={() => { if (!readOnly) setEditingEmail(true); }} disabled={readOnly && !email}>{email || 'Add email'}</button>
-      )}
-      <textarea autoComplete="off" data-1p-ignore readOnly={readOnly} aria-label="Address" placeholder={readOnly ? '' : 'Add address for invoices'} rows={Math.max(1, address.split('\n').length)}
-        value={address} onChange={e => setAddress(e.target.value)} onKeyDown={keys(() => setAddress(client.address))} onBlur={() => commit({ address: address.trim() })} />
+        onBlur={() => { const v = name.trim(); if (!v) { cancel.current = false; setName(client.name); } else void commit({ name: v }); }} />
+      {(!readOnly || email) && <input type="email" autoComplete="off" data-1p-ignore data-lpignore="true" readOnly={readOnly} aria-label="Email" placeholder="Add email" value={email}
+        className="paper-client-email" onChange={e => setEmail(e.target.value)} onKeyDown={keys(() => setEmail(client.email))}
+        onBlur={e => { if (!cancel.current && email && !e.currentTarget.validity.valid) { setError('Enter a valid email address.'); return; } void commit({ email: email.trim() }); }} />}
+      {(!readOnly || address) && <textarea autoComplete="off" data-1p-ignore readOnly={readOnly} aria-label="Address" placeholder="Add address for invoices" rows={Math.max(1, address.split('\n').length)}
+        value={address} onChange={e => setAddress(e.target.value)} onKeyDown={keys(() => setAddress(client.address))} onBlur={() => void commit({ address: address.trim() })} />}
+      {error && <p className="paper-billing-alert" role="alert">{error}</p>}
     </div>
   );
 }

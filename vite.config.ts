@@ -21,9 +21,10 @@ export default defineConfig(({ mode }) => {
     }
   }
   if (mode === 'production') {
-    // Web pilot: keep all billing writes disabled until the separately approved ledger rollout.
+    // Web pilot: allow client/project setup only; keep invoice and existing pricing writes disabled until the separately approved ledger rollout.
     define['import.meta.env.VITE_BILLING_MODE'] = JSON.stringify('read-only');
     define['import.meta.env.VITE_BILLING_EARLIER'] = JSON.stringify('automatic');
+    define['import.meta.env.VITE_BILLING_CLIENT_SETUP'] = JSON.stringify('enabled');
   }
   if (mode === 'sample') {
     // Prevent account access even if the normal development environment is configured.

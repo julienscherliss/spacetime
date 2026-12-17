@@ -59,3 +59,8 @@ export function legacyInvoiceWriteBlocked(): string | null {
   if (mode === 'ledger') return LEGACY_INVOICE_CLOSED;
   return null;
 }
+
+/** Client/project setup can be opened independently of financial writes. */
+export function clientSetupAllowed(): boolean {
+  return billingMode() !== 'read-only' || String(import.meta.env.VITE_BILLING_CLIENT_SETUP ?? '') === 'enabled';
+}
