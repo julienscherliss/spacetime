@@ -71,6 +71,16 @@ export interface InvoiceItem {
   unit?: string;
 }
 
+export interface EarlierBalanceRecord {
+  id: string;
+  balanceKey: string;
+  settingsId: string;
+  projectTag: string;
+  currency: string;
+  cutoff: string;
+  minutes: number;
+}
+
 export interface Invoice {
   id: string;
   invoiceNumber: string;
@@ -86,6 +96,8 @@ export interface Invoice {
   issuedAt: string;
   paidAt: string | null;
   items: InvoiceItem[];
+  /** Stored schema version: 1 for pre-ledger invoices, 2 for ledger invoices. */
+  ledgerVersion?: 1 | 2;
   /** Exact task minutes this invoice claims. Absent on invoices saved before allocations existed. */
   allocations?: { taskId: string; minutes: number }[];
   /** Fixed charges this invoice claims, by stable charge id. */
@@ -122,6 +134,9 @@ export type WriteResult = { ok: true } | { ok: false; error: string };
 interface BillingState {
   settings: TagBillingSettings[];
   invoices: Invoice[];
+  earlierBalances: EarlierBalanceRecord[];
+  /** True when the hosted ledger schema + enrollment is active for this account. */
+  ledgerAvailable: boolean;
   /** True only after settings, invoices and every invoice line loaded successfully. */
   loaded: boolean;
   loading: boolean;
@@ -129,7 +144,7 @@ interface BillingState {
   loadError: string | null;
   /** The account the loaded data belongs to. */
   ownerId: string | null;
-  load: () => Promise<void>;
+  load: (opts?: { force?: boolean }) => Promise<void>;
   /** Forget everything account-specific (sign-out or a different account). */
   reset: () => void;
   upsertSettings: (tagValue: string, patch: Partial<Omit<TagBillingSettings, 'id' | 'tagValue'>>) => Promise<WriteResult>;
@@ -165,9 +180,32 @@ interface BillingState {
 }
 
 type SettingsRow = Tables<'tag_billing_settings'>;
-type InvoiceRow = Pick<Tables<'invoices'>, 'id'> & Partial<Tables<'invoices'>>;
-type ItemRow = Tables<'invoice_items'>;
+type InvoiceRow = Pick<Tables<'invoices'>, 'id'> & Partial<Tables<'invoices'>> & {
+  ledger_version?: number | null;
+  due_date?: string | null;
+  issue_date?: string | null;
+  sent_at?: string | null;
+  snapshot?: unknown;
+};
+type ItemRow = Tables<'invoice_items'> & {
+  position?: number | null;
+  unit?: string | null;
+};
 interface RawFlatItem { id?: unknown; description?: unknown; amount?: unknown; quantity?: unknown; unit?: unknown; readyAt?: unknown }
+interface RawWorkAlloc { invoice_id?: string | null; draft_id?: string | null; task_id: string; minutes: number; state: string }
+interface RawChargeAlloc { invoice_id?: string | null; draft_id?: string | null; charge_id: string; quantity: number; state: string }
+interface RawBalanceAlloc { invoice_id?: string | null; draft_id?: string | null; balance_id: string; minutes: number; state: string }
+interface RawPaymentRow {
+  id: string; invoice_id: string; amount: number; currency: string; received_on: string;
+  reference?: string | null; reverses?: string | null; reason?: string | null; created_at: string;
+}
+interface RawDraftRow {
+  id: string; client_id: string | null; client_name: string; client_key: string; currency: string;
+  revision: number; lines: unknown; notes: string; created_at: string; updated_at: string;
+}
+interface RawEarlierBalanceRow {
+  id: string; balance_key: string; settings_id: string; project_tag: string; currency: string; cutoff: string; minutes: number;
+}
 
 function rowToSettings(r: SettingsRow): TagBillingSettings {
   const rawItems: RawFlatItem[] = Array.isArray(r.flat_items) ? (r.flat_items as RawFlatItem[]) : [];
@@ -203,22 +241,72 @@ function rowToSettings(r: SettingsRow): TagBillingSettings {
   };
 }
 
-function rowToInvoice(r: InvoiceRow, items: ItemRow[]): Invoice {
+function rowToInvoice(
+  r: InvoiceRow,
+  items: ItemRow[],
+  extras?: {
+    payments?: RawPaymentRow[];
+    workAllocations?: RawWorkAlloc[];
+    chargeAllocations?: RawChargeAlloc[];
+    balanceAllocations?: RawBalanceAlloc[];
+    balanceKeyById?: Map<string, string>;
+  },
+): Invoice {
+  const currency = r.currency || 'USD';
+  const ledgerVersion = r.ledger_version === 2 ? 2 : r.ledger_version === 1 ? 1 : undefined;
+  const sortedItems = items
+    .filter(it => it.invoice_id === r.id)
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
+  const invPayments = (extras?.payments ?? [])
+    .filter(p => p.invoice_id === r.id)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    .map(p => ({
+      id: p.id,
+      invoiceId: p.invoice_id,
+      amountMinor: Math.round((Number(p.amount) || 0) * (currency === 'JPY' ? 1 : 100)),
+      currency: p.currency || currency,
+      receivedOn: p.received_on,
+      ...(p.reference ? { reference: p.reference } : {}),
+      ...(p.reverses ? { reverses: p.reverses } : {}),
+      ...(p.reason ? { reason: p.reason } : {}),
+      createdAt: p.created_at,
+    }));
+  const isV2 = ledgerVersion === 2;
+  const workAllocs = isV2
+    ? (extras?.workAllocations ?? []).filter(a => a.invoice_id === r.id && a.state !== 'released')
+      .map(a => ({ taskId: a.task_id, minutes: Number(a.minutes) || 0 }))
+    : undefined;
+  const chargeAllocs = isV2
+    ? (extras?.chargeAllocations ?? []).filter(a => a.invoice_id === r.id && a.state !== 'released')
+      .map(a => ({ chargeId: a.charge_id, quantity: Number(a.quantity) || 0 }))
+    : undefined;
+  const openingAllocs = isV2
+    ? (extras?.balanceAllocations ?? []).filter(a => a.invoice_id === r.id && a.state !== 'released')
+      .map(a => ({ key: extras?.balanceKeyById?.get(a.balance_id) ?? '', minutes: Number(a.minutes) || 0 }))
+      .filter(a => a.key && a.minutes > 0)
+    : undefined;
+
   return {
     id: r.id,
     invoiceNumber: r.invoice_number,
     clientName: r.client_name || '',
     clientId: r.client_id || null,
     status: r.status as InvoiceStatus,
-    currency: r.currency || 'USD',
+    currency,
     subtotal: Number(r.subtotal),
     total: Number(r.total),
     notes: r.notes || '',
     rangeStart: r.range_start,
     rangeEnd: r.range_end,
-    issuedAt: r.issued_at,
+    issuedAt: r.issued_at || (r.issue_date ? `${r.issue_date}T12:00:00.000Z` : ''),
     paidAt: r.paid_at,
-    items: items.filter(it => it.invoice_id === r.id).map(it => ({
+    ...(ledgerVersion ? { ledgerVersion } : {}),
+    ...(r.due_date !== undefined ? { dueDate: r.due_date } : {}),
+    ...(r.sent_at !== undefined ? { sentAt: r.sent_at } : {}),
+    ...(r.snapshot ? { snapshot: r.snapshot as InvoiceSnapshot } : {}),
+    ...(invPayments.length > 0 || isV2 ? { payments: invPayments } : {}),
+    ...(isV2 ? { allocations: workAllocs, chargeAllocations: chargeAllocs, ...(openingAllocs?.length ? { openingAllocations: openingAllocs } : {}) } : {}),
+    items: sortedItems.map(it => ({
       id: it.id,
       invoiceId: it.invoice_id,
       tagValue: it.tag_value,
@@ -227,43 +315,173 @@ function rowToInvoice(r: InvoiceRow, items: ItemRow[]): Invoice {
       hours: Number(it.hours),
       rate: Number(it.rate),
       amount: Number(it.amount),
+      ...(it.unit ? { unit: it.unit } : {}),
     })),
   };
+}
+
+let loadSeq = 0;
+
+function isTestOrSampleMode() {
+  return import.meta.env.MODE === 'sample' || import.meta.env.MODE === 'test';
 }
 
 export const useBillingStore = create<BillingState>((set, get) => ({
   settings: [],
   invoices: [],
+  earlierBalances: [],
+  ledgerAvailable: false,
   loaded: false,
   loading: false,
   loadError: null,
   ownerId: null,
 
-  reset: () => set({ settings: [], invoices: [], loaded: false, loading: false, loadError: null, ownerId: null }),
+  reset: () => {
+    set({ settings: [], invoices: [], earlierBalances: [], ledgerAvailable: false, loaded: false, loading: false, loadError: null, ownerId: null });
+    if (!isTestOrSampleMode()) {
+      void Promise.all([import('@/lib/billing/repository'), import('@/store/earlierWorkStore')])
+        .then(([repoMod, earlierMod]) => {
+          repoMod.setBillingRepository(repoMod.unavailableRepository);
+          earlierMod.useEarlierWorkStore.setState({ sourceSchema: 'pre-ledger' });
+        })
+        .catch(() => {});
+    }
+  },
 
-  load: async () => {
-    if (get().loading) return;
+  load: async (opts) => {
+    if (!opts?.force && get().loading) return;
+    const mySeq = ++loadSeq;
     // A response for an account that is no longer signed in is dropped (see accountEpoch).
     const epoch = currentAccountEpoch();
     set({ loading: true, loadError: null });
     try {
       const { data: { user } } = await supabase.auth.getUser();
-      if (epoch !== currentAccountEpoch()) return;
-      if (!user) { set({ settings: [], invoices: [], loading: false, loaded: true, ownerId: null }); return; }
+      if (epoch !== currentAccountEpoch() || mySeq !== loadSeq) return;
+      if (!user) { set({ settings: [], invoices: [], earlierBalances: [], ledgerAvailable: false, loading: false, loaded: true, ownerId: null }); return; }
       // Never show one account's billing to another.
-      if (get().ownerId && get().ownerId !== user.id) set({ settings: [], invoices: [] });
+      if (get().ownerId && get().ownerId !== user.id) set({ settings: [], invoices: [], earlierBalances: [], ledgerAvailable: false });
+
+      let ledgerEnabled = false;
+      if (typeof (supabase as { rpc?: unknown }).rpc === 'function') {
+        const rpcRes = await supabase.rpc('billing_ledger_enabled' as never);
+        if (!rpcRes.error && rpcRes.data === true) ledgerEnabled = true;
+      }
+      if (epoch !== currentAccountEpoch() || mySeq !== loadSeq) return;
 
       const [settingsRows, invoiceRows, itemRows] = await Promise.all([
         fetchAll('tag_billing_settings', user.id, 'created_at'),
         fetchAll('invoices', user.id, 'issued_at'),
         fetchAll('invoice_items', user.id, 'created_at'),
       ]);
-      if (epoch !== currentAccountEpoch()) return;
-      const invoices = invoiceRows.map(r => rowToInvoice(r, itemRows))
+      if (epoch !== currentAccountEpoch() || mySeq !== loadSeq) return;
+
+      let drafts: Invoice[] = [];
+      let earlierBalances: EarlierBalanceRecord[] = [];
+      let extras: Parameters<typeof rowToInvoice>[2] | undefined;
+
+      if (ledgerEnabled) {
+        const [draftRows, paymentRows, workAllocRows, chargeAllocRows, balanceAllocRows, earlierBalanceRows] = await Promise.all([
+          fetchAll('invoice_drafts', user.id, 'updated_at'),
+          fetchAll('invoice_payments', user.id, 'created_at'),
+          fetchAll('invoice_work_allocations', user.id, 'created_at'),
+          fetchAll('invoice_charge_allocations', user.id, 'created_at'),
+          fetchAll('invoice_balance_allocations', user.id, 'created_at'),
+          fetchAll('billing_earlier_balances', user.id, 'established_at'),
+        ]);
+        if (epoch !== currentAccountEpoch() || mySeq !== loadSeq) return;
+
+        const [{ draftItems }, { draftTotal }, { fromMinor }, { parseServerDraftLines }] = await Promise.all([
+          import('@/lib/billing/repository'),
+          import('@/lib/billing/draft'),
+          import('@/lib/billing/money'),
+          import('@/lib/billing/supabaseRepository'),
+        ]);
+        if (epoch !== currentAccountEpoch() || mySeq !== loadSeq) return;
+
+        earlierBalances = (earlierBalanceRows as RawEarlierBalanceRow[]).map(b => ({
+          id: b.id,
+          balanceKey: b.balance_key,
+          settingsId: b.settings_id,
+          projectTag: b.project_tag,
+          currency: b.currency,
+          cutoff: b.cutoff,
+          minutes: Number(b.minutes) || 0,
+        }));
+        const balanceKeyById = new Map(earlierBalances.map(b => [b.id, b.balanceKey]));
+        extras = {
+          payments: paymentRows as RawPaymentRow[],
+          workAllocations: workAllocRows as RawWorkAlloc[],
+          chargeAllocations: chargeAllocRows as RawChargeAlloc[],
+          balanceAllocations: balanceAllocRows as RawBalanceAlloc[],
+          balanceKeyById,
+        };
+
+        drafts = (draftRows as RawDraftRow[]).map(d => {
+          const lines = parseServerDraftLines(d.lines, d.currency);
+          const draftObj = { id: d.id, revision: d.revision, clientKey: d.client_key, clientId: d.client_id, clientName: d.client_name, currency: d.currency, lines };
+          const total = fromMinor(draftTotal(draftObj), d.currency);
+          const workReserved = (workAllocRows as RawWorkAlloc[])
+            .filter(a => a.draft_id === d.id && a.state === 'reserved')
+            .map(a => ({ taskId: a.task_id, minutes: Number(a.minutes) || 0 }));
+          const chargeReserved = (chargeAllocRows as RawChargeAlloc[])
+            .filter(a => a.draft_id === d.id && a.state === 'reserved')
+            .map(a => ({ chargeId: a.charge_id, quantity: Number(a.quantity) || 0 }));
+          const openingReserved = (balanceAllocRows as RawBalanceAlloc[])
+            .filter(a => a.draft_id === d.id && a.state === 'reserved')
+            .map(a => ({ key: balanceKeyById.get(a.balance_id) ?? '', minutes: Number(a.minutes) || 0 }))
+            .filter(a => a.key && a.minutes > 0);
+          return {
+            id: d.id,
+            invoiceNumber: '',
+            clientName: d.client_name || '',
+            clientId: d.client_id || null,
+            status: 'draft' as const,
+            currency: d.currency || 'USD',
+            subtotal: total,
+            total,
+            notes: d.notes || '',
+            rangeStart: null,
+            rangeEnd: null,
+            issuedAt: d.updated_at || d.created_at,
+            paidAt: null,
+            items: draftItems(draftObj, d.id),
+            allocations: workReserved,
+            chargeAllocations: chargeReserved,
+            ...(openingReserved.length ? { openingAllocations: openingReserved } : {}),
+            revision: d.revision,
+            draftLines: lines,
+          };
+        });
+      }
+
+      const issued = invoiceRows.map(r => rowToInvoice(r, itemRows, extras))
         .sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
-      set({ settings: settingsRows.map(rowToSettings), invoices, loaded: true, loading: false, loadError: null, ownerId: user.id });
+      const invoices = [...drafts, ...issued];
+
+      const { useEarlierWorkStore } = await import('@/store/earlierWorkStore');
+      if (epoch !== currentAccountEpoch() || mySeq !== loadSeq) return;
+      useEarlierWorkStore.setState({ sourceSchema: ledgerEnabled ? 'ledger' : 'pre-ledger' });
+      if (!isTestOrSampleMode()) {
+        const [{ createSupabaseRepository }, repoMod] = await Promise.all([
+          import('@/lib/billing/supabaseRepository'),
+          import('@/lib/billing/repository'),
+        ]);
+        if (epoch !== currentAccountEpoch() || mySeq !== loadSeq) return;
+        repoMod.setBillingRepository(ledgerEnabled ? createSupabaseRepository() : repoMod.unavailableRepository);
+      }
+
+      set({
+        settings: settingsRows.map(rowToSettings),
+        invoices,
+        earlierBalances,
+        ledgerAvailable: ledgerEnabled,
+        loaded: true,
+        loading: false,
+        loadError: null,
+        ownerId: user.id,
+      });
     } catch (e) {
-      if (epoch !== currentAccountEpoch()) return;
+      if (epoch !== currentAccountEpoch() || mySeq !== loadSeq) return;
       // Keep whatever was shown before, but say the history is incomplete.
       set({ loading: false, loaded: false, loadError: e instanceof Error ? e.message : 'Billing could not load.' });
     }
@@ -562,12 +780,24 @@ export const useBillingStore = create<BillingState>((set, get) => ({
 }));
 
 /** Read every row for one account, a page at a time; any failure is an error, never an empty list. */
-async function fetchAll(table: 'tag_billing_settings' | 'invoices' | 'invoice_items', userId: string, orderBy: string) {
+type BillingTable =
+  | 'tag_billing_settings'
+  | 'invoices'
+  | 'invoice_items'
+  | 'invoice_drafts'
+  | 'invoice_payments'
+  | 'invoice_work_allocations'
+  | 'invoice_charge_allocations'
+  | 'invoice_balance_allocations'
+  | 'billing_earlier_balances';
+
+async function fetchAll(table: BillingTable, userId: string, orderBy: string) {
   const page = 1000;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- rows feed the existing untyped row mappers
   const rows: any[] = [];
   for (let from = 0; ; from += page) {
-    const { data, error } = await supabase.from(table).select('*').eq('user_id', userId)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- ledger tables live behind generated types
+    const { data, error } = await (supabase.from(table as never) as any).select('*').eq('user_id', userId)
       .order(orderBy, { ascending: true }).order('id', { ascending: true }).range(from, from + page - 1);
     if (error) throw new Error('Billing history could not load. Check your connection and try again.');
     rows.push(...(data || []));

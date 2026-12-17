@@ -66,6 +66,7 @@ export function BillingOverlay({ open, onClose }: { open: boolean; onClose: () =
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [stylerOpen, setStylerOpen] = useState(false);
   const invoices = useBillingStore(s => s.invoices);
+  useBillingStore(s => s.ledgerAvailable);
   const scroller = useRef<HTMLDivElement>(null);
 
   useEffect(() => { if (!open) { setView({ kind: 'billing' }); setMessage(null); } }, [open]);
@@ -199,6 +200,7 @@ function BillingHome({ initialOpen, onCreate, onOpenInvoice, onClients, onOpenPr
   const loadError = useBillingStore(s => s.loadError);
   const load = useBillingStore(s => s.load);
   const invoices = useBillingStore(s => s.invoices);
+  useBillingStore(s => s.ledgerAvailable);
   const categories = useLibraryStore(s => s.categories);
   const tasks = useTaskStore(s => s.tasks);
   const style = useInvoiceStyleStore(s => s.style);

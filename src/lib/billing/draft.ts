@@ -51,10 +51,15 @@ export interface Draft {
 }
 
 let counter = 0;
-export function newId(prefix = 'line') {
+function fallbackUuid() {
   counter += 1;
-  const random = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${counter}`;
-  return `${prefix}-${random}`;
+  const head = (Date.now() & 0xffffffff).toString(16).padStart(8, '0');
+  const tail = counter.toString(16).padStart(12, '0');
+  return `${head}-0000-4000-8000-${tail}`;
+}
+export function newId(prefix = 'line') {
+  const uuid = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : fallbackUuid();
+  return prefix === 'draft' ? uuid : `${prefix}-${uuid}`;
 }
 
 /** A row with no description is a placeholder: it adds nothing and is never issued. */

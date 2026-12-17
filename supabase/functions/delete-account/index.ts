@@ -91,6 +91,17 @@ Deno.serve(async (req) => {
 
   const errors: Record<string, string> = {};
 
+  // Clean up ledger rows (issued invoices, payments, allocations, drafts,
+  // earlier balances) inside one transaction before deleting other tables.
+  try {
+    const { error: ledgerErr } = await admin.rpc("billing_delete_account_ledger", { p_user: userId });
+    if (ledgerErr && !ledgerErr.message?.includes("Could not find the function")) {
+      errors.billing_ledger = ledgerErr.message;
+    }
+  } catch (e) {
+    errors.billing_ledger = (e as Error).message;
+  }
+
   // Best-effort delete from each owner table. We don't abort on a single
   // failure — the caller is removed from auth at the end either way, and
   // RLS makes orphaned rows inaccessible.

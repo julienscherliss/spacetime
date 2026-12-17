@@ -217,3 +217,21 @@ it('renames a project from its menu without changing task or billing keys', () =
   expect(useBillingStore.getState().settings).toBe(originalSettings);
   expect(useBillingStore.getState().invoices).toBe(originalInvoices);
 });
+
+it('shows attached charges below when expanding a single-charge fixed-fee project', () => {
+  useLibraryStore.setState(s => ({ categories: [...s.categories, { value: 'affirma-dec26', label: 'Affirma Dec26' }] }));
+  useBillingStore.setState(s => ({
+    settings: [...s.settings, {
+      id: 'affirma-s1', tagValue: 'affirma-dec26', billable: true, parentOnly: false, rateType: 'flat',
+      hourlyRate: 0, flatRate: 250, clientName: 'Alder Films', clientId: ALDER_ID, currency: 'USD',
+      flatItems: [{ id: 'ch-affirma', description: 'Camera package', amount: 250, quantity: 1, readyAt: '2026-12-15' }],
+    }],
+  }));
+  render(<ClientDetail clientId={ALDER_ID} onHistory={vi.fn()} onOpenInvoice={vi.fn()} onUnbilled={vi.fn()} onCreateInvoice={vi.fn()} onMessage={vi.fn()} />);
+  expect(screen.queryByRole('table', { name: 'Affirma Dec26 fixed charges' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Affirma Dec26' }));
+  const table = screen.getByRole('table', { name: 'Affirma Dec26 fixed charges' });
+  expect(within(table).getByDisplayValue('Camera package')).toBeInTheDocument();
+  expect(within(table).getByDisplayValue('250')).toBeInTheDocument();
+  expect(within(table).getByRole('button', { name: 'Add charge' })).toBeInTheDocument();
+});

@@ -198,7 +198,8 @@ export function ProjectCharges({ project, client, name, open, onToggle, onOpen, 
   // Rows someone asked to itemize (from a ··· menu) before entering a quantity or unit.
   const [itemizing, setItemizing] = useState<Set<string>>(() => new Set());
   const simple = !showWork && !itemized && itemizing.size === 0 && draft.charges.length <= 1;
-  const single = simple ? draft.charges[0] : undefined;
+  const compact = simple && !(open && draft.charges.length > 0);
+  const single = compact ? draft.charges[0] : undefined;
 
   // Asking for hourly work and then closing the project without a rate leaves it as it was.
   useEffect(() => { if (!open && !dirty) setWantsHourly(false); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -234,7 +235,7 @@ export function ProjectCharges({ project, client, name, open, onToggle, onOpen, 
 
   const actions: ProjectAction[] = viewOnly ? [] : [
     // A one-price project can still become "2 days × $750": the same choice as a row's ··· menu.
-    ...(simple && single ? [{ label: 'Add quantity & unit', run: () => { onOpen(); itemize(single.key); } }] : []),
+    ...(compact && single ? [{ label: 'Add quantity & unit', run: () => { onOpen(); itemize(single.key); } }] : []),
     { label: 'Add subtag', run: addSubtag },
     ...(!showWork ? [{ label: 'Add hourly rate', run: () => { onOpen(); setWantsHourly(true); setFocusOwn(n => n + 1); } }] : []),
   ];
@@ -395,13 +396,13 @@ export function ProjectCharges({ project, client, name, open, onToggle, onOpen, 
   const singleLocked = single?.id ? statusOf(single.id)?.kind === 'invoiced' : false;
 
   return (
-    <li className="paper-project" data-open={open || undefined} data-project-tag={project.tagValue} data-simple={simple || undefined} ref={root}>
+    <li className="paper-project" data-open={open || undefined} data-project-tag={project.tagValue} data-simple={compact || undefined} ref={root}>
       <div className="paper-project-head">
         <button type="button" className="paper-project-row" aria-expanded={open} onClick={onToggle}>
           <ChevronRight size={15} strokeWidth={1.5} aria-hidden className="paper-project-chevron" />
           <span>{name}</span>
         </button>
-        {simple ? (
+        {compact ? (
           // One amount: edited right here.
           <span className="paper-project-price is-edit" data-empty={!single?.rate.trim() || undefined}>
             <span aria-hidden className="paper-pricing-affix">{symbol}</span>
@@ -415,7 +416,7 @@ export function ProjectCharges({ project, client, name, open, onToggle, onOpen, 
         {renderMenu(actions)}
       </div>
 
-      {simple && (
+      {compact && (
         <p className="paper-project-sub">
           {(() => {
             // A status that can't be told (no summary for this project) leaves just "Fixed fee", never a dangling separator.
@@ -425,7 +426,7 @@ export function ProjectCharges({ project, client, name, open, onToggle, onOpen, 
         </p>
       )}
 
-      {open && simple && (
+      {open && compact && (
         <div className="paper-project-body">
           {!viewOnly && (
             <button type="button" className="paper-quiet-button paper-project-add" onClick={addCharge}>
@@ -435,7 +436,7 @@ export function ProjectCharges({ project, client, name, open, onToggle, onOpen, 
         </div>
       )}
 
-      {open && !simple && (
+      {open && !compact && (
         <div className="paper-project-body">
           <div className="paper-pricing" data-dirty={dirty || undefined}>
             {/*
@@ -465,7 +466,7 @@ export function ProjectCharges({ project, client, name, open, onToggle, onOpen, 
                 return (
                   <div key={x.key} className="paper-charge-row" role="row" data-itemized={itemized || undefined} data-locked={locked || undefined}
                     title={locked ? 'Already invoiced. Invoiced charges can’t be changed here.' : undefined}>
-                    <input role="cell" className="paper-inline paper-charge-name" autoComplete="off" data-1p-ignore aria-label="Charge" placeholder="New charge"
+                    <input role="cell" className="paper-inline paper-charge-name" autoComplete="off" data-1p-ignore aria-label="Charge" placeholder={x.id && draft.charges.length === 1 ? 'Project fee' : 'New charge'}
                       data-empty={!x.description || undefined} readOnly={locked || viewOnly}
                       // Shown, not edited: a generated "Affirma | Tripod" reads as Tripod under Affirma. Typed text is unchanged.
                       value={viewOnly || locked ? labels.line(x.description, project.tagValue) : x.description}

@@ -21,8 +21,8 @@ export default defineConfig(({ mode }) => {
     }
   }
   if (mode === 'production') {
-    // Web pilot: enable pricing and client/project editing, while retaining the automatic calculation. Invoice issuance still requires the ledger.
-    define['import.meta.env.VITE_BILLING_MODE'] = JSON.stringify('editing');
+    // Enable transactional client invoicing through the Supabase ledger.
+    define['import.meta.env.VITE_BILLING_MODE'] = JSON.stringify('ledger');
     define['import.meta.env.VITE_BILLING_EARLIER'] = JSON.stringify('automatic');
     define['import.meta.env.VITE_BILLING_CLIENT_SETUP'] = JSON.stringify('enabled');
   }
