@@ -303,7 +303,7 @@ export function DayListView() {
 
   return (
     <div
-      className="paper-daylist max-w-3xl mx-auto px-3 sm:px-4"
+      className="paper-daylist max-w-3xl mx-auto px-3 sm:px-4 pt-[env(safe-area-inset-top)] md:pt-0"
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}

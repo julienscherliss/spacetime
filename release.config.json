@@ -1,8 +1,8 @@
 {
-  "mac": "1.0.32",
-  "ios": 32,
-  "webBaseSource": "3e0d99e69cc11360d4f19ee0b25ee1d7e024ae69",
+  "mac": "1.0.33",
+  "ios": 33,
+  "webBaseSource": "79b1033364ce4e6b9b53a3f4f3b291e35d01bdff",
   "repo": "julienscherliss/spacetime",
   "website": "https://launchspacetime.com",
-  "notes": "Updated iOS and Mac M2 icons; hide deleted/archived tasks and fix top safe-area cutoff in Month view; cleaner mobile task/Library editor attributes with top-bar burger menu and centered modal; retain mobile bottom nav and lock scroll in Library; faster view switching."
+  "notes": "Match native iOS status-bar/home-indicator safe-area background to workspace paper surface; add mobile top safe-area clearance and view-switch scroll reset so early-morning timeline tasks are not clipped under the sticky header; improve mobile timeline min-scale bounds."
 }

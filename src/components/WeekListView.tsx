@@ -263,7 +263,7 @@ export function WeekListView() {
   };
 
   return (
-    <div className="max-w-3xl mx-auto px-6 sm:px-4">
+    <div className="max-w-3xl mx-auto px-6 sm:px-4 pt-[env(safe-area-inset-top)] md:pt-0">
       {/* Sticky week header */}
       <div className="paper-list-head sticky top-[env(safe-area-inset-top)] sm:top-12 z-30 bg-background">
         <div className="py-3 flex items-center justify-between gap-2">

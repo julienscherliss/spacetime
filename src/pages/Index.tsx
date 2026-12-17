@@ -72,6 +72,11 @@ const Index = () => {
   const { trialDaysLeft, cancellingDaysLeft, subscription, refresh: refreshSub } = useSubscription();
   const [helpSection, setHelpSection] = useState<string | undefined>();
 
+  // Switch tabs from the top of the new view so scroll offset in Month/List never clips Day/Week headers.
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [viewMode]);
+
   // Handle Google Calendar OAuth callback. The connection is now keyed to the
   // signed-in user, so we no longer need to copy `state` into localStorage.
   useEffect(() => installUndoShortcuts(), []);
