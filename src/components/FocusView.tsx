@@ -68,7 +68,8 @@ function useFluidFocusRing(containerRef: React.RefObject<HTMLDivElement | null>)
     const update = () => {
       const el = containerRef.current;
       const rect = el?.getBoundingClientRect();
-      setSize(computeFluidRingSize(rect?.width ?? 0, rect?.height ?? 0));
+      const compact = window.matchMedia('(min-width: 768px)').matches && !document.documentElement.classList.contains('comfort');
+      setSize(Math.round(computeFluidRingSize(rect?.width ?? 0, rect?.height ?? 0) * (compact ? .8 : 1)));
     };
     update();
     window.addEventListener('resize', update);

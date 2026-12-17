@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
-import { browserTitleAvailability, prepareBrowserTitleModel } from './browserTitleModel';
+import { Capacitor } from '@capacitor/core';
+import { isElectron } from '@/utils/nativePlatform';
+import { useTitlePreference } from '@/lib/taskTitle';
+import { browserTitleAvailability, prepareBrowserTitleModel } from '@/lib/browserTitleModel';
 
 const useDownload = create<{
   controller: AbortController | null;
@@ -33,7 +36,9 @@ const useDownload = create<{
   },
 }));
 
-export function SampleTitleAI() {
+export function TitleAIStatus() {
+  const enabled = useTitlePreference(s => s.enabled);
+  const native = Capacitor.getPlatform() === 'ios' || isElectron();
   const { controller, progress, failed, start, stop } = useDownload();
   const [availability, setAvailability] = useState<Awaited<ReturnType<typeof browserTitleAvailability>>>();
 
@@ -41,6 +46,7 @@ export function SampleTitleAI() {
     let closed = false;
     let timer: ReturnType<typeof setTimeout>;
     const check = async () => {
+      if (native || !enabled) return;
       const status = await browserTitleAvailability();
       if (closed) return;
       setAvailability(status);
@@ -48,7 +54,10 @@ export function SampleTitleAI() {
     };
     void check();
     return () => { closed = true; clearTimeout(timer); };
-  }, [controller]);
+  }, [controller, enabled, native]);
+
+  if (!enabled) return <p className="px-3 py-2 text-sm" role="status">Title AI off · Settings</p>;
+  if (native) return <p className="px-3 py-2 text-sm" role="status">On-device title AI · when supported</p>;
 
   if (availability === 'available' && !controller) {
     return <p className="px-3 py-2 text-sm" role="status">Local title AI ready</p>;
@@ -62,7 +71,7 @@ export function SampleTitleAI() {
     return <div className="px-3 py-2 text-sm">
       <p role="status">{message}</p>
       <progress aria-label="Chrome model download" max={100} value={progress ?? undefined} className="mt-1 w-full" />
-      <p>Chrome downloads the model once. You can keep using the preview while it runs.</p>
+      <p>Chrome downloads the model once. You can keep using Spacetime while it runs.</p>
       <button className="underline" onClick={stop}>Stop waiting</button>
     </div>;
   }

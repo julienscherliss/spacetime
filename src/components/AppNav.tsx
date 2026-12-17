@@ -15,7 +15,8 @@ import {
 import { useQuickAddStore } from '@/store/quickAddStore';
 import { Plus, Check } from 'lucide-react';
 import { useBillingStore } from '@/store/billingStore';
-import { SampleTitleAI } from '@/sample/SampleTitleAI';
+import { TitleAIStatus } from '@/components/TitleAIStatus';
+import { TitleReviewDialog } from '@/components/TitleReviewDialog';
 import { openLimbo } from './LimboPreview';
 import { isLimboTask } from '@/utils/taskVisibility';
 import { SpacetimeMark } from '@/components/SpacetimeMark';
@@ -74,6 +75,7 @@ export function AppNav() {
   const waitingCount = tasks.filter(isLimboTask).length;
   const isMobile = useIsMobile();
   const [moreOpen, setMoreOpen] = useState(false);
+  const [titleReviewOpen, setTitleReviewOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
 
   // Admin: check for new users
@@ -176,6 +178,9 @@ export function AppNav() {
         onClick={() => { window.dispatchEvent(new CustomEvent('toggle-settings')); setMoreOpen(false); }}
       />
       <div className="border-t border-border/40 my-1" />
+      <TitleAIStatus />
+      <OverflowItem icon={<List size={18} strokeWidth={1.5} />} label="Review upcoming titles" onClick={() => { setMoreOpen(false); setTitleReviewOpen(true); }} />
+      <div className="border-t border-border/40 my-1" />
       <OverflowItem
         icon={<LogOut size={18} strokeWidth={1.5} />}
         label="Sign out"
@@ -188,6 +193,7 @@ export function AppNav() {
   if (isMobile) {
     return (
       <>
+        <TitleReviewDialog open={titleReviewOpen} onOpenChange={setTitleReviewOpen} />
 
         {/* Overflow menu — opens upward from bottom nav */}
         <AnimatePresence>
@@ -274,6 +280,8 @@ export function AppNav() {
   }
 
   return (
+    <>
+    <TitleReviewDialog open={titleReviewOpen} onOpenChange={setTitleReviewOpen} />
     <nav className="paper-nav" aria-label="Spacetime">
       <div className="paper-brand">
         <SpacetimeMark size={30} />
@@ -346,11 +354,11 @@ export function AppNav() {
           </PopoverTrigger>
           <PopoverContent align="end" className="paper-menu w-60 p-1 max-h-[80vh] overflow-y-auto">
             {menu}
-            {import.meta.env.DEV && import.meta.env.MODE === 'sample' && <SampleTitleAI />}
           </PopoverContent>
         </Popover>
       </div>
     </nav>
+    </>
   );
 }
 

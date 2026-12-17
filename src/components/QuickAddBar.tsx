@@ -67,9 +67,7 @@ export function QuickAddBar() {
       resetIgnored();
       details.reset();
       awaitingPromptRef.current = false;
-      if (import.meta.env.DEV && import.meta.env.MODE === 'sample') {
-        void import('@/sample/browserTitleModel').then(m => m.warmBrowserTitleModel());
-      }
+      void import('@/lib/browserTitleModel').then(m => m.warmBrowserTitleModel());
       // Focus and move caret to the end after the bar mounts.
       requestAnimationFrame(() => {
         if (awaitingPromptRef.current) return;

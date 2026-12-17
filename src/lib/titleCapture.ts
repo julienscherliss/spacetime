@@ -13,7 +13,7 @@ declare global {
   interface Window { shortenTaskTitle?: (text: string) => Promise<string | undefined> }
 }
 
-async function onDevice(text: string) {
+export async function onDevice(text: string) {
   try {
     if (Capacitor.getPlatform() === 'ios') {
       ios ??= registerPlugin<NativeTitles>('TaskTitles');
@@ -22,10 +22,10 @@ async function onDevice(text: string) {
     if (Capacitor.getPlatform() === 'electron' || isElectron()) {
       return await window.shortenTaskTitle?.(text);
     }
-    if (sample) {
-      const { shortenWithBrowserModel } = await import('@/sample/browserTitleModel');
+    {
+      const { shortenWithBrowserModel } = await import('@/lib/browserTitleModel');
       const suggestion = await shortenWithBrowserModel(text);
-      console.log(`[TitleAI] model: ${JSON.stringify(text)} -> ${JSON.stringify(suggestion ?? '')}`);
+      if (sample) console.log(`[TitleAI] model: ${JSON.stringify(text)} -> ${JSON.stringify(suggestion ?? '')}`);
       return suggestion;
     }
   } catch (err) {
@@ -59,7 +59,7 @@ export async function finishTaskCapture(id: string) {
     saved.title,
     saved.description ?? '',
     onDevice,
-    sample,
+    true,
     (reason, raw) => logCapture('skipped', { surface: 'task', title: saved.title, reason, raw }),
   );
   const store = useTaskStore.getState();
@@ -84,7 +84,7 @@ export async function finishLibraryCapture(id: string) {
     saved.title,
     saved.note,
     onDevice,
-    sample,
+    true,
     (reason, raw) => logCapture('skipped', { surface: 'library', title: saved.title, reason, raw }),
   );
   const store = useLibraryStore.getState();

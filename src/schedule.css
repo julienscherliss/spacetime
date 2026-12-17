@@ -1,6 +1,6 @@
 /* Quiet, warm scheduling surface. Keep custom priority palettes outside the
    minimal theme; all dimensions below leave timeline hit-testing in minutes. */
-.app-workspace, .paper-sheet-overlay, .paper-library, .paper-pop {
+.app-workspace, .paper-sheet-overlay, .paper-library, .paper-pop, .paper-menu, .paper-menu-pop {
   --paper-rail: clamp(212px, 20vw, 340px);
   --paper-inset: clamp(22px, 3.05vw, 72px);
   --paper-font: "Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -17,7 +17,7 @@
   background: hsl(var(--background));
   color: hsl(var(--foreground));
 }
-.dark .app-workspace, .dark .paper-sheet-overlay, .dark .paper-library, .dark .paper-pop {
+.dark .app-workspace, .dark .paper-sheet-overlay, .dark .paper-library, .dark .paper-pop, .dark .paper-menu, .dark .paper-menu-pop {
   --background: 48 3% 13%;
   --foreground: 45 12% 93%;
   --muted-foreground: 40 3% 72%;
@@ -327,7 +327,7 @@
    and Week's sidebar rows extended into the full Library. Words use the paper
    sans; .paper-num keeps monospace for times and durations. Graphite marks
    selection, orange stays reserved for now, red only for real warnings. */
-.app-workspace, .paper-sheet-overlay, .paper-library, .paper-pop {
+.app-workspace, .paper-sheet-overlay, .paper-library, .paper-pop, .paper-menu, .paper-menu-pop {
   --paper-sheet: #fbfaf7;
   --paper-sheet-shadow: 0 0 0 1px rgb(25 25 23 / .03), 0 10px 36px -18px rgb(25 25 23 / .11);
   --paper-veil: color-mix(in srgb, hsl(var(--background)) 62%, transparent);
@@ -335,7 +335,7 @@
   --paper-body: 17px;
   --paper-title: 28px;
 }
-.dark .app-workspace, .dark .paper-sheet-overlay, .dark .paper-library, .dark .paper-pop {
+.dark .app-workspace, .dark .paper-sheet-overlay, .dark .paper-library, .dark .paper-pop, .dark .paper-menu, .dark .paper-menu-pop {
   --paper-sheet: #2b2b29;
   --paper-sheet-shadow: 0 0 0 1px rgb(255 255 255 / .04), 0 10px 36px -18px rgb(0 0 0 / .35);
 }
@@ -478,7 +478,7 @@
   .paper-library *, .paper-sheet * { transition: none !important; }
 }
 @media (max-width: 767px) {
-  .app-workspace, .paper-sheet-overlay, .paper-library, .paper-pop { --paper-title: 24px; --paper-body: 17px; --paper-small: 14px; }
+  .app-workspace, .paper-sheet-overlay, .paper-library, .paper-pop, .paper-menu, .paper-menu-pop { --paper-title: 24px; --paper-body: 17px; --paper-small: 14px; }
   .paper-sheet.task-editor-card { --editor-padding: 22px; }
   .paper-sheet :is(.px-8) { padding-inline: 22px; }
 }
@@ -1572,12 +1572,12 @@ button.paper-meta[data-active=true] { text-decoration: underline; text-decoratio
    alignment and whitespace carry the structure: no cards, fills or rules
    under headings. Shared by Billing, Clients, History, Insights, Archive and
    Library (all .paper-library surfaces). */
-.app-workspace, .paper-sheet-overlay, .paper-library, .paper-pop {
+.app-workspace, .paper-sheet-overlay, .paper-library, .paper-pop, .paper-menu, .paper-menu-pop {
   --type-title: 32px; --type-heading: 15px; --type-body: 19px; --type-meta: 14px; --type-money: 16px;
   --space-section: 52px; --space-heading: 14px; --row-h: 48px; --indent: 24px;
 }
 @media (max-width: 639px) {
-  .app-workspace, .paper-sheet-overlay, .paper-library, .paper-pop { --type-title: 28px; --type-body: 17px; --space-section: 44px; }
+  .app-workspace, .paper-sheet-overlay, .paper-library, .paper-pop, .paper-menu, .paper-menu-pop { --type-title: 28px; --type-body: 17px; --space-section: 44px; }
 }
 
 /* Page titles */
@@ -2237,7 +2237,7 @@ button.paper-pricing-status:not(:disabled):hover { text-decoration-color: curren
    without scaling the document or changing pointer coordinates/timeline zoom.
    Touch and Comfort mode keep their own sizes. */
 @media (min-width: 768px) {
-  html:not(.comfort) :is(.app-workspace, .paper-sheet-overlay, .paper-library, .paper-pop) {
+  html:not(.comfort) :is(.app-workspace, .paper-sheet-overlay, .paper-library, .paper-pop, .paper-menu, .paper-menu-pop) {
     --paper-rail: clamp(176px, 20vw, 272px);
     --paper-inset: clamp(18px, 3.05vw, 58px);
     --ui-nav-h: 64px;
@@ -2324,4 +2324,58 @@ button.paper-pricing-status:not(:disabled):hover { text-decoration-color: curren
   .paper-client-project-setup .paper-setup-field :is(input, select),
   .paper-client-project-setup .paper-billing-actions button,
   .paper-client-project-options button { min-height: 40px; font-size: 16px !important; }
+}
+
+/* Desktop density: popovers are portalled outside the workspace, and older
+   list/detail components used fixed pixels rather than the shared tokens. */
+.paper-title-review { font-family: var(--paper-font); color: var(--paper-ink); background: var(--paper-sheet); }
+.paper-title-review-rows { overflow: auto; min-height: 0; }
+.paper-title-review-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--paper-line); }
+.paper-title-review-row > input { margin-top: 5px; flex: none; accent-color: var(--paper-ink); }
+.paper-title-review-row > div { flex: 1; min-width: 0; }
+.paper-title-review-row span { display: block; font-size: var(--paper-small); color: var(--paper-dim); overflow-wrap: anywhere; }
+.paper-title-review-row div input { display: block; width: 100%; min-height: 32px; font-size: var(--paper-body); border: 0; border-bottom: 1px solid var(--paper-line); background: transparent; }
+.paper-title-review-actions { display: flex; align-items: center; gap: 16px; justify-content: flex-end; }
+.paper-title-review-actions button { min-height: 36px; padding: 6px 12px; font-size: var(--paper-body); }
+.paper-title-review-apply { background: var(--paper-ink); color: var(--paper-sheet); border-radius: 5px; }
+.paper-title-review-apply:disabled { opacity: .4; }
+.paper-title-review-status { font-size: var(--paper-small); color: var(--paper-dim); }
+.paper-menu { background: var(--paper-sheet); color: var(--paper-ink); font-family: var(--paper-font); }
+@media (min-width: 768px) {
+  html:not(.comfort) .paper-menu { width: 210px; font-size: var(--paper-small); }
+  html:not(.comfort) .paper-menu .paper-menu-item { min-height: 35px; font-size: 13px; padding-inline: 10px; gap: 9px; }
+  html:not(.comfort) .paper-menu .paper-menu-icon svg { width: 15px; height: 15px; }
+  html:not(.comfort) .paper-menu .paper-formats { margin: 5px 5px 8px; }
+  html:not(.comfort) .paper-menu .paper-formats button { font-size: 12px; padding: 5px 6px; }
+  html:not(.comfort) .paper-menu .text-sm { font-size: 12px; line-height: 1.4; }
+  html:not(.comfort) .paper-menu-list button { min-height: 32px; font-size: 13px; padding-block: 6px; }
+  html:not(.comfort) .paper-pop-option { min-height: 32px; font-size: 13px; gap: 8px; }
+  html:not(.comfort) :is(.paper-pop-label, .paper-pop-aside, .paper-pop-dates label) { font-size: 12px; }
+  html:not(.comfort) .paper-pop-dates input { min-height: 30px; font-size: 13px; }
+  html:not(.comfort) .paper-sheet.task-editor-card { --editor-padding: 26px; max-width: 460px; }
+  html:not(.comfort) .paper-sheet-head { padding: 11px 26px 0; gap: 12px; }
+  html:not(.comfort) .paper-sheet-body { padding: 4px 26px 18px; }
+  html:not(.comfort) .paper-sheet .paper-sheet-done { font-size: 13px; }
+  html:not(.comfort) .paper-meta { min-height: 30px; }
+  html:not(.comfort) .paper-meta-row { gap: 4px 16px; margin-bottom: 11px; }
+  html:not(.comfort) :is(.paper-meta-icon, .paper-meta-more) { min-width: 29px; }
+  html:not(.comfort) .paper-list-range { font-size: clamp(18px, 1.5vw, 23px); }
+  html:not(.comfort) .paper-list-nav button { min-height: 32px; min-width: 29px; font-size: 13px; }
+  html:not(.comfort) .paper-list-row { min-height: 34px; }
+  html:not(.comfort) .paper-list-title { font-size: 16px; }
+  html:not(.comfort) :is(.paper-list-time, .paper-list-duration, .paper-day-note) { font-size: 12px; }
+  html:not(.comfort) .paper-library .paper-list-day { font-size: 18px; }
+  html:not(.comfort) .paper-archive-title { font-size: 14px !important; }
+  html:not(.comfort) .paper-library .paper-settings-heading, html:not(.comfort) .paper-settings-heading { font-size: 14px; }
+  html:not(.comfort) .paper-tabtext { font-size: 13px; min-height: 29px; }
+  html:not(.comfort) .paper-search input { height: 37px; font-size: 14px !important; }
+  html:not(.comfort) .paper-toast-title { font-size: 13px !important; }
+  html:not(.comfort) .paper-toast-description { font-size: 12px !important; }
+  html:not(.comfort) .paper-title-review { max-width: 510px; padding: 22px; }
+  html:not(.comfort) .paper-title-review h2 { font-size: 19px; }
+}
+@media (min-width: 768px) {
+  html:not(.comfort) .paper-sheet-overlay .paper-sheet:not(.paper-menu):not(.paper-title-review) { max-width: 460px; }
+  html:not(.comfort) .paper-sheet .paper-sheet-title-input { min-height: 36px; }
+  html:not(.comfort) .paper-sheet .paper-sheet-add { min-height: 35px; }
 }

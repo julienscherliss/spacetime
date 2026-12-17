@@ -30,7 +30,7 @@ const SYSTEM_PROMPT =
   'Examples: "make some dinner for mia" -> "Dinner for Mia"; "make some cool gnomes for xmas" -> "Gnomes for Xmas"; "go golfing with all the guys" -> "Go golfing"; "do a little bit of decorating" -> "Decorating"; "send an email to dave about the video" -> "Email Dave". ' +
   'Return an empty response only if the task has multiple separate actions.';
 
-const model = () => (window as Window & { LanguageModel?: LocalModel }).LanguageModel;
+const model = () => typeof window === 'undefined' ? undefined : (window as Window & { LanguageModel?: LocalModel }).LanguageModel;
 const languages: LanguageOptions = {
   expectedInputs: [{ type: 'text', languages: ['en'] }],
   expectedOutputs: [{ type: 'text', languages: ['en'] }],
@@ -84,7 +84,7 @@ export async function browserTitleAvailability(): Promise<Availability> {
   return await model()?.availability(languages).catch(() => 'unavailable' as const) ?? 'unavailable';
 }
 
-// Called directly by the sample's explicit download button. No title is sent.
+// Called directly by the app's explicit download button. No title is sent.
 export async function prepareBrowserTitleModel(signal: AbortSignal, onProgress: (progress: number) => void) {
   const api = model();
   if (!api) throw new Error('Chrome model unavailable');

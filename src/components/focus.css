@@ -822,3 +822,30 @@ input.paper-focus-detail-title:focus {
 .paper-focus-popover-confirm:hover {
   opacity: 0.72;
 }
+
+/* Match the compact desktop calendar without CSS zoom or scaled hit targets.
+   The mobile and Comfort layouts retain the larger, touch-friendly sizes. */
+@media (min-width: 768px) {
+  html:not(.comfort) .paper-focus { --focus-column: 480px; --paper-body: 14px; --paper-small: 12px; }
+  html:not(.comfort) .paper-focus .paper-focus-main-title { font-size: clamp(21px, 1.8vw, 27px); }
+  html:not(.comfort) .paper-focus :is(.paper-focus-chooser-title,.paper-focus-today-heading,.paper-focus-detail-title) { font-size: clamp(22px, 1.9vw, 27px); }
+  html:not(.comfort) .paper-focus .paper-focus-free-digits { font-size: clamp(45px, 5.2vw, 61px); }
+  html:not(.comfort) .paper-focus :is(.paper-focus-free-until,.paper-focus-free-next,.paper-focus-detail-notes,.paper-focus-subtask-text,.paper-focus-chooser-name,.paper-focus-add-subtask) { font-size: 14px; }
+  html:not(.comfort) .paper-focus :is(.paper-focus-action-link,.paper-focus-free-cta,.paper-focus-start-btn,.paper-focus-nav-trigger,.paper-focus-worked-bar,.paper-focus-chooser-sub) { font-size: 13px; }
+  html:not(.comfort) .paper-focus :is(.paper-focus-action-link,.paper-focus-free-cta,.paper-focus-start-btn,.paper-focus-nav-trigger,.paper-focus-worked-step,.paper-focus-worked-undo) { min-height: 33px; }
+  html:not(.comfort) .paper-focus :is(.paper-focus-unit-label,.paper-focus-chooser-origin,.paper-focus-today-count,.paper-focus-today-time,.paper-focus-today-duration,.paper-focus-detail-countdown) { font-size: 11px; }
+  html:not(.comfort) .paper-focus .paper-focus-today-title { font-size: clamp(15px, 1.1vw, 17px); }
+  html:not(.comfort) .paper-focus .paper-focus-today-row { grid-template-columns: 64px minmax(0,1fr) auto; column-gap: 11px; min-height: 39px; padding-block: 10px; }
+  html:not(.comfort) .paper-focus .paper-focus-today-row.is-child { min-height: 32px; padding-block: 7px; }
+  html:not(.comfort) .paper-focus .paper-focus-today-row.is-child .paper-focus-today-title { font-size: 14px; }
+  html:not(.comfort) .paper-focus .paper-focus-chooser-row { min-height: 42px; padding-block: 8px; }
+  html:not(.comfort) .paper-focus :is(.paper-focus-meta,.paper-focus-add-subtask,.paper-panel-head,.paper-panel-back,.paper-panel-option) { min-height: 30px; }
+  html:not(.comfort) .paper-focus :is(.paper-focus-detail-nav,.paper-focus-meta-row,.paper-focus-detail-notes) { margin-bottom: 14px; }
+  html:not(.comfort) .paper-focus .paper-focus-subtasks { margin-bottom: 19px; }
+  html:not(.comfort) .paper-focus .paper-focus-worked-bar { margin-top: 32px; padding-top: 10px; }
+  html:not(.comfort) .paper-focus .paper-calendar :is([role=gridcell],td button,th) { font-size: 13px !important; }
+  html:not(.comfort) .paper-focus-popover { font-size: 13px; padding: 14px; }
+  html:not(.comfort) .paper-focus-popover-title { font-size: 16px; }
+  html:not(.comfort) .paper-focus-popover-row span:last-child { font-size: 11px; }
+  html:not(.comfort) :is(.paper-focus-popover-confirm,.paper-focus-popover-cancel) { font-size: 13px; min-height: 30px; }
+}

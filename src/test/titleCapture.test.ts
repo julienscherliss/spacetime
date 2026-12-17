@@ -4,7 +4,7 @@ import { captureTitle, suggestTitle, useTitlePreference } from '@/lib/taskTitle'
 import { editingLibraryItem, finishLibraryCapture, finishTaskCapture } from '@/lib/titleCapture';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useTaskStore, type Task } from '@/store/taskStore';
-import { prepareBrowserTitleModel, resetBrowserTitleSessionForTests, shortenWithBrowserModel } from '@/sample/browserTitleModel';
+import { prepareBrowserTitleModel, resetBrowserTitleSessionForTests, shortenWithBrowserModel } from '@/lib/browserTitleModel';
 
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {} }));
 
@@ -25,8 +25,6 @@ afterEach(() => {
 });
 
 it.each([
-  'Chat with Grant about Nookies',
-  'Finish setting up website: google profile address',
   'Add megan to Baselane:',
 ])('keeps %s as the saved title; lists show it unchanged', input => {
   expect(captureTitle(input).title).toBe(input);
@@ -55,6 +53,8 @@ it('reports Chrome model download progress and releases the setup session', asyn
 
 it.each([
   [email, 'Email Dave'],
+  ['Chat with Grant about Nookies', 'Chat with Grant'],
+  ['Finish setting up website: google profile address', 'Set up website'],
   ['Please send Zoë an email regarding the design changes', 'Email Zoë'],
   ['phone michael chen about the new website design', 'Call Michael Chen'],
   ['send a text message to Ana about the school meeting', 'Text Ana'],
@@ -191,4 +191,15 @@ it('reuses a warmed browser model session via clone() and passes an un-aborted c
   expect(clone).toHaveBeenCalledTimes(2);
   expect(cloneDestroy).toHaveBeenCalledTimes(2);
   expect(baseDestroy).not.toHaveBeenCalled();
+});
+
+it('uses Chrome on the ordinary web app and preserves original wording', async () => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('web');
+  const prompt = vi.fn(async () => 'Poem book');
+  const input = 'handwritten poem book for white elephant';
+  vi.stubGlobal('LanguageModel', { availability: async () => 'available', create: async () => ({ prompt, destroy: vi.fn() }) });
+  const id = useLibraryStore.getState().addFromSchedule({ title: input, note: notes });
+  await finishLibraryCapture(id);
+  expect(prompt).toHaveBeenCalledWith(input, expect.anything());
+  expect(useLibraryStore.getState().items[0]).toMatchObject({ title: 'Poem book', note: notes + '\n\n' + input });
 });

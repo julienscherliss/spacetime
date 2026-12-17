@@ -52,6 +52,11 @@ function ruleTitle(text: string) {
     const [, action, type, organization] = request;
     return capitalize(action) + ' ' + organization + ' ' + type.toLowerCase();
   }
+  // Explicit context after a subject can live in notes, leaving the action readable.
+  const chat = /^(chat|talk) with ([\p{L}’'-]+) (?:about|regarding|concerning) \S/iu.exec(text);
+  if (chat && !ambiguousPerson.test(chat[2])) return capitalize(chat[1]) + ' with ' + capitalize(chat[2]);
+  const setup = /^(?:(?:finish|complete) )?(?:setting up|set up) (?:the )?([\p{L}’'-]+)\s*:\s*\S/iu.exec(text);
+  if (setup) return 'Set up ' + setup[1];
   const filler = fillerPrefix.exec(text);
   if (filler) {
     const rest = filler[1].trim();
@@ -74,7 +79,7 @@ function ruleTitle(text: string) {
   return capitalize(core);
 }
 
-function withOriginal(original: string, details: string, title: string) {
+export function withOriginal(original: string, details: string, title: string) {
   return {
     title,
     details: !details || details.includes(original) ? details || original : details + '\n\n' + original,
@@ -134,7 +139,7 @@ export async function suggestTitle(
     onReject?.('format-or-length', raw);
     return;
   }
-  const source = text.toLowerCase().replace(/[,.]/g, '').split(' ');
+  const source = text.toLowerCase().replace(/[,.!:]/g, '').split(' ');
   if (words.length === 1 && words[0] === source[0]) {
     onReject?.('bare-verb', raw);
     return;
