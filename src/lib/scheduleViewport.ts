@@ -74,7 +74,10 @@ export function getTimelineMinScale(
   if (typeof window === 'undefined' || totalHours <= 0) return fallbackMin;
   const port = getTimelineScrollContainer(scrollEl);
   if (port) return Math.min(maxScale, Math.max(fallbackMin, (port.clientHeight - 16) / totalHours));
-  const bottomReserve = window.innerWidth < 640 ? 72 : 16;
+  const bottomNav = window.innerWidth < 768
+    ? document.querySelector<HTMLElement>('.paper-bottom-nav')?.getBoundingClientRect().height || 0
+    : 0;
+  const bottomReserve = window.innerWidth < 768 ? Math.max(72, bottomNav + 8) : 16;
   let gridDocTop = 0;
   if (scrollEl) {
     const rect = scrollEl.getBoundingClientRect();

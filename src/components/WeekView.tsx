@@ -279,7 +279,7 @@ export function WeekView() {
       {!isMobile && <ScheduleRail start={week[0].date} end={week[week.length-1].date}
         previous={() => setWeekOffset(o => o - 1)} next={() => setWeekOffset(o => o + 1)}
         today={goToCurrentWeek} shift={() => setDayShift(s => s === 0 ? 3 : 0)} shifted={dayShift !== 0}/>}
-      <div className="paper-grid">
+      <div className="paper-grid pt-[env(safe-area-inset-top)] md:pt-0">
       {/* Sticky header: title row + weekday headers pinned together */}
       <div data-schedule-header className="sticky top-[env(safe-area-inset-top)] sm:top-12 z-30 bg-background border-b border-border/30">
         <div className="paper-date py-3 flex items-center justify-between gap-2">

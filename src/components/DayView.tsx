@@ -350,7 +350,7 @@ export function DayView() {
       {!isMobile && <ScheduleRail start={selectedDate}
         previous={() => setSelectedDate(d => addDaysToDate(d, -1))}
         next={() => setSelectedDate(d => addDaysToDate(d, 1))} today={goToToday}/>}
-      <div className="paper-grid">
+      <div className="paper-grid pt-[env(safe-area-inset-top)] md:pt-0">
       {/* Sticky header: title + controls pinned together */}
       <div data-schedule-header className="sticky top-[env(safe-area-inset-top)] sm:top-12 z-30 bg-background border-b border-border/30">
         <div className="paper-date py-3 flex items-center justify-between gap-2">

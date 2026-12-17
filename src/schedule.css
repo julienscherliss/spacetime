@@ -27,6 +27,21 @@
   --paper-dim: #bcbcb7;
   --paper-now: #ff744b;
 }
+/* Match the native status-bar / home-indicator masks on body to the warm workspace surface. */
+html:has(.app-workspace),
+body:has(.app-workspace),
+.capacitor-native body:has(.app-workspace)::before,
+.capacitor-native body:has(.app-workspace)::after {
+  --background: 40 10% 90%;
+  background: hsl(40 10% 90%);
+}
+.dark html:has(.app-workspace),
+.dark body:has(.app-workspace),
+.dark.capacitor-native body:has(.app-workspace)::before,
+.dark.capacitor-native body:has(.app-workspace)::after {
+  --background: 48 3% 13%;
+  background: hsl(48 3% 13%);
+}
 .paper-nav, .paper-schedule, .rail-options, .paper-menu button {
   font-family: var(--paper-font, "Helvetica Neue", Helvetica, Arial, sans-serif);
   font-weight: 400;

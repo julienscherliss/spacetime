@@ -153,10 +153,12 @@ export function useTimeScale(view: 'day' | 'week', getMinScale?: () => number, e
   useEffect(() => {
     const handleResize = () => syncBoundsAndClamp();
     window.addEventListener('resize', handleResize);
-    // All-day rows may arrive asynchronously or expand without a window resize.
+    // All-day rows or mobile headers may expand asynchronously without a window resize.
     const port = timelineRef?.current?.closest('.paper-timeline-scroll');
-    const observer = port && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
+    const header = document.querySelector<HTMLElement>('[data-schedule-header]');
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
     if (port && observer) observer.observe(port);
+    if (!port && header && observer) observer.observe(header);
     return () => { window.removeEventListener('resize', handleResize); observer?.disconnect(); };
   }, [syncBoundsAndClamp, timelineRef]);
 
