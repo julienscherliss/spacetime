@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useLibraryStore, CategoryDef } from '@/store/libraryStore';
 import { useRecentTags, useTagTree } from '@/components/tagTree';
 import { NewProjectForm } from '@/components/NewProjectForm';
+import { slashTagSpans } from '@/lib/tagShortcut';
 
 /*
  * Tag suggestions while typing a title. Shared by Quick Entry, Library, the
@@ -17,6 +18,7 @@ import { NewProjectForm } from '@/components/NewProjectForm';
  *   #        recent tags          ↑ ↓     move
  *   type     search everything    Tab     choose, keep typing
  *   space    keep searching       Escape  leave the text as typed
+ *   two spaces end a // tag; Tab chooses a suggestion
  *   another #  replaces the tag   @date   can follow the tag
  *
  * Enter: an exact name is assigned and the task saved; a partial match is
@@ -43,12 +45,16 @@ type Row =
 
 /** The # (or //) being typed at the end of a title, if any. */
 export function trailingTagQuery(text: string) {
-  // An @ after the tag hands over to the date suggestions.
-  const m = text.match(/(^|\s)(#|\/\/)([^#@]*)$/);
+  const shortcuts = slashTagSpans(text);
+  const slash = shortcuts[shortcuts.length - 1];
+  if (slash?.open) {
+    return { key: text.slice(0, slash.start + 2), query: slash.query, title: text.slice(0, slash.start).trim() };
+  }
+  // Keep # behavior; an @ hands over to date suggestions.
+  const m = text.match(/(^|\s)(#)([^#@]*)$/);
   if (!m) return null;
-  // // is the older single-word shortcut.
-  if (m[2] === '//' && /\s/.test(m[3])) return null;
   const start = (m.index ?? 0) + m[1].length;
+  if (slash && slash.start > start) return null;
   return { key: text.slice(0, start + m[2].length), query: m[3], title: text.slice(0, start).trim() };
 }
 

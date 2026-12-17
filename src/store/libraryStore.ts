@@ -165,13 +165,13 @@ interface LibraryState {
   addCategory: (name: string, customValue?: string) => void;
   removeCategory: (value: string) => void;
   renameCategory: (value: string, newLabel: string) => void;
+  renameCategoryLabel: (value: string, newLabel: string) => boolean;
   reorderCategory: (value: string, direction: 'left' | 'right') => void;
   moveCategory: (fromValue: string, toValue: string) => void;
   reparentTag: (tagValue: string, newParent: string | null) => void;
   setCategoryIcon: (value: string, icon: string | null) => void;
   archiveCategory: (value: string) => void;
   unarchiveCategory: (value: string) => void;
-  repairCategoryDrift: () => void;
 }
 
 const generateId = () => crypto.randomUUID();
@@ -439,6 +439,30 @@ export const useLibraryStore = create<LibraryState>()(
         });
       },
 
+      // Project names are display labels, not billing/task identifiers.
+      renameCategoryLabel: (value, newLabel) => {
+        const trimmed = newLabel.trim();
+        const { categories } = get();
+        const cat = categories.find(c => c.value === value);
+        if (!cat || !trimmed || trimmed.includes('/')) return false;
+        const depth = value.split('/').length - 1;
+        const parent = value.split('/').slice(0, -1).join('/');
+        if (categories.some(c => c.value !== value
+          && c.value.split('/').slice(0, -1).join('/') === parent
+          && c.label.split(' / ').pop()?.trim().toLowerCase() === trimmed.toLowerCase())) return false;
+        set(s => ({
+          categories: s.categories.map(c => {
+            if (c.value !== value && !c.value.startsWith(value + '/')) return c;
+            const parts = c.label.split(' / ');
+            // Legacy leaf-only labels need no parent prefix rewritten.
+            if (c.value === value) parts[parts.length - 1] = trimmed;
+            else if (parts.length === c.value.split('/').length) parts[depth] = trimmed;
+            return { ...c, label: parts.join(' / ') };
+          }).sort((a, b) => a.label.localeCompare(b.label)),
+        }));
+        return true;
+      },
+
       renameCategory: (value, newLabel) => {
         set((s) => {
           const trimmed = newLabel.trim();
@@ -642,33 +666,6 @@ export const useLibraryStore = create<LibraryState>()(
         }));
       },
 
-      // ── Integrity sweep ──────────────────────────────────────────
-      // Detects categories where the leaf slug (in `value`) doesn't match
-      // the slugified leaf segment of `label`, and rewrites the value (with
-      // cascade to subtags + tasks). This self-heals any drift caused by
-      // legacy renames or external data edits.
-      repairCategoryDrift: () => {
-        const cats = get().categories;
-        // Sort by depth ascending so parents get fixed before children.
-        const sorted = [...cats].sort(
-          (a, b) => a.value.split('/').length - b.value.split('/').length
-        );
-        for (const cat of sorted) {
-          const leafLabel = (cat.label.split(' / ').pop() || '').trim();
-          if (!leafLabel) continue;
-          const expected = normalizeCategoryValue(leafLabel);
-          if (!expected) continue;
-          const actualLeaf = cat.value.split('/').pop() || '';
-          if (actualLeaf === expected) continue;
-          // Skip if a target with that slug already exists at this level.
-          const segments = cat.value.split('/');
-          segments[segments.length - 1] = expected;
-          const targetValue = segments.join('/');
-          if (get().categories.some(c => c.value === targetValue)) continue;
-          // Reuse renameCategory for the cascade — pass current leaf label.
-          get().renameCategory(cat.value, leafLabel);
-        }
-      },
     }),
     {
       name: 'do-library-store', storage: createJSONStorage(() => accountCacheStorage),

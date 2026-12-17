@@ -394,11 +394,14 @@ function ProjectMenu({ project, name, client, actions, onMessage, archived, unas
 }) {
   const upsert = useBillingStore(s => s.upsertSettings);
   const archive = useLibraryStore(s => s.archiveCategory);
+  const rename = useLibraryStore(s => s.renameCategoryLabel);
   const restore = useLibraryStore(s => s.unarchiveCategory);
   const hasTag = useLibraryStore(s => s.categories.some(c => c.value === project.tagValue));
   const clients = useClientStore(s => s.clients);
   const [open, setOpen] = useState(false);
-  const [step, setStep] = useState<'menu' | 'client' | 'none' | 'archive'>('menu');
+  const [step, setStep] = useState<'menu' | 'client' | 'none' | 'archive' | 'rename'>('menu');
+  const [newName, setNewName] = useState('');
+  const [renameError, setRenameError] = useState('');
   return (
     <Popover open={open} onOpenChange={o => { setOpen(o); if (!o) setStep('menu'); }}>
       <PopoverTrigger asChild>
@@ -411,11 +414,25 @@ function ProjectMenu({ project, name, client, actions, onMessage, archived, unas
               <button key={a.label} type="button" className="paper-pop-option" onClick={() => { setOpen(false); a.run(); }}>{a.label}</button>
             ))}
             {actions.length > 0 && <div className="paper-pop-divider" role="separator" />}
+            {hasTag && <button type="button" className="paper-pop-option" onClick={() => { setNewName(name); setRenameError(''); setStep('rename'); }}>Rename project…</button>}
             {!unassigned && <button type="button" className="paper-pop-option" onClick={() => setStep('client')}>Change client…</button>}
             {hasTag && (archived ? <button type="button" className="paper-pop-option" onClick={() => { restore(project.tagValue); setOpen(false); }}>Restore tag</button> : <button type="button" className="paper-pop-option" onClick={() => setStep('archive')}>Archive tag…</button>)}
             <button type="button" className="paper-pop-option" onClick={() => setStep('none')}>Make non-billable…</button>
           </>
         )}
+        {step === 'rename' && <form className="paper-pop-confirm paper-project-rename" onSubmit={e => {
+          e.preventDefault();
+          if (!rename(project.tagValue, newName)) {
+            setRenameError('Choose a unique project name without a slash.');
+            return;
+          }
+          setOpen(false); setStep('menu'); onMessage(`Project renamed to ${newName.trim()}.`);
+        }}>
+          <label className="paper-pop-label" htmlFor="billing-project-name">Project name</label>
+          <input id="billing-project-name" autoFocus value={newName} onFocus={e => e.currentTarget.select()} onChange={e => { setNewName(e.target.value); setRenameError(''); }} />
+          {renameError && <p role="alert" className="paper-billing-alert">{renameError}</p>}
+          <div className="paper-billing-actions"><button type="submit" className="is-primary" disabled={!newName.trim()}>Save</button><button type="button" onClick={() => setStep('menu')}>Cancel</button></div>
+        </form>}
         {step === 'client' && (
           <>
             <p className="paper-pop-label">Bill {name} to</p>

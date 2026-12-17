@@ -315,3 +315,16 @@ it('shows early-user plain-English starter and discard whisper in Quick Add and 
   fireEvent.click(screen.getByRole('button', { name: 'Discard Due tomorrow' }));
   expect(screen.queryByText('Tap any chip to keep those words in the title')).not.toBeInTheDocument();
 });
+
+it.each(['quick', 'sidebar', 'fullscreen'] as const)('keeps multi-word slash tag suggestions open and saves the final tag in %s', async (surface) => {
+  useLibraryStore.setState({ categories: [...tags, { value: 'winter-campaign', label: 'Winter Campaign' }] });
+  if (surface === 'fullscreen') useTaskStore.setState({ viewMode: 'focus' });
+  render(surface === 'quick' ? <QuickAddBar /> : <LibraryPanel />);
+  const title = screen.getByRole('textbox', { name: 'Add to library' });
+  fireEvent.change(title, { target: { value: 'Scout //Winter ' } });
+  expect(document.querySelector('[data-tag-autocomplete]')).toHaveTextContent('Winter Campaign');
+  fireEvent.change(title, { target: { value: 'Scout //Winter Campaign  tomorrow for 15m' } });
+  expect(document.querySelector('[data-tag-autocomplete]')).toBeNull();
+  await act(async () => { fireEvent.keyDown(title, { key: 'Enter' }); });
+  expect(useLibraryStore.getState().items[0]).toMatchObject({ title: 'Scout', category: 'winter-campaign', defaultDuration: 15 });
+});

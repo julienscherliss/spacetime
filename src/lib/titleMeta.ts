@@ -1,4 +1,5 @@
 import { splitTrailingTag, type TagDef } from '@/lib/billing/workTree';
+import { slashTagSpans } from '@/lib/tagShortcut';
 
 /*
  * Natural-language and shortcut parsing for task titles:
@@ -589,13 +590,13 @@ function findTagCandidate(
   ignored: ReadonlySet<string>,
   allowPlainTags: boolean,
 ): ParsedMetaSpan | null {
-  // 1. Explicit #tag or //tag anywhere in the title (multi-word allowed up to next #/@ or cue or end)
+  // 1. Explicit #tag (// tags are parsed first as a complete name).
   const explicitRe = /(?:^|\s)((?:#|\/\/)([^#@]+?))(?=\s+(?:#|\/\/|@|(?:for|takes|taking|by|on|due|before|at|in)\b)|$)/gi;
   let m: RegExpExecArray | null;
   // Also fallback: try strict greedy match right after # or // to match existing tags cleanly
   const tagsByLength = [...live].sort((a, b) => lastPart(b.label).length - lastPart(a.label).length);
   const hashPositions: Array<{ start: number; prefixLen: number }> = [];
-  const markerRe = /(?:^|\s)(#|\/\/)/g;
+  const markerRe = /(?:^|\s)(#)/g;
   while ((m = markerRe.exec(text)) !== null) {
     const lead = m[0].length - m[1].length;
     hashPositions.push({ start: m.index + lead, prefixLen: m[1].length });
@@ -739,6 +740,18 @@ export function parseTitleMeta(text: string, tags: TagDef[], options: ParseTitle
   const counts = new Map<string, number>();
   const spans: ParsedMetaSpan[] = [];
 
+  // Reserve the entire explicit // name before date and duration parsing.
+  // A tag such as "Next Week" must not silently become a due date.
+  for (const shortcut of slashTagSpans(text)) {
+    occupied.push([shortcut.start, shortcut.end]);
+    const hit = resolveTagHit(shortcut.query, live);
+    if (!hit || spans.some(s => s.kind === 'tag')) continue;
+    const end = shortcut.start + 2 + shortcut.query.trimEnd().length;
+    const raw = text.slice(shortcut.start, end);
+    const id = makeSpanId('tag', raw, counts);
+    if (!ignored.has(id)) spans.push({ id, kind: 'tag', start: shortcut.start, end, raw, label: lastPart(hit.label), value: hit.value });
+  }
+
   // Match time ranges first ("from 3 to 5pm") so they set both start time and duration
   // cleanly without leaving "from 3 to" orphaned or falling back to "5pm".
   const rangeSpan = allowTime ? findTimeRangeCandidate(text, occupied, counts, ignored, blockedTime) : null;
@@ -767,7 +780,7 @@ export function parseTitleMeta(text: string, tags: TagDef[], options: ParseTitle
       spans.push(tm);
     }
   }
-  const tag = findTagCandidate(text, live, occupied, counts, ignored, allowPlainTags);
+  const tag = spans.some(s => s.kind === 'tag') ? null : findTagCandidate(text, live, occupied, counts, ignored, allowPlainTags);
   if (tag) {
     occupied.push([tag.start, tag.end]);
     spans.push(tag);

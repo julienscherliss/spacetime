@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseQuickDate, parseTitleMeta, splitTitleMeta } from '@/lib/titleMeta';
+import { trailingTagQuery } from '@/components/TagAutocomplete';
 
 const tags = [
   { value: 'coast', label: 'Coast' },
@@ -114,5 +115,30 @@ describe('plain-English dates, times, durations, and tags', () => {
       title: 'Work in the barn from 3 to 5pm',
       spans: [],
     });
+  });
+});
+
+describe('multi-word slash tags', () => {
+  const multi = [...tags, { value: 'next-week', label: 'Next Week' }];
+  it('keeps searching through single spaces, even for a new name', () => {
+    expect(trailingTagQuery('Scout //Winter ')).toMatchObject({ query: 'Winter ', title: 'Scout' });
+    expect(trailingTagQuery('Scout //New Project Name')).toMatchObject({ query: 'New Project Name', title: 'Scout' });
+    expect(trailingTagQuery('Scout //Winter Campaign  ')).toBeNull();
+    expect(trailingTagQuery('Scout //Winter Campaign  tomorrow')).toBeNull();
+    expect(trailingTagQuery('Scout https://example.com')).toBeNull();
+    expect(trailingTagQuery('Scout #Winter Campaign')).toMatchObject({ query: 'Winter Campaign' });
+  });
+  it('assigns an entire known name and parses metadata after two spaces', () => {
+    expect(parseTitleMeta('Scout //Winter Campaign  tomorrow for 15m', multi, { now })).toMatchObject({
+      title: 'Scout', category: 'winter-campaign', dueDate: '2026-12-17', duration: 15,
+    });
+    expect(parseTitleMeta('Scout //Next Week', multi, { now })).toMatchObject({ title: 'Scout', category: 'next-week' });
+    expect(parseTitleMeta('Scout //Next Week', multi, { now }).dueDate).toBeUndefined();
+    expect(parseTitleMeta('Scout //Coast @tomorrow', multi, { now })).toMatchObject({ title: 'Scout', category: 'coast', dueDate: '2026-12-17' });
+    expect(splitTitleMeta('Scout //Winter Campaign  @tomorrow', multi, now)).toEqual({ title: 'Scout', category: 'winter-campaign', dueDate: '2026-12-17' });
+  });
+  it('does not infer a partial tag or consume date words inside an unknown name', () => {
+    expect(parseTitleMeta('Scout //Coast Project Tomorrow', multi, { now })).toEqual({ title: 'Scout //Coast Project Tomorrow', spans: [] });
+    expect(parseTitleMeta('Scout //Unknown Tomorrow  for 15m', multi, { now })).toMatchObject({ title: 'Scout //Unknown Tomorrow', duration: 15 });
   });
 });

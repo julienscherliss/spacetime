@@ -2495,3 +2495,8 @@ button.paper-pricing-status:not(:disabled):hover { text-decoration-color: curren
   html:not(.comfort) .paper-library:not(.paper-billing) .paper-tag-pill { min-height: 29px; font-size: 12px; }
   html:not(.comfort) .paper-library:not(.paper-billing) .paper-sheet-title-input { font-size: 21px !important; }
 }
+
+/* Same compact field rhythm as billing's client assignment popover. */
+.paper-project-rename .paper-pop-label { display: block; padding: 0 0 4px; }
+.paper-project-rename input { width: 100%; min-height: 34px; padding: 5px 0; background: transparent; border-bottom: 1px solid var(--paper-line); font: 400 var(--paper-body, 14px) var(--paper-font); }
+.paper-project-rename .paper-billing-actions { margin-top: 12px; }

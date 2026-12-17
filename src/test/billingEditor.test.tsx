@@ -6,7 +6,7 @@ import { useLibraryStore } from '@/store/libraryStore';
 import { useBillingStore, type Invoice } from '@/store/billingStore';
 import { useClientStore } from '@/store/clientStore';
 import { useInvoiceStyleStore, DEFAULT_STYLE } from '@/store/invoiceStyleStore';
-import { ClientsPage } from '@/components/billing/ClientsPage';
+import { ClientsPage, ClientDetail } from '@/components/billing/ClientsPage';
 import { InvoiceSheet } from '@/components/billing/InvoiceSheet';
 import {
   checkPayment, createMemoryRepository, dueDateFor, dueText, readRange, setBillingRepository, standing,
@@ -199,4 +199,21 @@ it('lists inactive clients in a closed disclosure and moves them back after a pr
     ...s.settings[0], id: 'new-project', tagValue: 'new-project', clientId: past.id, clientName: past.name, createdAt: '2026-12-15',
   }] })));
   expect(screen.getByText('Old client').closest('details')).toBeNull();
+});
+
+it('renames a project from its menu without changing task or billing keys', () => {
+  const originalTasks = useTaskStore.getState().tasks;
+  const originalSettings = useBillingStore.getState().settings;
+  const originalInvoices = useBillingStore.getState().invoices;
+  render(<ClientDetail clientId={ALDER_ID} onHistory={vi.fn()} onOpenInvoice={vi.fn()} onUnbilled={vi.fn()} onCreateInvoice={vi.fn()} onMessage={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'More for Coast' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Rename project…' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Project name' }), { target: { value: 'Coast Film' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(screen.getByRole('button', { name: 'More for Coast Film' })).toBeInTheDocument();
+  expect(useLibraryStore.getState().categories.find(c => c.value === 'coast')?.label).toBe('Coast Film');
+  expect(useLibraryStore.getState().categories.find(c => c.value === 'coast/prep')?.label).toBe('Coast Film / Preproduction');
+  expect(useTaskStore.getState().tasks).toBe(originalTasks);
+  expect(useBillingStore.getState().settings).toBe(originalSettings);
+  expect(useBillingStore.getState().invoices).toBe(originalInvoices);
 });

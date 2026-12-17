@@ -14,6 +14,7 @@
  *     Administration
  */
 import { attribute, type ProjectSettings } from './work';
+import { slashTagSpans } from '@/lib/tagShortcut';
 
 export interface TagDef { value: string; label: string; archived?: boolean }
 export interface ClientDef { id: string; name: string; archived?: boolean }
@@ -109,8 +110,16 @@ export const DECIDE_LATER: Partial<ProjectSettings> = { billable: true, parentOn
  * stays in the title as typed, so nothing is silently dropped.
  */
 export function splitTrailingTag(text: string, tags: TagDef[]): { title: string; category?: string } {
-  // A tag runs to the end of the title, or to an @date typed after it.
-  const m = text.match(/(^|\s)(#|\/\/)([^#@]*)$/);
+  // // permits multi-word names and ends at a double space or explicit shortcut.
+  const shortcuts = slashTagSpans(text);
+  const slash = shortcuts[shortcuts.length - 1];
+  if (slash) {
+    const q = slash.query.trim().toLowerCase();
+    const hit = q && tags.filter(t => !t.archived).find(t =>
+      t.label.trim().toLowerCase() === q || lastPart(t.label).toLowerCase() === q || t.value.toLowerCase() === q);
+    if (hit) return { title: (text.slice(0, slash.start) + ' ' + text.slice(slash.end)).trim().replace(/\s+/g, ' '), category: hit.value };
+  }
+  const m = text.match(/(^|\s)(#)([^#@]*)$/);
   if (!m) return { title: text.trim() };
   const q = m[3].trim().toLowerCase();
   const live = tags.filter(t => !t.archived);
