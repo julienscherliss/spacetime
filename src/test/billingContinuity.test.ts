@@ -373,21 +373,67 @@ describe('legacy flat fees: straightforward conversion', () => {
     expect(p('studio').amountMinor).toBe(20_000);
   });
 
-  it('asks before treating unrelated charges with the same price as invoiced', () => {
-    const invoice = storedInvoice('i1', 'INV-1', day, [flatLine('l1', 500, 'studio', 'Editing')]);
-    const { result, project: p } = run([], studio([{ id: 'new', description: 'Equipment', amount: 500, quantity: 1 }]), [invoice]);
-    expect(result.fees[0].status).toBe('question');
-    expect(p('studio')).toMatchObject({ amountMinor: 0, heldFeeMinor: 50_000 });
-    const stale = run([], studio([{ id: 'new', description: 'Equipment', amount: 500, quantity: 1 }]), [invoice], { answers: [{questionId: 'fee:l1', choice: 'deleted-charge'}] });
-    expect(stale.result.fees[0].status).toBe('question');
+  it('uses the project tag and exact total for a renamed undated fee, without asking', () => {
+    const invoice = storedInvoice('i1', 'INV-1', day, [flatLine('l1', 500, 'studio', 'Shoot')]);
+    const { result, project: p } = run([], studio([{ id: 'old', description: 'DP + equipment', amount: 500, quantity: 1 }]), [invoice]);
+    expect(result.questions).toEqual([]);
+    expect(result.fees[0]).toMatchObject({ status: 'matched', chargeId: 'old' });
+    expect(p('studio')).toMatchObject({ amountMinor: 0, heldFeeMinor: 0 });
   });
 
-  it('holds multiple uncertain quantities without a combinatorial search', () => {
+  it('reconciles a paid combined fee against its separately configured legacy charges', () => {
+    const items = [
+      { id: 'dp', description: 'Studio | DP', amount: 1000, quantity: 1 },
+      { id: 'gear', description: 'Studio| Gear Rental', amount: 200, quantity: 1 },
+      { id: 'new', description: 'Later work', amount: 500, quantity: 1, readyAt: '2026-06-01' },
+      { id: 'future', description: 'Upcoming', amount: 300, quantity: 1, readyAt: null },
+    ];
+    const invoice = storedInvoice('i1', 'INV-1', day, [flatLine('l1', 1200, 'studio', 'DP + Gear')], { status: 'paid' });
+    const { project: p, result } = run([], studio(items), [invoice]);
+    expect(result.questions).toEqual([]);
+    expect(result.chargeBilled.get('dp')).toBe(1);
+    expect(result.chargeBilled.get('gear')).toBe(1);
+    expect(p('studio')).toMatchObject({ amountMinor: 50_000, waitingMinor: 30_000, heldFeeMinor: 0 });
+    expect(p('studio').charges.filter(c => ['dp', 'gear'].includes(c.id)).every(c => c.remaining === 0)).toBe(true);
+  });
+
+  it('automatically covers a full set of repeated legacy charges without guessing a line assignment', () => {
     const items = Array.from({length: 14}, (_, i) => ({ id: `c${i}`, description: 'Deposit', amount: 500, quantity: 1 }));
     const lines = Array.from({length: 14}, (_, i) => flatLine(`l${i}`, 500, 'studio', 'Deposit'));
     const { result, project: p } = run([], studio(items), [storedInvoice('i1', 'INV-1', day, lines)]);
-    expect(result.questions).toHaveLength(14);
-    expect(p('studio')).toMatchObject({ amountMinor: 0, heldFeeMinor: 700_000 });
+    expect(result.questions).toHaveLength(0);
+    expect(result.chargeBilled.size).toBe(14);
+    expect(p('studio')).toMatchObject({ amountMinor: 0, heldFeeMinor: 0 });
+  });
+
+  it('matches the only remaining old fee with the same price even when other legacy charges remain', () => {
+    const invoice = storedInvoice('i1', 'INV-1', day, [flatLine('l1', 500, 'studio', 'Shoot')]);
+    const { result, project: p } = run([], studio([
+      { id: 'dp', description: 'Production', amount: 500, quantity: 1 },
+      { id: 'new', description: 'Delivery', amount: 800, quantity: 1 },
+    ]), [invoice]);
+    expect(result.questions).toEqual([]);
+    expect(result.fees[0]).toMatchObject({ status: 'matched', chargeId: 'dp' });
+    expect(p('studio').amountMinor).toBe(80_000);
+  });
+
+  it('still asks for a dated charge with a different description and the same price', () => {
+    const invoice = storedInvoice('i1', 'INV-1', day, [flatLine('l1', 500, 'studio', 'Editing')]);
+    const { result, project: p } = run([], studio([{ id: 'new', description: 'Equipment', amount: 500, quantity: 1, readyAt: '2026-03-02' }]), [invoice]);
+    expect(result.fees[0].status).toBe('question');
+    expect(p('studio')).toMatchObject({ amountMinor: 0, heldFeeMinor: 50_000 });
+  });
+
+  it('does not match a combined legacy total across currencies or clients', () => {
+    const items = [
+      { id: 'dp', description: 'DP', amount: 1000 },
+      { id: 'gear', description: 'Gear', amount: 200 },
+    ];
+    for (const identity of [{ currency: 'EUR' }, { clientId: 'other', clientName: 'Other' }]) {
+      const invoice = storedInvoice('i1', 'INV-1', day, [flatLine('l1', 1200, 'studio', 'DP + Gear')], identity);
+      const { result } = run([], studio(items), [invoice]);
+      expect(result.chargeBilled.size).toBe(0);
+    }
   });
 
   it('holds two uncertain units of one repriced charge, not just one', () => {

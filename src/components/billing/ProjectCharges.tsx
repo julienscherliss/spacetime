@@ -302,9 +302,11 @@ export function ProjectCharges({ project, client, name, open, onToggle, onOpen, 
       if ('error' in p) { setError(`${what}: ${p.error}`); return; }
       // Readiness comes from what is saved now (it may have changed since this draft began).
       const stored = x.id ? project.flatItems.find(it => idOf(it) === x.id) : undefined;
-      const readyAt = stored ? ('readyAt' in stored ? stored.readyAt ?? null : today) : null;
+      // Stay undated when preserving a pre-redesign fixed fee. A deliberate
+      // move to mixed hourly billing must mark the charge as explicitly configured.
+      const readyAt = stored ? stored.readyAt ?? (stored.readyAt === null ? null : Number(own.rate) > 0 ? today : undefined) : null;
       // The unit is a label: kept as written, or left off. It never changes the amount.
-      items.push({ ...(x.id && !x.id.includes(':charge:') ? { id: x.id } : {}), description: x.description.trim(), amount: fromMinor(p.minor, c), quantity: qty, ...(unit.unit ? { unit: unit.unit } : {}), readyAt });
+      items.push({ ...(x.id && !x.id.includes(':charge:') ? { id: x.id } : {}), description: x.description.trim(), amount: fromMinor(p.minor, c), quantity: qty, ...(unit.unit ? { unit: unit.unit } : {}), ...(readyAt !== undefined ? { readyAt } : {}) });
     }
     const rates: { row: WorkDraft; minor: number | null }[] = [];
     for (const w of draft.work) {

@@ -15,6 +15,8 @@
  *
  *   Completed 40h · Previously invoiced 32h · Available 8h
  *
+ * The original project tag, currency and exact recorded fee totals establish
+ * legacy coverage even if descriptions were edited or charges were combined.
  * A question is asked only when its answer changes what can be invoiced: two
  * fees that could be the same earlier line, or a remaining balance that rests
  * on estimated durations. Excess earlier hours are explained, never deducted
@@ -385,6 +387,70 @@ export function analyzeContinuity(input: ContinuityInput): ContinuityResult {
     if (described.length !== 1 || late.length || repriced.length) continue;
     const chosen = described[0];
     const qty = quantity(chosen);
+    left.set(chosen.id, Math.max(0, (left.get(chosen.id) ?? 0) - qty));
+    preResolved.set(line.id, { chargeId: chosen.id, qty, status: 'matched' });
+  }
+  // Older invoices allowed users to replace generated descriptions and to
+  // combine multiple charges into a single fee. For the exact same stored
+  // project and compatible client/currency, reconcile the remaining legacy
+  // amount against the entire set of still-unmatched legacy charges. We do
+  // not guess individual assignments for a combined invoice or run a subset
+  // search. Explicitly new/upcoming charges are never included here.
+  const remainingByProject = new Map<string, Line[]>();
+  const exactLegacyScope = (entry: Line) =>
+    entry.line.tagValue === entry.project.tagValue &&
+    (entry.identity === 'same' || entry.identity === 'plausible') &&
+    entry.line.amountMinor > 0;
+  for (const entry of flat) {
+    if (preResolved.has(entry.line.id) || !exactLegacyScope(entry)) continue;
+    const key = entry.project.tagValue;
+    remainingByProject.set(key, [...(remainingByProject.get(key) ?? []), entry]);
+  }
+  for (const entries of remainingByProject.values()) {
+    const project = entries[0].project;
+    const latestDay = entries.reduce((latest, e) => e.inv.issueDay > latest ? e.inv.issueDay : latest, '');
+    const openCharges = chargeList(project).filter(c => (left.get(c.id) ?? 0) > 0 && c.unitMinor > 0);
+    const legacyCharges = openCharges.filter(c => c.readyAt === undefined);
+    if (!legacyCharges.length) continue;
+    // A dated charge that could already have been invoiced, or a competing
+    // unresolved invoice from a different owner, is real ambiguity.
+    if (openCharges.some(c => c.readyAt && c.readyAt.slice(0, 10) <= latestDay)) continue;
+    if (flat.some(e => e.project.tagValue === project.tagValue &&
+      !preResolved.has(e.line.id) && !exactLegacyScope(e))) continue;
+    const recorded = entries.reduce((sum, e) => sum + e.line.amountMinor, 0);
+    const configured = legacyCharges.reduce((sum, c) => sum + quantityAmount(c.unitMinor, left.get(c.id) ?? 0), 0);
+    if (recorded !== configured) continue;
+    if (legacyCharges.length === 1 && entries.length === 1) {
+      const c = legacyCharges[0];
+      preResolved.set(entries[0].line.id, { chargeId: c.id, qty: left.get(c.id) ?? 0, status: 'matched' });
+      left.set(c.id, 0);
+      continue;
+    }
+    for (const c of legacyCharges) {
+      const qty = left.get(c.id) ?? 0;
+      chargeBilled.set(c.id, (chargeBilled.get(c.id) ?? 0) + qty);
+      left.set(c.id, 0);
+    }
+    // The balance is proven in aggregate; don't pretend to know which line
+    // paid for which charge. Original invoice lines remain untouched.
+    for (const { line, inv } of entries) {
+      preResolved.set(line.id, { chargeId: null, qty: line.quantity ?? 1, status: 'matched' });
+      notes.push({ kind: 'fee-total-matched', invoiceId: inv.id, lineId: line.id, detail: project.tagValue });
+    }
+  }
+  // If an old line has exactly one remaining legacy candidate at the recorded
+  // price, its description is not needed to identify it. Preserve genuine
+  // ambiguity about repriced, dated, differently-owned, or competing charges.
+  for (const entry of flat) {
+    const { line, inv, project } = entry;
+    if (preResolved.has(line.id) || !exactLegacyScope(entry)) continue;
+    const { candidates, late, repriced, quantity } = feeCandidates(line, inv, project, line.quantity ?? 1);
+    if (candidates.length !== 1 || late.length || repriced.length || candidates[0].readyAt !== undefined) continue;
+    const chosen = candidates[0];
+    const qty = quantity(chosen);
+    if (flat.some(e => e !== entry && e.project.tagValue === project.tagValue &&
+      !preResolved.has(e.line.id) && e.identity !== 'currency' && e.identity !== 'client-and-currency' &&
+      feeCandidates(e.line, e.inv, project, e.line.quantity ?? 1).candidates.some(c => c.id === chosen.id))) continue;
     left.set(chosen.id, Math.max(0, (left.get(chosen.id) ?? 0) - qty));
     preResolved.set(line.id, { chargeId: chosen.id, qty, status: 'matched' });
   }
