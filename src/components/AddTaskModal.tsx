@@ -1,3 +1,6 @@
+import { taskTitleFields, finishTaskCapture } from '@/lib/titleCapture';
+import { useNaturalTitleMeta } from '@/hooks/useNaturalTitleMeta';
+import { NaturalMetaChips } from '@/components/NaturalMetaChips';
 import { useState, useRef } from 'react';
 import { incrementEntryCount } from '@/hooks/useEntryHint';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -43,6 +46,7 @@ export function AddTaskModal() {
   const [newCatInline, setNewCatInline] = useState('');
   const [confirmClose, setConfirmClose] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const { parsed, dismissSpan, resetIgnored, reparse } = useNaturalTitleMeta(title, categories);
 
   const hasUnsavedChanges = () =>
     title.trim().length > 0 || category !== '' || icon !== null || priority !== 0;
@@ -54,6 +58,7 @@ export function AddTaskModal() {
     setPriority(0);
     setCategory('');
     setIcon(null);
+    resetIgnored();
     setConfirmClose(false);
     setOpen(false);
   };
@@ -67,18 +72,20 @@ export function AddTaskModal() {
   };
 
   const handleSubmit = () => {
-    const cleanTitle = title.replace(/#\S*$/, '').replace(/@\S*$/, '').replace(/\/\/\S*$/, '').trim();
+    const split = reparse(title.replace(/@\S*$/, '').trim());
+    const cleanTitle = split.title;
     if (!cleanTitle) return;
-    addTask({
-      title: cleanTitle,
-      date,
-      time,
-      duration,
+    const id = addTask({
+      ...taskTitleFields(cleanTitle),
+      date: split.dueDate ?? date,
+      time: split.time ?? time,
+      duration: split.duration ?? duration,
       priority,
       type: 'one-time',
-      category: category || undefined,
+      category: category || split.category || undefined,
       icon: icon || undefined,
     });
+    void finishTaskCapture(id);
     incrementEntryCount();
     setTitle('');
     setDate(new Date().toISOString().split('T')[0]);
@@ -86,6 +93,7 @@ export function AddTaskModal() {
     setPriority(0);
     setCategory('');
     setIcon(null);
+    resetIgnored();
     setOpen(false);
   };
 
@@ -128,7 +136,7 @@ export function AddTaskModal() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-background/60 backdrop-blur-[2px] p-0 sm:p-4"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center paper-sheet-overlay p-0 sm:p-4"
             onClick={requestClose}
           >
             <motion.div
@@ -136,7 +144,7 @@ export function AddTaskModal() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 40 }}
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              className="bg-card border border-border rounded-t-lg sm:rounded-sm w-full max-w-sm shadow-lg"
+              className="paper-sheet w-full max-w-[480px]"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Metadata chips row */}
@@ -290,9 +298,14 @@ export function AddTaskModal() {
                     className="w-full bg-transparent font-display font-bold text-foreground text-lg leading-tight focus:outline-none placeholder:text-muted-foreground/25"
                     autoFocus
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !title.match(/#\S+$/) && !title.match(/@\S*$/)) handleSubmit();
+                      if (e.key === 'Enter' && !title.match(/@\S*$/)) handleSubmit();
                     }}
                   />
+                  {parsed.spans.some(s => !(s.kind === 'tag' && category)) && (
+                    <div className="paper-meta-row !mb-0 mt-2 items-center">
+                      <NaturalMetaChips spans={parsed.spans} onDismiss={dismissSpan} hideTag={!!category} />
+                    </div>
+                  )}
                   <TagAutocomplete
                     inputValue={title}
                     inputRef={titleInputRef as React.RefObject<HTMLInputElement>}
@@ -323,7 +336,7 @@ export function AddTaskModal() {
                   disabled={!title.trim()}
                   className="w-full py-3 rounded-sm bg-primary text-primary-foreground font-mono text-[11px] tracking-widest hover:bg-primary/90 disabled:opacity-20 disabled:cursor-not-allowed transition-colors"
                 >
-                  CREATE
+                  Create
                 </button>
               </div>
             </motion.div>

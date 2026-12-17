@@ -1,7 +1,17 @@
 import type { Task } from '@/store/taskStore';
 
+export function isLimboTask(task: Task) {
+  return !!task.inWaitingRoom && !task.completed && !task.archivedAt;
+}
+
+export function getLimboTasks(tasks: Task[]) {
+  return tasks.filter(isLimboTask).sort((a, b) =>
+    b.date.localeCompare(a.date) || (b.time ?? '').localeCompare(a.time ?? '')
+  );
+}
+
 export function isCompletedArchiveTask(task: Task) {
-  return !!task.archivedAt && task.completed && task.archiveReason !== 'deleted';
+  return !!task.archivedAt && task.completed && task.archiveReason !== 'deleted' && task.archiveReason !== 'archived';
 }
 
 export function getLocalDateKeyFromIso(iso: string) {
@@ -37,7 +47,9 @@ export function shouldShowScheduledTask(
   { showCompleted, routinesEnabled }: { showCompleted: boolean; routinesEnabled: boolean },
 ) {
   if (task.inWaitingRoom) return false;
-  if (task.archiveReason === 'deleted') return false;
+  if (task.archiveReason === 'deleted' || task.archiveReason === 'archived') return false;
+  // A fully deferred Focus block has a history entry but occupies no time.
+  if (task.completed && task.duration === 0) return false;
 
   const isCompletedArchive = isCompletedArchiveTask(task);
   if (task.archivedAt && !(showCompleted && isCompletedArchive)) return false;

@@ -41,7 +41,8 @@ export function GroupEditPanel() {
   const pickupFromGroup = useTaskStore((s) => s.pickupFromGroup);
   const deleteTask = useTaskStore((s) => s.deleteTask);
   const updateTask = useTaskStore((s) => s.updateTask);
-  const rebalanceGroupChildren = useTaskStore((s) => s.rebalanceGroupChildren);
+  const adjustChildAllocation = useTaskStore((s) => s.adjustChildAllocation);
+  const reorderGroupChild = useTaskStore((s) => s.reorderGroupChild);
 
   const group = useMemo(
     () => tasks.find((t) => t.id === editingTaskId && t.type === 'group'),
@@ -83,19 +84,11 @@ export function GroupEditPanel() {
     const idx = children.findIndex((c) => c.id === childId);
     const swapIdx = idx + dir;
     if (idx < 0 || swapIdx < 0 || swapIdx >= children.length) return;
-    const a = children[idx];
-    const b = children[swapIdx];
-    updateTask(a.id, { groupOrder: b.groupOrder });
-    updateTask(b.id, { groupOrder: a.groupOrder });
-    // Re-run layout so times re-flow in scheduler order.
-    setTimeout(() => rebalanceGroupChildren(group.id), 0);
+    reorderGroupChild(childId, swapIdx);
   };
 
   const adjustChildDuration = (child: Task, delta: number) => {
-    const current = child.preferredDuration ?? child.duration ?? 30;
-    const next = Math.max(MIN_CHILD_DURATION, current + delta);
-    updateTask(child.id, { preferredDuration: next });
-    setTimeout(() => rebalanceGroupChildren(group.id), 0);
+    adjustChildAllocation(child.id, delta);
   };
 
   const handleUngroupChild = (child: Task) => {
@@ -116,7 +109,7 @@ export function GroupEditPanel() {
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-background/60 backdrop-blur-[2px] p-0 sm:p-4"
+        className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center paper-sheet-overlay p-0 sm:p-4"
         onClick={handleClose}
       >
         <motion.div
@@ -124,7 +117,7 @@ export function GroupEditPanel() {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 30 }}
           transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-          className="bg-card border border-border rounded-t-lg sm:rounded-sm w-full max-w-lg shadow-lg max-h-[92vh] flex flex-col"
+          className="paper-sheet w-full max-w-[560px] max-h-[92vh] flex flex-col"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
@@ -132,7 +125,7 @@ export function GroupEditPanel() {
             <div className="flex items-center gap-1.5">
               <span className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide text-foreground/70 bg-muted/40">
                 <Layers size={11} strokeWidth={1.5} />
-                GROUP
+                Group
               </span>
               <span className="font-mono text-[10px] text-muted-foreground/50 tracking-wider">
                 {group.time ? formatTime12h(group.time) : '—'} · {formatDur(groupDuration)}
@@ -184,7 +177,7 @@ export function GroupEditPanel() {
               }`}
             >
               <ListOrdered size={11} strokeWidth={1.5} />
-              LIST
+              List
             </button>
             <button
               onClick={() => setMode('scheduler')}
@@ -195,7 +188,7 @@ export function GroupEditPanel() {
               }`}
             >
               <Sliders size={11} strokeWidth={1.5} />
-              SCHEDULER
+              Scheduler
             </button>
           </div>
 
@@ -232,7 +225,7 @@ export function GroupEditPanel() {
                   onClick={() => setConfirmDelete(false)}
                   className="flex-1 py-2.5 rounded-sm border border-border text-foreground/60 hover:text-foreground hover:bg-muted/30 font-mono text-[10px] tracking-widest transition-colors"
                 >
-                  CANCEL
+                  Cancel
                 </button>
                 <button
                   onClick={() => {
@@ -249,7 +242,7 @@ export function GroupEditPanel() {
                   }}
                   className="flex-1 py-2.5 rounded-sm bg-destructive/90 text-destructive-foreground font-mono text-[10px] tracking-widest hover:bg-destructive transition-colors"
                 >
-                  DISSOLVE GROUP
+                  Dissolve group
                 </button>
               </>
             ) : (
@@ -270,7 +263,7 @@ export function GroupEditPanel() {
                   className="flex-1 py-2.5 rounded-sm bg-primary text-primary-foreground font-mono text-[10px] tracking-widest hover:bg-primary/90 disabled:opacity-20 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-1.5"
                 >
                   <Check size={12} strokeWidth={2} />
-                  COMPLETE GROUP
+                  Complete group
                 </button>
               </>
             )}
@@ -525,7 +518,7 @@ function GroupRecurrenceRow({ group, updateTask }: { group: Task; updateTask: (i
       <div className="px-5 pb-3 -mt-1">
         <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-sm font-mono text-[9px] tracking-widest text-muted-foreground/60 bg-muted/20">
           <Repeat size={10} strokeWidth={1.5} />
-          INSTANCE OF REPEATING GROUP
+          Instance of repeating group
         </div>
       </div>
     );
@@ -538,7 +531,7 @@ function GroupRecurrenceRow({ group, updateTask }: { group: Task; updateTask: (i
         className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-sm font-mono text-[9px] tracking-widest text-foreground/70 bg-muted/30 hover:bg-muted/50 transition-colors"
       >
         <Repeat size={10} strokeWidth={1.5} />
-        {current.toUpperCase()}
+        {current}
       </button>
       {open && (
         <div className="absolute z-10 mt-1 left-5 right-5 bg-card border border-border rounded-sm shadow-lg p-1">

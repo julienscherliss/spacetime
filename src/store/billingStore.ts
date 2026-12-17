@@ -1,17 +1,45 @@
 import { create } from 'zustand';
 import { supabase } from '@/integrations/supabase/client';
+import { billingWriteBlocked, legacyInvoiceWriteBlocked } from '@/lib/billing/mode';
+import { currentAccountEpoch, nextAccountEpoch } from '@/lib/accountEpoch';
+import type { Tables } from '@/integrations/supabase/types';
 
 export type RateType = 'hourly' | 'flat';
-export type InvoiceStatus = 'invoiced' | 'paid';
+/** Older invoices are 'invoiced' or 'paid'; drafts and voids come with task-level allocations. */
+export type InvoiceStatus = 'draft' | 'invoiced' | 'paid' | 'void';
 
 export interface FlatLineItem {
+  /** Stable charge id, so a billed charge is never billed again by position. */
+  id?: string;
   description: string;
+  /** Price per unit. */
   amount: number;
+  /** Billable quantity; a typed 0 stays 0. Missing means 1 (older rows). */
   quantity?: number;
+  /** day, rental, item, fee or hour. */
+  unit?: string;
+  /** When it was marked ready to invoice; null until then. Missing on older charges (ready). */
+  readyAt?: string | null;
+}
+
+/** Σ quantity × unit price, in the currency's decimals (stored as flat_rate for older readers). */
+export function flatItemsTotal(items: FlatLineItem[]) {
+  const cents = items.reduce((sum, it) => {
+    const qty = it.quantity === undefined || it.quantity === null ? 1 : Math.max(0, Number(it.quantity) || 0);
+    return sum + Math.round((Number(it.amount) || 0) * 100) * Math.round(qty * 100) / 100;
+  }, 0);
+  return Math.round(cents) / 100;
+}
+
+function newChargeId() {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `charge-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 export interface TagBillingSettings {
   id: string;
+  /** Existing database timestamps used for the Clients activity list. */
+  createdAt?: string;
+  updatedAt?: string;
   tagValue: string;
   billable: boolean;
   /**
@@ -38,6 +66,8 @@ export interface InvoiceItem {
   hours: number;
   rate: number;
   amount: number;
+  /** day, rental, item, fee or hour; absent on older lines. */
+  unit?: string;
 }
 
 export interface Invoice {
@@ -55,15 +85,55 @@ export interface Invoice {
   issuedAt: string;
   paidAt: string | null;
   items: InvoiceItem[];
+  /** Exact task minutes this invoice claims. Absent on invoices saved before allocations existed. */
+  allocations?: { taskId: string; minutes: number }[];
+  /** Fixed charges this invoice claims, by stable charge id. */
+  chargeAllocations?: { chargeId: string; quantity: number }[];
+  /** Time this invoice claims from a project's earlier balance (no task links), by the balance's key. */
+  openingAllocations?: { key: string; minutes: number }[];
+  /** yyyy-MM-dd; absent on older invoices, which are never called overdue. */
+  dueDate?: string | null;
+  /** Explicitly confirmed delivery to the client. */
+  sentAt?: string | null;
+  payments?: import('@/lib/billing/lifecycle').PaymentRecord[];
+  /** What was issued, frozen: rendering never reads live client or style data. */
+  snapshot?: InvoiceSnapshot;
+  /** Saved draft revision, for stale-edit detection. */
+  revision?: number;
+  /** A saved draft's own lines, so resuming restores exactly what was saved. */
+  draftLines?: import('@/lib/billing/draft').DraftLine[];
 }
+
+export interface InvoiceSnapshot {
+  issueDate: string;
+  clientName: string;
+  clientEmail: string;
+  clientAddress: string;
+  /** Sender details, payment instructions, terms, template and its version. */
+  style: import('@/store/invoiceStyleStore').InvoiceStyle;
+  templateVersion: number;
+  /** Projects as named when issued, so the invoice keeps its sections if tags are renamed later. */
+  groups?: { tag: string; label: string }[];
+}
+
+export type WriteResult = { ok: true } | { ok: false; error: string };
 
 interface BillingState {
   settings: TagBillingSettings[];
   invoices: Invoice[];
+  /** True only after settings, invoices and every invoice line loaded successfully. */
   loaded: boolean;
   loading: boolean;
+  /** Set when a read failed: the account must not look empty, and issuing is blocked. */
+  loadError: string | null;
+  /** The account the loaded data belongs to. */
+  ownerId: string | null;
   load: () => Promise<void>;
-  upsertSettings: (tagValue: string, patch: Partial<Omit<TagBillingSettings, 'id' | 'tagValue'>>) => Promise<void>;
+  /** Forget everything account-specific (sign-out or a different account). */
+  reset: () => void;
+  upsertSettings: (tagValue: string, patch: Partial<Omit<TagBillingSettings, 'id' | 'tagValue'>>) => Promise<WriteResult>;
+  /** Remove a tag's own settings, so its time is included in the nearest project again. */
+  removeSettings: (tagValue: string) => Promise<WriteResult>;
   getSettings: (tagValue: string) => TagBillingSettings | undefined;
   createInvoice: (invoice: {
     clientName: string;
@@ -91,20 +161,36 @@ interface BillingState {
   nextInvoiceNumber: (opts?: { clientId?: string | null; clientName?: string }) => string;
 }
 
-function rowToSettings(r: any): TagBillingSettings {
-  const rawItems = Array.isArray(r.flat_items) ? r.flat_items : [];
+type SettingsRow = Tables<'tag_billing_settings'>;
+type InvoiceRow = Pick<Tables<'invoices'>, 'id'> & Partial<Tables<'invoices'>>;
+type ItemRow = Tables<'invoice_items'>;
+interface RawFlatItem { id?: unknown; description?: unknown; amount?: unknown; quantity?: unknown; unit?: unknown; readyAt?: unknown }
+
+function rowToSettings(r: SettingsRow): TagBillingSettings {
+  const rawItems: RawFlatItem[] = Array.isArray(r.flat_items) ? (r.flat_items as RawFlatItem[]) : [];
   const flatItems: FlatLineItem[] = rawItems
-    .map((it: any) => ({
-      description: String(it?.description ?? ''),
-      amount: Number(it?.amount) || 0,
-      quantity: it?.quantity != null ? (Number(it.quantity) || 1) : 1,
-    }));
+    .map((it, i) => {
+      const qty = it?.quantity === null || it?.quantity === undefined ? 1 : Number(it.quantity);
+      return {
+        // Older rows have no id; their position is their identity until next saved.
+        id: typeof it?.id === 'string' && it.id ? it.id : `${r.id}:charge:${i}`,
+        description: String(it?.description ?? ''),
+        amount: Number(it?.amount) || 0,
+        // A typed zero stays zero; only a missing quantity means one.
+        quantity: Number.isFinite(qty) && qty > 0 ? qty : 0,
+        unit: typeof it?.unit === 'string' ? it.unit : undefined,
+        // null: booked but not ready to invoice. Missing: an older charge, ready as before.
+        ...(it && 'readyAt' in it ? { readyAt: typeof it.readyAt === 'string' && it.readyAt ? it.readyAt : null } : {}),
+      };
+    });
   return {
     id: r.id,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
     tagValue: r.tag_value,
     billable: !!r.billable,
     parentOnly: !!r.parent_only,
-    rateType: r.rate_type,
+    rateType: r.rate_type as RateType,
     hourlyRate: Number(r.hourly_rate),
     flatRate: Number(r.flat_rate),
     flatItems,
@@ -114,13 +200,13 @@ function rowToSettings(r: any): TagBillingSettings {
   };
 }
 
-function rowToInvoice(r: any, items: any[]): Invoice {
+function rowToInvoice(r: InvoiceRow, items: ItemRow[]): Invoice {
   return {
     id: r.id,
     invoiceNumber: r.invoice_number,
     clientName: r.client_name || '',
     clientId: r.client_id || null,
-    status: r.status,
+    status: r.status as InvoiceStatus,
     currency: r.currency || 'USD',
     subtotal: Number(r.subtotal),
     total: Number(r.total),
@@ -134,7 +220,7 @@ function rowToInvoice(r: any, items: any[]): Invoice {
       invoiceId: it.invoice_id,
       tagValue: it.tag_value,
       description: it.description || '',
-      rateType: it.rate_type,
+      rateType: it.rate_type as RateType,
       hours: Number(it.hours),
       rate: Number(it.rate),
       amount: Number(it.amount),
@@ -147,37 +233,57 @@ export const useBillingStore = create<BillingState>((set, get) => ({
   invoices: [],
   loaded: false,
   loading: false,
+  loadError: null,
+  ownerId: null,
+
+  reset: () => set({ settings: [], invoices: [], loaded: false, loading: false, loadError: null, ownerId: null }),
 
   load: async () => {
     if (get().loading) return;
-    set({ loading: true });
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) { set({ loading: false, loaded: true }); return; }
+    // A response for an account that is no longer signed in is dropped (see accountEpoch).
+    const epoch = currentAccountEpoch();
+    set({ loading: true, loadError: null });
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (epoch !== currentAccountEpoch()) return;
+      if (!user) { set({ settings: [], invoices: [], loading: false, loaded: true, ownerId: null }); return; }
+      // Never show one account's billing to another.
+      if (get().ownerId && get().ownerId !== user.id) set({ settings: [], invoices: [] });
 
-    const [settingsRes, invoicesRes, itemsRes] = await Promise.all([
-      supabase.from('tag_billing_settings').select('*').eq('user_id', user.id),
-      supabase.from('invoices').select('*').eq('user_id', user.id).order('issued_at', { ascending: false }),
-      supabase.from('invoice_items').select('*').eq('user_id', user.id),
-    ]);
-
-    const settings = (settingsRes.data || []).map(rowToSettings);
-    const items = itemsRes.data || [];
-    const invoices = (invoicesRes.data || []).map(r => rowToInvoice(r, items));
-
-    set({ settings, invoices, loaded: true, loading: false });
+      const [settingsRows, invoiceRows, itemRows] = await Promise.all([
+        fetchAll('tag_billing_settings', user.id, 'created_at'),
+        fetchAll('invoices', user.id, 'issued_at'),
+        fetchAll('invoice_items', user.id, 'created_at'),
+      ]);
+      if (epoch !== currentAccountEpoch()) return;
+      const invoices = invoiceRows.map(r => rowToInvoice(r, itemRows))
+        .sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
+      set({ settings: settingsRows.map(rowToSettings), invoices, loaded: true, loading: false, loadError: null, ownerId: user.id });
+    } catch (e) {
+      if (epoch !== currentAccountEpoch()) return;
+      // Keep whatever was shown before, but say the history is incomplete.
+      set({ loading: false, loaded: false, loadError: e instanceof Error ? e.message : 'Billing could not load.' });
+    }
   },
 
   getSettings: (tagValue) => get().settings.find(s => s.tagValue === tagValue),
 
   upsertSettings: async (tagValue, patch) => {
+    // Billing writes follow this build's billing mode (src/lib/billing/mode.ts).
+    const blocked = billingWriteBlocked();
+    if (blocked) return { ok: false, error: blocked };
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
+    if (!user) return { ok: false, error: 'Sign in to change billing.' };
     const existing = get().settings.find(s => s.tagValue === tagValue);
-    // If flatItems supplied, derive flat_rate from sum (keeps existing consumers working).
-    const nextFlatItems = patch.flatItems ?? existing?.flatItems ?? [];
+    // Every charge keeps a stable id; flat_rate stays Σ quantity × price for older readers.
+    const nextFlatItems = (patch.flatItems ?? existing?.flatItems ?? [])
+      .map(it => ({ ...it, id: it.id && !it.id.includes(':charge:') ? it.id : newChargeId() }));
     const derivedFlatRate = patch.flatItems
-      ? nextFlatItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0)
+      ? flatItemsTotal(nextFlatItems)
       : (patch.flatRate ?? existing?.flatRate ?? 0);
+    // New projects use the account currency; existing ones keep theirs.
+    const accountCurrency = await import('@/store/invoiceStyleStore')
+      .then(m => m.useInvoiceStyleStore.getState().style.defaultCurrency).catch(() => 'USD');
     const merged = {
       user_id: user.id,
       tag_value: tagValue,
@@ -186,23 +292,36 @@ export const useBillingStore = create<BillingState>((set, get) => ({
       rate_type: patch.rateType ?? existing?.rateType ?? 'hourly',
       hourly_rate: patch.hourlyRate ?? existing?.hourlyRate ?? 0,
       flat_rate: derivedFlatRate,
-      flat_items: nextFlatItems as any,
+      flat_items: nextFlatItems as unknown as SettingsRow['flat_items'],
       client_name: patch.clientName ?? existing?.clientName ?? '',
       client_id: patch.clientId !== undefined ? patch.clientId : (existing?.clientId ?? null),
-      currency: patch.currency ?? existing?.currency ?? 'USD',
+      currency: patch.currency ?? existing?.currency ?? (accountCurrency || 'USD'),
     };
     const { data, error } = await supabase
       .from('tag_billing_settings')
       .upsert(merged, { onConflict: 'user_id,tag_value' })
       .select()
       .single();
-    if (error || !data) return;
+    if (error || !data) return { ok: false, error: error?.message || 'Billing settings were not saved.' };
     const row = rowToSettings(data);
     set(s => ({
       settings: s.settings.find(x => x.tagValue === tagValue)
         ? s.settings.map(x => x.tagValue === tagValue ? row : x)
         : [...s.settings, row],
     }));
+    return { ok: true };
+  },
+
+  removeSettings: async (tagValue) => {
+    // Billing writes follow this build's billing mode (src/lib/billing/mode.ts).
+    const blocked = billingWriteBlocked();
+    if (blocked) return { ok: false, error: blocked };
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: 'Sign in to change billing.' };
+    const { error } = await supabase.from('tag_billing_settings').delete().eq('user_id', user.id).eq('tag_value', tagValue);
+    if (error) return { ok: false, error: error.message || 'Billing settings were not changed.' };
+    set(s => ({ settings: s.settings.filter(x => x.tagValue !== tagValue) }));
+    return { ok: true };
   },
 
   nextInvoiceNumber: (opts) => {
@@ -226,9 +345,19 @@ export const useBillingStore = create<BillingState>((set, get) => ({
   },
 
   createInvoice: async ({ clientName, clientId, currency, notes, rangeStart, rangeEnd, items, invoiceNumber }) => {
+    // Billing writes follow this build's billing mode (src/lib/billing/mode.ts).
+    // The original invoice tables are written only in legacy mode, never as a fallback.
+    if (legacyInvoiceWriteBlocked()) return null;
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return null;
-    const subtotal = items.reduce((sum, it) => sum + it.amount, 0);
+    if (!get().loaded || get().loadError) return null; // never issue over unknown history
+    // One client and one currency per invoice.
+    const owners = new Set(items.map(it => {
+      const cfg = get().settings.find(x => x.tagValue === it.tagValue);
+      return cfg ? `${cfg.clientId ?? cfg.clientName.trim().toLowerCase()}|${cfg.currency}` : '';
+    }).filter(Boolean));
+    if (owners.size > 1 || [...owners].some(o => !o.endsWith(`|${currency}`))) return null;
+    const subtotal = Math.round(items.reduce((sum, it) => sum + Math.round(it.amount * 100), 0)) / 100;
     const total = subtotal;
     const num = (invoiceNumber || '').trim() || get().nextInvoiceNumber({ clientId, clientName });
 
@@ -261,13 +390,22 @@ export const useBillingStore = create<BillingState>((set, get) => ({
       rate: it.rate,
       amount: it.amount,
     }));
-    const { data: itemsData } = await supabase.from('invoice_items').insert(itemRows).select();
-    const invoice = rowToInvoice(invRow, itemsData || []);
+    const { data: itemsData, error: itemsErr } = await supabase.from('invoice_items').insert(itemRows).select();
+    if (itemsErr || !itemsData || itemsData.length !== itemRows.length) {
+      // Without the transactional save (see docs/BILLING_PROGRESS.md), undo the header
+      // so no invoice is left with a total and no lines.
+      await supabase.from('invoices').delete().eq('id', invRow.id);
+      return null;
+    }
+    const invoice = rowToInvoice(invRow, itemsData);
     set(s => ({ invoices: [invoice, ...s.invoices] }));
     return invoice;
   },
 
   setInvoiceStatus: async (invoiceId, status) => {
+    if (legacyInvoiceWriteBlocked()) return;
+    // Payments go through the payment workflow; this older path stays closed.
+    if (isLedgerInvoice(get().invoices.find(i => i.id === invoiceId))) return;
     const paidAt = status === 'paid' ? new Date().toISOString() : null;
     const { error } = await supabase
       .from('invoices')
@@ -280,16 +418,21 @@ export const useBillingStore = create<BillingState>((set, get) => ({
   },
 
   deleteInvoice: async (invoiceId) => {
+    if (legacyInvoiceWriteBlocked()) return;
+    // Issued history is never hard-deleted; voiding keeps the number and evidence.
+    if (get().invoices.some(i => i.id === invoiceId)) return;
     const { error } = await supabase.from('invoices').delete().eq('id', invoiceId);
     if (error) return;
     set(s => ({ invoices: s.invoices.filter(inv => inv.id !== invoiceId) }));
   },
 
   updateInvoice: async (invoiceId, patch) => {
+    if (legacyInvoiceWriteBlocked()) return;
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
     const existing = get().invoices.find(i => i.id === invoiceId);
     if (!existing) return;
+    if (isLedgerInvoice(existing)) throw new Error('Issued invoices cannot be edited. Void it and issue a replacement.');
 
     const next = {
       invoiceNumber: patch.invoiceNumber ?? existing.invoiceNumber,
@@ -308,8 +451,25 @@ export const useBillingStore = create<BillingState>((set, get) => ({
       rate: it.rate,
       amount: it.amount,
     }));
-    const subtotal = items.reduce((sum, it) => sum + it.amount, 0);
+    const subtotal = Math.round(items.reduce((sum, it) => sum + Math.round(it.amount * 100), 0)) / 100;
     const total = subtotal;
+
+    // Add the replacement lines before touching anything, so a failure leaves
+    // the previous invoice exactly as it was.
+    let insertedIds: string[] = [];
+    let mappedItems: InvoiceItem[] = [];
+    if (patch.items) {
+      const { data: newItems, error: insErr } = await supabase.from('invoice_items').insert(items.map(it => ({
+        invoice_id: invoiceId, user_id: user.id, tag_value: it.tagValue, description: it.description,
+        rate_type: it.rateType, hours: it.hours, rate: it.rate, amount: it.amount,
+      }))).select();
+      if (insErr || !newItems || newItems.length !== items.length) {
+        if (newItems?.length) await supabase.from('invoice_items').delete().in('id', newItems.map((r: { id: string }) => r.id));
+        throw new Error('The invoice lines could not be saved. Your changes are still here.');
+      }
+      insertedIds = newItems.map((r: { id: string }) => r.id);
+      mappedItems = rowToInvoice({ id: invoiceId }, newItems).items;
+    }
 
     const { error: invErr } = await supabase
       .from('invoices')
@@ -325,32 +485,22 @@ export const useBillingStore = create<BillingState>((set, get) => ({
         total,
       })
       .eq('id', invoiceId);
-    if (invErr) return;
+    if (invErr) {
+      if (insertedIds.length) await supabase.from('invoice_items').delete().in('id', insertedIds);
+      throw new Error('The invoice could not be saved. Your changes are still here.');
+    }
 
     if (patch.items) {
-      // Replace line items wholesale
-      await supabase.from('invoice_items').delete().eq('invoice_id', invoiceId);
-      const itemRows = items.map(it => ({
-        invoice_id: invoiceId,
-        user_id: user.id,
-        tag_value: it.tagValue,
-        description: it.description,
-        rate_type: it.rateType,
-        hours: it.hours,
-        rate: it.rate,
-        amount: it.amount,
-      }));
-      const { data: newItems } = await supabase.from('invoice_items').insert(itemRows).select();
-      const mappedItems: InvoiceItem[] = (newItems || []).map((it: any) => ({
-        id: it.id,
-        invoiceId: it.invoice_id,
-        tagValue: it.tag_value,
-        description: it.description || '',
-        rateType: it.rate_type as RateType,
-        hours: Number(it.hours),
-        rate: Number(it.rate),
-        amount: Number(it.amount),
-      }));
+      const oldIds = existing.items.map(it => it.id);
+      const { error: delErr } = oldIds.length
+        ? await supabase.from('invoice_items').delete().in('id', oldIds)
+        : { error: null };
+      if (delErr) {
+        // Put the previous invoice back together.
+        await supabase.from('invoice_items').delete().in('id', insertedIds);
+        await supabase.from('invoices').update({ subtotal: existing.subtotal, total: existing.total }).eq('id', invoiceId);
+        throw new Error('The invoice could not be saved. Your changes are still here.');
+      }
       set(s => ({
         invoices: s.invoices.map(inv => inv.id === invoiceId
           ? { ...inv, ...next, subtotal, total, items: mappedItems }
@@ -365,3 +515,33 @@ export const useBillingStore = create<BillingState>((set, get) => ({
     }
   },
 }));
+
+/** Read every row for one account, a page at a time; any failure is an error, never an empty list. */
+async function fetchAll(table: 'tag_billing_settings' | 'invoices' | 'invoice_items', userId: string, orderBy: string) {
+  const page = 1000;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- rows feed the existing untyped row mappers
+  const rows: any[] = [];
+  for (let from = 0; ; from += page) {
+    const { data, error } = await supabase.from(table).select('*').eq('user_id', userId)
+      .order(orderBy, { ascending: true }).order('id', { ascending: true }).range(from, from + page - 1);
+    if (error) throw new Error('Billing history could not load. Check your connection and try again.');
+    rows.push(...(data || []));
+    if (!data || data.length < page) return rows;
+  }
+}
+
+/** Clear billing, clients and invoice style for sign-out or an account change. */
+export async function resetAccountBilling() {
+  nextAccountEpoch();
+  useBillingStore.getState().reset();
+  const [{ useClientStore }, { useInvoiceStyleStore, DEFAULT_STYLE }] = await Promise.all([
+    import('@/store/clientStore'), import('@/store/invoiceStyleStore'),
+  ]);
+  useClientStore.setState({ clients: [], loaded: false, loading: false, failedAt: null });
+  useInvoiceStyleStore.setState({ style: DEFAULT_STYLE, loaded: false, loading: false });
+}
+
+/** Invoices issued through the new workflow are immutable outside it. */
+function isLedgerInvoice(inv: Invoice | undefined) {
+  return !!inv && (!!inv.allocations || !!inv.snapshot || inv.status === 'void' || inv.status === 'draft');
+}

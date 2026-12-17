@@ -1,0 +1,401 @@
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { isInactiveClient } from '@/lib/billing/clientActivity';
+import { storedToMinor } from '@/lib/billing/money';
+import { ChevronRight, MoreHorizontal, Plus } from 'lucide-react';
+import { format, parseISO } from 'date-fns';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useBillingStore, type TagBillingSettings } from '@/store/billingStore';
+import { useClientStore, type Client } from '@/store/clientStore';
+import { useCurrentTime } from '@/hooks/useCurrentTime';
+import { useBillingOverview, useBillingSettings } from '@/hooks/useBillingData';
+import { billingMode, clientKeyOf, clientProjects, formatMinor } from '@/lib/billing';
+import { invoiceStanding, StatusText } from './HistoryPage';
+import { ProjectSetup, useTagLabel } from './BillingSetup';
+import { ProjectCharges, type ProjectAction } from './ProjectCharges';
+import { OutArrow } from '@/components/OutArrow';
+
+/*
+ * Clients as a record of working relationships: who owes what, the projects
+ * and their prices, and recent invoices. Projects are created by name; their
+ * tags are made (or connected) underneath. Billing can also be set up from
+ * any tag, so this page mostly reflects what is already configured.
+ */
+
+/** The "Projects without a client" page, opened like a client. */
+export const NO_CLIENT = '__none__';
+/** A client only named on projects or earlier invoices, never saved as a client: opened by name. */
+export const NAMED_CLIENT = 'name:';
+const toMinor = storedToMinor;
+
+const matcher = (client: Client | null) => (s: TagBillingSettings) => client
+  ? s.clientId === client.id || (!s.clientId && s.clientName.trim().toLowerCase() === client.name.trim().toLowerCase())
+  : !s.clientId && !s.clientName.trim();
+const nameMatcher = (name: string) => (s: TagBillingSettings) => !s.clientId && s.clientName.trim().toLowerCase() === name.trim().toLowerCase();
+
+/** Clients that projects name but that were never saved as clients (often from earlier invoices). */
+function namedOnly(settings: TagBillingSettings[], clients: Client[]) {
+  const saved = new Set(clients.map(c => c.name.trim().toLowerCase()));
+  const out = new Map<string, string>();
+  for (const s of settings) {
+    const name = s.clientName.trim();
+    if (!s.billable || s.clientId || !name || saved.has(name.toLowerCase())) continue;
+    if (!out.has(name.toLowerCase())) out.set(name.toLowerCase(), name);
+  }
+  return [...out.values()].sort((a, b) => a.localeCompare(b));
+}
+
+interface Balance { overdue: Map<string, number>; outstanding: Map<string, number>; unbilled: Map<string, number> }
+
+/** What each client owes now: overdue, outstanding and unbilled, per currency. */
+function useClientBalances() {
+  const invoices = useBillingStore(s => s.invoices);
+  const { groups } = useBillingOverview();
+  const { dateStr: today } = useCurrentTime();
+  return useMemo(() => {
+    const map = new Map<string, Balance>();
+    const entry = (key: string) => {
+      let e = map.get(key);
+      if (!e) { e = { overdue: new Map(), outstanding: new Map(), unbilled: new Map() }; map.set(key, e); }
+      return e;
+    };
+    const add = (m: Map<string, number>, currency: string, amount: number) => m.set(currency, (m.get(currency) ?? 0) + amount);
+    for (const g of groups) if (g.amountMinor > 0) add(entry(g.clientKey).unbilled, g.currency, g.amountMinor);
+    for (const inv of invoices) {
+      if (inv.status === 'draft' || inv.status === 'void') continue;
+      const s = invoiceStanding(inv, today);
+      if (s.kind !== 'outstanding') continue;
+      const e = entry(clientKeyOf(inv.clientId, inv.clientName));
+      add(s.overdueDays > 0 ? e.overdue : e.outstanding, inv.currency, s.balanceMinor);
+    }
+    return map;
+  }, [groups, invoices, today]);
+}
+
+/** Overdue first (the only color), then outstanding, then unbilled; at most two. */
+function BalanceText({ b }: { b?: Balance }) {
+  if (!b) return null;
+  const parts: { text: string; overdue?: boolean }[] = [];
+  b.overdue.forEach((v, c) => parts.push({ text: `${formatMinor(v, c)} overdue`, overdue: true }));
+  b.outstanding.forEach((v, c) => parts.push({ text: `${formatMinor(v, c)} outstanding` }));
+  b.unbilled.forEach((v, c) => parts.push({ text: `${formatMinor(v, c)} unbilled` }));
+  return <>{parts.slice(0, 2).map((p, i) => <span key={i} data-overdue={p.overdue || undefined}>{i > 0 ? ' · ' : ''}{p.text}</span>)}</>;
+}
+
+export function ClientsPage({ onOpen }: { onOpen: (clientId: string) => void }) {
+  const clients = useClientStore(s => s.clients);
+  const createClient = useClientStore(s => s.createClient);
+  // Projects saved without a client appear under the client their earlier invoices went to, when that is certain.
+  const settings = useBillingSettings();
+  const viewOnly = billingMode() === 'read-only';
+  const balances = useClientBalances();
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const invoices = useBillingStore(s => s.invoices);
+  const loaded = useBillingStore(s => s.loaded);
+  const loadError = useBillingStore(s => s.loadError);
+  const { dateStr: today } = useCurrentTime();
+  const unassigned = clientProjects(settings, matcher(null)).length;
+  const named = namedOnly(settings, clients);
+  const clientRows = [
+    ...clients.filter(c => !c.archived).map(c => ({ id: c.id, name: c.name, client: c })),
+    ...named.map(n => ({ id: NAMED_CLIENT + n, name: n, client: null })),
+  ].sort((a, b) => a.name.localeCompare(b.name));
+  const inactive = clientRows.filter(row => {
+    const matchingInvoices = invoices.filter(i =>
+      row.client && i.clientId === row.client.id ||
+      (!i.clientId || !clients.some(c => c.id === i.clientId)) &&
+        i.clientName.trim().toLowerCase() === row.name.trim().toLowerCase());
+    const matchingSettings = settings.filter(s => !s.parentOnly &&
+      (row.client ? matcher(row.client)(s) : nameMatcher(row.name)(s)));
+    return isInactiveClient(today, loaded && !loadError, row.client?.createdAt, matchingInvoices, matchingSettings);
+  });
+  const inactiveIds = new Set(inactive.map(r => r.id));
+  const active = clientRows.filter(row => !inactiveIds.has(row.id));
+  const clientRow = (row: typeof clientRows[number]) => (
+    <li key={row.id} className="paper-billing-row">
+      <button type="button" className="paper-billing-main" onClick={() => onOpen(row.id)}>
+        <span className="paper-billing-name">{row.name}</span>
+        {!row.client && <span className="paper-billing-meta">Named on its projects or earlier invoices · not saved as a client</span>}
+      </button>
+      <span className="paper-billing-balance"><BalanceText b={balances.get(clientKeyOf(row.client?.id ?? null, row.name))} /></span>
+    </li>
+  );
+
+  const add = async () => {
+    if (!name.trim()) { setAdding(false); return; }
+    const created = await createClient({ name: name.trim() });
+    if (!created) { setError('The client was not saved. Try again.'); return; }
+    setName(''); setAdding(false); setError(null);
+    onOpen(created.id);
+  };
+
+  return (
+    <>
+      <div className="paper-clients-head">
+        {!viewOnly && <button type="button" className="paper-icon-button" aria-label="Add client" onClick={() => setAdding(true)}><Plus size={18} strokeWidth={1.5} /></button>}
+      </div>
+      {adding && (
+        <form className="paper-clients-add" onSubmit={e => { e.preventDefault(); void add(); }}>
+          <input autoComplete="off" data-1p-ignore autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="Client name" aria-label="New client name"
+            onBlur={() => { if (!name.trim()) setAdding(false); }} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setAdding(false); } }} />
+          <button type="submit" className="paper-quiet-button">Add</button>
+        </form>
+      )}
+      {error && <p className="paper-billing-alert" role="alert">{error}</p>}
+      {clientRows.length === 0 && unassigned === 0 && !adding ? (
+        <div className="paper-history-empty"><p>No clients yet</p><p>Clients appear here as you make work billable, from any tag or from here.</p>{!viewOnly && <button type="button" onClick={() => setAdding(true)}>Add a client</button>}</div>
+      ) : (
+        <ul className="paper-billing-rows">
+          {active.map(clientRow)}
+          {unassigned > 0 && (
+            <li className="paper-billing-row">
+              <button type="button" className="paper-billing-main" onClick={() => onOpen(NO_CLIENT)}>
+                <span className="paper-billing-name">Projects without a client</span>
+              </button>
+              <span className="paper-billing-balance"><BalanceText b={balances.get('none')} /></span>
+            </li>
+          )}
+        </ul>
+      )}
+      {inactive.length > 0 && (
+        <details className="paper-inactive-clients">
+          <summary>
+            <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
+            <span>Inactive</span>
+            <span className="paper-inactive-count">{inactive.length}</span>
+          </summary>
+          <ul className="paper-billing-rows">{inactive.map(clientRow)}</ul>
+        </details>
+      )}
+    </>
+  );
+}
+
+export function ClientDetail({ clientId, initialTag, onHistory, onOpenInvoice, onUnbilled, onCreateInvoice, onMessage }: {
+  clientId: string; initialTag?: string; onHistory: (clientKey: string, name: string) => void; onOpenInvoice: (id: string) => void;
+  onUnbilled: (clientKey: string) => void; onCreateInvoice: (clientKey: string, currency: string) => void; onMessage: (m: string) => void;
+}) {
+  const nameOnly = clientId.startsWith(NAMED_CLIENT) ? clientId.slice(NAMED_CLIENT.length) : null;
+  const client = useClientStore(s => (clientId === NO_CLIENT || nameOnly !== null ? null : s.clients.find(c => c.id === clientId) ?? null));
+  const updateClient = useClientStore(s => s.updateClient);
+  const settings = useBillingSettings();
+  const invoices = useBillingStore(s => s.invoices);
+  const balances = useClientBalances();
+  const { dateStr: today } = useCurrentTime();
+  const [addingProject, setAddingProject] = useState(false);
+  // This build may not write billing (src/lib/billing/mode.ts): show, don't offer to change.
+  const viewOnly = billingMode() === 'read-only';
+
+  const projects = useMemo(() => clientProjects(settings, nameOnly !== null ? nameMatcher(nameOnly) : matcher(client)), [settings, client, nameOnly]);
+  // Arriving for a project or one of its subtags (from Billing or a tag): open that project and bring it into view.
+  const arrival = initialTag
+    ? projects.filter(p => initialTag === p.tagValue || initialTag.startsWith(`${p.tagValue}/`))
+      .sort((a, b) => b.tagValue.length - a.tagValue.length)[0]?.tagValue ?? initialTag
+    : null;
+  const [openTag, setOpenTag] = useState<string | null>(arrival);
+  useEffect(() => {
+    if (!arrival) return;
+    const el = document.querySelector(`[data-project-tag="${CSS.escape(arrival)}"]`);
+    el?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, [arrival]);
+  const key = client ? clientKeyOf(client.id, client.name) : nameOnly !== null ? clientKeyOf(null, nameOnly) : 'none';
+  const unbilled = balances.get(key)?.unbilled;
+  const recent = invoices.filter(i => i.status !== 'draft' && clientKeyOf(i.clientId, i.clientName) === key)
+    .sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
+
+  if (clientId !== NO_CLIENT && nameOnly === null && !client) return <div className="paper-history-empty"><p>This client is no longer available</p></div>;
+
+  return (
+    <div className="paper-client-layout">
+      <div className="paper-client-side">
+      {client ? (
+        <ContactFields key={client.id} client={client} readOnly={viewOnly} onSave={async patch => { await updateClient(client.id, patch); }} />
+      ) : nameOnly !== null ? (
+        <>
+          <h2 className="paper-tag-heading">{nameOnly}</h2>
+          <p className="paper-summary-sub">Named on these projects and their earlier invoices; not saved as a client.</p>
+        </>
+      ) : (
+        <>
+          <h2 className="paper-tag-heading">Projects without a client</h2>
+          <p className="paper-summary-sub">{viewOnly
+            ? 'No client is saved for these projects, and their earlier invoices don\'t point to a single one.'
+            : 'Open a project and choose a client from its menu before invoicing it.'}</p>
+        </>
+      )}
+
+      {unbilled && unbilled.size > 0 && (
+        <>
+          {/* A financial summary: the amount is what you came for, the label stays small. */}
+          <button type="button" className="paper-client-unbilled" onClick={() => onUnbilled(key)}>
+            <span className="paper-client-unbilled-label">Unbilled</span>
+            <span className="paper-client-unbilled-amount">{[...unbilled].map(([c, v]) => formatMinor(v, c)).join(' + ')}</span>
+          </button>
+          {client && !viewOnly && [...unbilled.keys()].map(currency => (
+            <button key={currency} type="button" className="paper-quiet-button paper-client-invoice-action" onClick={() => onCreateInvoice(key, currency)}>
+              Create invoice{unbilled.size > 1 ? ` in ${currency}` : ''}<OutArrow />
+            </button>
+          ))}
+        </>
+      )}
+      </div>
+
+      <div className="paper-client-main">
+      <section className="paper-section" aria-label="Projects">
+        <div className="paper-section-head">
+          <h3 className="paper-section-title">Projects</h3>
+          {client && !addingProject && !viewOnly && (
+            <button type="button" className="paper-quiet-button paper-section-action" onClick={() => setAddingProject(true)}>
+              <Plus size={14} strokeWidth={1.5} aria-hidden /> Add project
+            </button>
+          )}
+        </div>
+        <ul className="paper-projects">
+          {projects.map(p => (
+            <ProjectItem key={p.tagValue} project={p} client={client} open={openTag === p.tagValue}
+              onToggle={() => setOpenTag(openTag === p.tagValue ? null : p.tagValue)} onOpen={() => setOpenTag(p.tagValue)} onMessage={onMessage} />
+          ))}
+        </ul>
+        {projects.length === 0 && !addingProject && <p className="paper-billing-meta">{viewOnly ? 'No projects yet.' : 'No projects yet. Make any tag billable, or add a project here.'}</p>}
+        {client && addingProject && <ProjectSetup client={client} onDone={tag => { setAddingProject(false); if (tag) setOpenTag(tag); }} />}
+      </section>
+
+      {(client || nameOnly !== null) && recent.length > 0 && (
+        <section className="paper-section" aria-label="Recent invoices">
+          <div className="paper-section-head">
+            <h3 className="paper-section-title">Recent invoices</h3>
+            <button type="button" className="paper-quiet-button paper-section-action" onClick={() => onHistory(key, client?.name ?? nameOnly ?? '')}>View all<OutArrow /></button>
+          </div>
+          <ul className="paper-billing-rows">
+            {recent.slice(0, 3).map(inv => {
+              const s = invoiceStanding(inv, today);
+              const issued = inv.snapshot?.issueDate ?? inv.issuedAt.slice(0, 10);
+              return (
+                <li key={inv.id} className="paper-billing-row">
+                  <button type="button" className="paper-billing-main" onClick={() => onOpenInvoice(inv.id)}>
+                    <span className="paper-billing-name paper-client-invoice">{format(parseISO(issued), 'MMM d')} · <StatusText s={s} today={today} /></span>
+                    <span className="paper-billing-meta">{inv.invoiceNumber}</span>
+                  </button>
+                  <span className="paper-billing-amount paper-num">{formatMinor(toMinor(inv.total, inv.currency), inv.currency)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The client's name, email and address, edited where they are shown. Each
+ * field saves when you leave it (Enter does the same); Escape puts it back.
+ * An empty name keeps the old one.
+ */
+function ContactFields({ client, onSave, readOnly = false }: {
+  client: Client; readOnly?: boolean; onSave: (patch: Partial<Pick<Client, 'name' | 'email' | 'address'>>) => Promise<void>;
+}) {
+  const [name, setName] = useState(client.name);
+  const [email, setEmail] = useState(client.email);
+  const [address, setAddress] = useState(client.address);
+  const [editingEmail, setEditingEmail] = useState(false);
+  useEffect(() => { setName(client.name); setEmail(client.email); setAddress(client.address); }, [client.name, client.email, client.address]);
+  const commit = (patch: Partial<Pick<Client, 'name' | 'email' | 'address'>>) => {
+    const changed = Object.entries(patch).some(([k, v]) => client[k as keyof Client] !== v);
+    if (changed) void onSave(patch);
+  };
+  // Enter finishes a one-line field (the address keeps its line breaks); Escape puts the field back.
+  const keys = (revert: () => void) => (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    const el = e.currentTarget;
+    if (e.key === 'Enter' && el instanceof HTMLInputElement) { e.preventDefault(); el.blur(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); revert(); requestAnimationFrame(() => el.blur()); }
+  };
+  return (
+    <div className="paper-client-contact is-inline">
+      <input autoComplete="off" data-1p-ignore readOnly={readOnly} className="paper-client-name" aria-label="Client name" value={name}
+        onChange={e => setName(e.target.value)} onKeyDown={keys(() => setName(client.name))}
+        onBlur={() => { const v = name.trim(); if (!v) setName(client.name); else commit({ name: v }); }} />
+      {/* Shown as text until clicked: an email field at rest draws password-manager icons. */}
+      {editingEmail ? (
+        <input autoFocus autoComplete="off" data-1p-ignore data-lpignore="true" aria-label="Email" placeholder="Add email" value={email}
+          onChange={e => setEmail(e.target.value)} onKeyDown={keys(() => setEmail(client.email))}
+          onBlur={() => { commit({ email: email.trim() }); setEditingEmail(false); }} />
+      ) : (
+        <button type="button" className="paper-client-field" data-empty={!email || undefined} aria-label={email ? `Email: ${email}. Edit` : 'Add email'}
+          onClick={() => { if (!readOnly) setEditingEmail(true); }} disabled={readOnly && !email}>{email || 'Add email'}</button>
+      )}
+      <textarea autoComplete="off" data-1p-ignore readOnly={readOnly} aria-label="Address" placeholder={readOnly ? '' : 'Add address for invoices'} rows={Math.max(1, address.split('\n').length)}
+        value={address} onChange={e => setAddress(e.target.value)} onKeyDown={keys(() => setAddress(client.address))} onBlur={() => commit({ address: address.trim() })} />
+    </div>
+  );
+}
+
+/** A project: its name, its price and a menu; its pricing grows with what the project needs (see ProjectCharges). */
+function ProjectItem({ project, client, open, onToggle, onOpen, onMessage }: {
+  project: TagBillingSettings; client: Client | null; open: boolean; onToggle: () => void; onOpen: () => void; onMessage: (m: string) => void;
+}) {
+  const label = useTagLabel();
+  const name = label(project.tagValue).slice(-1)[0];
+  return (
+    <ProjectCharges project={project} client={client} name={name} open={open} onToggle={onToggle} onOpen={onOpen} onMessage={onMessage}
+      renderMenu={actions => (billingMode() === 'read-only' ? null : <ProjectMenu project={project} name={name} client={client} actions={actions} onMessage={onMessage} />)} />
+  );
+}
+
+function ProjectMenu({ project, name, client, actions, onMessage }: {
+  project: TagBillingSettings; name: string; client: Client | null; actions: ProjectAction[]; onMessage: (m: string) => void;
+}) {
+  const upsert = useBillingStore(s => s.upsertSettings);
+  const clients = useClientStore(s => s.clients);
+  const [open, setOpen] = useState(false);
+  const [step, setStep] = useState<'menu' | 'client' | 'none'>('menu');
+  return (
+    <Popover open={open} onOpenChange={o => { setOpen(o); if (!o) setStep('menu'); }}>
+      <PopoverTrigger asChild>
+        <button type="button" className="paper-icon-button" aria-label={`More for ${name}`}><MoreHorizontal size={18} strokeWidth={1.5} /></button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="paper-pop paper-menu-pop w-72 p-1.5 z-[70]">
+        {step === 'menu' && (
+          <>
+            {actions.map(a => (
+              <button key={a.label} type="button" className="paper-pop-option" onClick={() => { setOpen(false); a.run(); }}>{a.label}</button>
+            ))}
+            {actions.length > 0 && <div className="paper-pop-divider" role="separator" />}
+            <button type="button" className="paper-pop-option" onClick={() => setStep('client')}>Change client…</button>
+            <button type="button" className="paper-pop-option" onClick={() => setStep('none')}>Make non-billable…</button>
+          </>
+        )}
+        {step === 'client' && (
+          <>
+            <p className="paper-pop-label">Bill {name} to</p>
+            {clients.filter(c => !c.archived).map(c => (
+              <button key={c.id} type="button" className="paper-pop-option" aria-current={client?.id === c.id || undefined} onClick={async () => {
+                await upsert(project.tagValue, { clientId: c.id, clientName: c.name });
+                setOpen(false); setStep('menu');
+                if (c.id !== client?.id) onMessage(`${name} is now billed to ${c.name}.`);
+              }}>{c.name}</button>
+            ))}
+          </>
+        )}
+        {step === 'none' && (
+          <div className="paper-pop-confirm" role="alertdialog" aria-label={`Make ${name} non-billable?`}>
+            <p>Stop billing {name}? It leaves the projects {client ? `for ${client.name}` : 'in this list'}, and its time is no longer invoiced. Issued invoices and its prices stay as they are; add it back with Add project.</p>
+            <p className="paper-billing-actions">
+              <button type="button" className="is-primary" onClick={async () => {
+                await upsert(project.tagValue, { billable: false, parentOnly: false });
+                setOpen(false); setStep('menu');
+                onMessage(`${name} is no longer billed.`);
+              }}>Make non-billable</button>
+              <button type="button" onClick={() => setStep('menu')}>Cancel</button>
+            </p>
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A subtag: included in its project unless overridden. */

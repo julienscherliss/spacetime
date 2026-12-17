@@ -107,7 +107,7 @@ describe('desktop update preload', () => {
     let bridge!: { subscribe: (fn: (value: unknown) => void) => () => void; download: () => Promise<unknown> };
     native('preload.ts', { electron: { ipcRenderer: ipc, contextBridge: {
       exposeInMainWorld(name: string, value: typeof bridge) { if (name === 'spacetimeUpdates') bridge = value; },
-    } } });
+    } } }, { process: { platform: 'win32' } });
     const callback = vi.fn(); const stop = bridge.subscribe(callback);
     ipc.emit('spacetime:update', { secret: 'not forwarded' }, { phase: 'available', revision: 2 });
     await Promise.resolve();

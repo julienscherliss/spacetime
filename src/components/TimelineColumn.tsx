@@ -1,5 +1,9 @@
+import { calendarEventCategory } from '@/lib/calendarEventTags';
+import { taskTitleFields, finishTaskCapture } from '@/lib/titleCapture';
+import { useNaturalTitleMeta } from '@/hooks/useNaturalTitleMeta';
+import { NaturalMetaChips } from '@/components/NaturalMetaChips';
 import { useRef, useState, useCallback, useEffect, Fragment, useMemo } from 'react';
-import { TagAutocomplete } from '@/components/TagAutocomplete';
+import { TagAutocomplete, trailingTagQuery } from '@/components/TagAutocomplete';
 import { DateAutocomplete } from '@/components/DateAutocomplete';
 import { CategoryDef } from '@/store/libraryStore';
 import { useEntryHint, incrementEntryCount } from '@/hooks/useEntryHint';
@@ -7,6 +11,7 @@ import { useTaskStore, Task } from '@/store/taskStore';
 import { useCalendarStore, CalendarEvent, eventSpansDate } from '@/store/calendarStore';
 import { calendarEventKey, convertedCalendarEventKeys } from '@/lib/calendarConversion';
 import { useLibraryStore } from '@/store/libraryStore';
+import { scheduleLibraryItem } from '@/lib/scheduleLibraryItem';
 import { useTouchDragStore } from '@/store/touchDragStore';
 import { useLibraryDragStore } from '@/store/libraryDragStore';
 import { useTimezoneStore, getTodayInTz } from '@/store/timezoneStore';
@@ -17,14 +22,21 @@ import { TimelineTaskBlock } from '@/components/TimelineTaskBlock';
 import { GroupTimelineBlock } from '@/components/GroupTimelineBlock';
 import { GroupNamePrompt } from '@/components/GroupNamePrompt';
 import { CondensedTaskBlock } from '@/components/CondensedTaskBlock';
-import { timeToMinutes, minutesToTime, snapTo15, formatTime12h, formatHour12h } from '@/hooks/useCurrentTime';
-import { Calendar as CalIcon, Check, Copy, Link, XCircle, Info } from 'lucide-react';
+import { timeToMinutes, minutesToTime, snapTo15, formatTime12h, formatHour12h, getWeekBounds } from '@/hooks/useCurrentTime';
+import { Check, Copy, Layers, Link, XCircle, Info } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { getOccupiedSlots, findValidPosition, clampResize, wouldOverlap, getRoutineConflicts, getCalendarConflicts } from '@/utils/collisionDetection';
 import { clusterTasks, TaskCluster, getZoomForCluster } from '@/utils/taskClustering';
 import { requestPendingMove } from '@/store/reflectionStore';
 import { getIconByName } from '@/lib/iconLibrary';
-import { getTaskScheduleTime } from '@/utils/taskVisibility';
+import { getTaskScheduleTime, isLimboTask } from '@/utils/taskVisibility';
+import { suggestGroupTitle } from '@/lib/suggestGroupTitle';
+import { isInsideTimelineViewport } from '@/lib/scheduleViewport';
+import { computeEffectiveTimelineWindow } from '@/lib/timelineWindow';
+import { useDayWindowPromptStore } from '@/store/dayWindowPromptStore';
+import { useGoalsStore } from '@/store/goalsStore';
+import { getOverBudgetGoalIdsForPlacement } from '@/lib/budgetCheck';
+import { useBudgetPulseStore } from '@/store/budgetPulseStore';
 
 // ---------------------------------------------------------------------------
 // Lane assignment for overlapping timed tasks.
@@ -98,6 +110,14 @@ function _syncHoursFromStore(s: { dayStartHour: number; dayEndHour: number }) {
   END_HOUR = s.dayEndHour;
   HOURS = Array.from({ length: Math.max(0, END_HOUR - START_HOUR) }, (_, i) => START_HOUR + i);
 }
+export function setEffectiveTimelineHours(startHour: number, endHour: number) {
+  const s = Math.max(0, Math.min(23, Math.floor(startHour)));
+  const e = Math.max(s + 1, Math.min(24, Math.floor(endHour)));
+  if (START_HOUR === s && END_HOUR === e) return;
+  START_HOUR = s;
+  END_HOUR = e;
+  HOURS = Array.from({ length: Math.max(0, END_HOUR - START_HOUR) }, (_, i) => START_HOUR + i);
+}
 _syncHoursFromStore(useTaskStore.getState());
 useTaskStore.subscribe((state, prev) => {
   if (state.dayStartHour !== prev.dayStartHour || state.dayEndHour !== prev.dayEndHour) {
@@ -112,7 +132,10 @@ interface TimelineColumnProps {
   isToday: boolean;
   showTimeLabels?: boolean;
   hourHeight?: number;
+  startHour?: number;
+  endHour?: number;
   onZoomToCluster?: (cluster: TaskCluster, targetHourHeight: number, scrollToMin: number) => void;
+  onZoomToSlot?: (time: string, duration: number, targetScale?: number) => void;
 }
 
 function formatDuration(mins: number): string {
@@ -131,30 +154,39 @@ export function CalendarEventBlocks({ date, hourHeight, showTimeLabels }: { date
   const deletedEventIds = useCalendarStore((s) => s.deletedEventIds);
   const eventCategories = useCalendarStore((s) => s.eventCategories);
   const completeEvent = useCalendarStore((s) => s.completeEvent);
+  const uncompleteEvent = useCalendarStore((s) => s.uncompleteEvent);
   const setEditingEvent = useCalendarStore((s) => s.setEditingEvent);
   const visibleCalIds = new Set(calendars.filter(c => c.visible).map(c => c.google_calendar_id));
   const events = allEvents.filter(e => !deletedEventIds.includes(e.id) && !converted.has(calendarEventKey(e)) && visibleCalIds.has(e.calendarId) && eventSpansDate(e, date));
   const timeLabelsLeft = showTimeLabels ? '3.25rem' : '2px';
-  const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clickTimerRef = useRef<{ eventId: string; timer: ReturnType<typeof setTimeout> } | null>(null);
   const [flashId, setFlashId] = useState<string | null>(null);
 
   if (events.length === 0) return null;
 
   const handleClick = (eventId: string) => {
-    if (clickTimerRef.current) {
-      clearTimeout(clickTimerRef.current);
+    const pending = clickTimerRef.current;
+    if (pending) {
+      clearTimeout(pending.timer);
       clickTimerRef.current = null;
-      // Double click — complete
-      completeEvent(eventId);
-      setFlashId(eventId);
-      if (navigator.vibrate) navigator.vibrate(20);
-      setTimeout(() => setFlashId(null), 600);
-    } else {
-      clickTimerRef.current = setTimeout(() => {
-        clickTimerRef.current = null;
-        setEditingEvent(eventId);
-      }, 250);
+      if (pending.eventId === eventId) {
+        // Double-click the same event to toggle its local completion.
+        if (useCalendarStore.getState().isEventCompleted(eventId)) {
+          uncompleteEvent(eventId);
+          setFlashId(null);
+        } else {
+          completeEvent(eventId);
+          setFlashId(eventId);
+          if (navigator.vibrate) navigator.vibrate(20);
+          setTimeout(() => setFlashId(null), 600);
+        }
+        return;
+      }
     }
+    clickTimerRef.current = { eventId, timer: setTimeout(() => {
+      clickTimerRef.current = null;
+      setEditingEvent(eventId);
+    }, 250) };
   };
 
   return (
@@ -163,82 +195,64 @@ export function CalendarEventBlocks({ date, hourHeight, showTimeLabels }: { date
         const mins = timeToMinutes(event.time!);
         const top = ((mins - START_HOUR * 60) / 60) * hourHeight;
         const height = Math.max(((event.duration || 30) / 60) * hourHeight, 14);
-        const cal = calendars.find(c => c.google_calendar_id === event.calendarId);
-        const color = cal?.color || '#4285f4';
         const isCompleted = completedEventIds.includes(event.id);
-        const category = eventCategories[event.id];
+        const category = calendarEventCategory(event, eventCategories);
+        const exactTime = formatTime12h(event.time!);
+        const offGrid = mins % 15 !== 0;
+        // When there isn't enough vertical room for metadata, share the
+        // title row. The complete title and time are always in the tooltip.
+        const compact = height < 56;
+        const description = [event.title, exactTime, category, isCompleted ? 'Completed' : null].filter(Boolean).join(' · ');
 
         return (
           <div
             key={`gcal-${event.id}-${date}`}
             data-task-block
             data-calendar-event
-            className="absolute right-1 z-[5] cursor-default group select-none"
-            style={{ top, height, left: timeLabelsLeft, opacity: 0.25 }}
+            data-completed={isCompleted}
+            data-off-grid={offGrid}
+            data-compact={compact}
+            role="button"
+            tabIndex={0}
+            aria-label={description}
+            title={description}
+            className="absolute right-1 z-[5] cursor-pointer group select-none"
+            style={{ top, height, left: timeLabelsLeft }}
             onClick={() => handleClick(event.id)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                setEditingEvent(event.id);
+              }
+            }}
           >
-            <div
-              className="h-full rounded-[2px] overflow-hidden transition-colors shadow-sm"
-              style={{
-                backgroundColor: isCompleted ? undefined : 'hsl(var(--locked-fill))',
-                border: '1.5px solid hsl(var(--locked-fill))',
-                boxShadow: '0 1px 2px 0 hsl(var(--foreground) / 0.04)',
-              }}
-            >
-              <div className="flex items-start h-full px-2 py-1 overflow-hidden relative">
-                <div className="flex-1 min-w-0">
-                  <div
-                    className={`font-mono leading-tight truncate font-medium ${
-                      isCompleted ? 'line-through text-muted-foreground/40' : ''
-                    }`}
-                    style={{
-                      fontSize: 'var(--ui-task-title)',
-                      lineHeight: 'var(--ui-leading-tight)',
-                      ...(isCompleted ? {} : { color: 'hsl(var(--locked-text))' }),
-                    }}
-                  >
-                    {event.title}
-                  </div>
-                  {height > 24 && (
-                    <div className="flex items-center gap-1 mt-0.5">
-                      <span
-                        className="font-mono"
-                        style={{
-                          fontSize: 'var(--ui-task-meta)',
-                          color: isCompleted ? undefined : 'hsl(var(--locked-text) / 0.7)',
-                          opacity: isCompleted ? 0.5 : 1,
-                        }}
-                      >
-                        {formatTime12h(event.time!)}
-                      </span>
-                      <CalIcon size={9} style={{ color: isCompleted ? undefined : 'hsl(var(--locked-text) / 0.6)' }} />
-                      {category && (
-                        <span
-                          className="font-mono tracking-wider uppercase"
-                          style={{
-                            fontSize: 'var(--ui-task-badge)',
-                            color: isCompleted ? undefined : 'hsl(var(--locked-text) / 0.7)',
-                          }}
-                        >
-                          {category}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-                <AnimatePresence>
-                  {flashId === event.id && (
-                    <motion.div
-                      initial={{ opacity: 0, scale: 0.5 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.5 }}
-                      className="absolute inset-0 flex items-center justify-center bg-primary/10 rounded-[2px]"
-                    >
-                      <Check size={18} className="text-primary" strokeWidth={2.5} />
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+            <div className="paper-calendar-event h-full overflow-hidden relative">
+              <div className="paper-event-content h-full min-w-0 overflow-hidden">
+                <span
+                  className="paper-event-title"
+                  style={{
+                    fontSize: height < 24 ? `min(var(--ui-task-title), ${height >= 20 ? 16 : height >= 16 ? 13 : 11.5}px)` : undefined,
+                    lineHeight: compact ? 1.05 : undefined,
+                    WebkitLineClamp: height >= 80 ? 2 : 1,
+                  }}
+                >
+                  {event.title}
+                </span>
+                <span className="paper-event-time" aria-hidden="true">{exactTime}</span>
               </div>
+              <AnimatePresence>
+                {flashId === event.id && (
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.5 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.5 }}
+                    className="absolute inset-0 flex items-center justify-center bg-primary/10 rounded-[2px]"
+                  >
+                    <Check size={18} className="text-primary" strokeWidth={2.5} />
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           </div>
         );
@@ -346,14 +360,24 @@ export function TimelineColumn({
   isToday,
   showTimeLabels = true,
   hourHeight: hourHeightProp,
+  startHour: startHourProp,
+  endHour: endHourProp,
   onZoomToCluster,
+  onZoomToSlot,
 }: TimelineColumnProps) {
   const HOUR_HEIGHT = hourHeightProp ?? DEFAULT_HOUR_HEIGHT;
   // Subscribe so the column re-renders when the day window changes.
-  useTaskStore((s) => s.dayStartHour);
-  useTaskStore((s) => s.dayEndHour);
-  const { setEditingTask, reorderTask, moveTask, resizeTask, completeTask, canMoveTask, addTask, routinesEnabled, createEmptyGroup } = useTaskStore();
+  const storeDayStart = useTaskStore((s) => s.dayStartHour);
+  const storeDayEnd = useTaskStore((s) => s.dayEndHour);
+  if (startHourProp !== undefined && endHourProp !== undefined) {
+    setEffectiveTimelineHours(startHourProp, endHourProp);
+  } else {
+    const win = computeEffectiveTimelineWindow(storeDayStart, storeDayEnd, tasks);
+    setEffectiveTimelineHours(win.startHour, win.endHour);
+  }
+  const { setEditingTask, reorderTask, moveTask, resizeTask, completeTask, canMoveTask, addTask, routinesEnabled, createEmptyGroup, createGroupFromTasks, bundleTaskIntoGroup, removeTaskFromGroup, reorderGroupChild } = useTaskStore();
   const allStoreTasks = useTaskStore((s) => s.tasks);
+  const goals = useGoalsStore((s) => s.goals);
   const colRef = useRef<HTMLDivElement>(null);
   const [columnWidthPx, setColumnWidthPx] = useState<number | undefined>(undefined);
   const [dragOverTime, setDragOverTime] = useState<string | null>(null);
@@ -401,9 +425,11 @@ export function TimelineColumn({
   const newTaskRef = useRef<HTMLInputElement>(null);
   const proxyInputRef = useRef<HTMLInputElement>(null);
   const { hint: entryHint } = useEntryHint();
+  const compactEntry = !!columnWidthPx && columnWidthPx < 120;
 
   // Hold-to-create-Group: 1.5s pointer hold on empty timeline opens a name prompt.
   const [groupPromptSlot, setGroupPromptSlot] = useState<{ time: string; duration: number } | null>(null);
+  const [bundlePrompt, setBundlePrompt] = useState<{ taskIds: string[]; contextLabel: string; defaultName: string } | null>(null);
   const groupHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const groupHoldStartRef = useRef<{ x: number; y: number; startMin: number } | null>(null);
 
@@ -415,18 +441,91 @@ export function TimelineColumn({
     groupHoldStartRef.current = null;
   }, []);
 
+  const libraryCategories = useLibraryStore((s) => s.categories);
+  const {
+    parsed: parsedNewTask,
+    dismissSpan: dismissNewTaskSpan,
+    resetIgnored: resetNewTaskIgnored,
+    reparse: reparseNewTask,
+  } = useNaturalTitleMeta(newTaskTitle, libraryCategories);
+
   // When the real input mounts, steal focus from the proxy input
+  const autoZoomedInputRef = useRef(false);
   useEffect(() => {
     if (newTaskInput && newTaskRef.current) {
       newTaskRef.current.focus();
     }
-  }, [newTaskInput]);
+    if (!newTaskInput) {
+      resetNewTaskIgnored();
+      autoZoomedInputRef.current = false;
+    }
+  }, [newTaskInput, resetNewTaskIgnored]);
+
+  useEffect(() => {
+    if (!newTaskInput || autoZoomedInputRef.current) return;
+    const activeDuration = parsedNewTask.duration ?? newTaskInput.duration;
+    if (activeDuration <= 15) {
+      autoZoomedInputRef.current = true;
+      onZoomToSlot?.(parsedNewTask.time ?? newTaskInput.time, activeDuration);
+    }
+  }, [newTaskInput, parsedNewTask.duration, parsedNewTask.time, onZoomToSlot]);
 
   // Keep refs in sync with state for synchronous reads inside handleNewTaskSubmit
   // (e.g. when TagAutocomplete fires submit immediately after setState).
   useEffect(() => { newTaskTitleRef.current = newTaskTitle; }, [newTaskTitle]);
   useEffect(() => { newTaskCategoryRef.current = newTaskCategory; }, [newTaskCategory]);
   useEffect(() => { newTaskDueDateRef.current = newTaskDueDate; }, [newTaskDueDate]);
+
+  const resizingOverBudgetGoalIds = useMemo(() => {
+    if (!resizing || !resizePreview) return [];
+    const resizingTask = allStoreTasks.find((t) => t.id === resizing.id);
+    return getOverBudgetGoalIdsForPlacement({
+      tasks: allStoreTasks,
+      goals,
+      date,
+      category: resizingTask?.category,
+      duration: resizePreview.duration,
+      excludeTaskId: resizing.id,
+    });
+  }, [resizing, resizePreview, allStoreTasks, goals, date]);
+
+  const newTaskOverBudgetGoalIds = useMemo(() => {
+    if (!newTaskInput) return [];
+    const activeCat = newTaskCategory ?? parsedNewTask.category;
+    const activeDur = parsedNewTask.duration ?? newTaskInput.duration;
+    return getOverBudgetGoalIdsForPlacement({
+      tasks: allStoreTasks,
+      goals,
+      date,
+      category: activeCat,
+      duration: activeDur,
+    });
+  }, [newTaskInput, newTaskCategory, parsedNewTask.category, parsedNewTask.duration, allStoreTasks, goals, date]);
+
+  const ownedPreviewPulseRef = useRef(false);
+  useEffect(() => {
+    const activeIds =
+      resizingOverBudgetGoalIds.length > 0
+        ? resizingOverBudgetGoalIds
+        : newTaskOverBudgetGoalIds;
+    if (activeIds.length > 0) {
+      ownedPreviewPulseRef.current = true;
+      useBudgetPulseStore.getState().setPreviewPulse({
+        weekStart: getWeekBounds(date).start,
+        goalIds: activeIds,
+        taskId: resizing?.id ?? null,
+      });
+    } else if (ownedPreviewPulseRef.current) {
+      ownedPreviewPulseRef.current = false;
+      useBudgetPulseStore.getState().setPreviewPulse(null);
+    }
+    return () => {
+      if (ownedPreviewPulseRef.current) {
+        ownedPreviewPulseRef.current = false;
+        useBudgetPulseStore.getState().setPreviewPulse(null);
+      }
+    };
+  }, [resizingOverBudgetGoalIds, newTaskOverBudgetGoalIds, date, resizing?.id]);
 
   const showCompletedTasks = useTimezoneStore((s) => s.showCompletedTasks);
   const timezone = useTimezoneStore((s) => s.timezone);
@@ -523,23 +622,8 @@ export function TimelineColumn({
     if (dropGroupId && dropGroupId !== taskId) {
       const { addTaskToGroup } = useTaskStore.getState();
       if (libraryTaskId) {
-        const title = e.dataTransfer.getData('libraryTitle');
         const dur = parseInt(e.dataTransfer.getData('libraryDuration') || '30', 10);
-        const newId = addTask({
-          title,
-          date,
-          time: '09:00',
-          duration: dur,
-          priority: 0,
-          type: 'one-time',
-        });
-        const ok = addTaskToGroup(newId, dropGroupId);
-        if (!ok) {
-          // Revert by removing the just-created task
-          useTaskStore.getState().deleteTask(newId);
-        } else {
-          useLibraryStore.getState().removeItem(libraryTaskId);
-        }
+        scheduleLibraryItem(libraryTaskId, date, '09:00', dur, dropGroupId);
         setDragOverTime(null);
         return;
       }
@@ -555,16 +639,22 @@ export function TimelineColumn({
     }
 
     const mins = getMinutesFromY(e.clientY - dragOffsetRef.current);
-    const snapped = snapTo15(mins);
+    const duration = libraryTaskId
+      ? parseInt(e.dataTransfer.getData('libraryDuration') || '30', 10)
+      : taskDuration;
+    const snapped = Math.max(0, Math.min(24 * 60 - duration, snapTo15(mins)));
 
     // Collision check
     const allTasks = useTaskStore.getState().tasks;
     const excludeId = taskId || undefined;
     const occupiedSlots = getOccupiedSlots(allTasks, date, excludeId, routinesEnabled);
-    const duration = libraryTaskId
-      ? parseInt(e.dataTransfer.getData('libraryDuration') || '30', 10)
-      : taskDuration;
-    const { startMin, blocked } = findValidPosition(snapped, duration, occupiedSlots);
+    const { startMin, blocked } = findValidPosition(
+      snapped,
+      duration,
+      occupiedSlots,
+      Math.min(START_HOUR * 60, snapped),
+      Math.max(END_HOUR * 60, snapped + duration),
+    );
 
     if (blocked) {
       setDragMsg('No space available');
@@ -577,17 +667,8 @@ export function TimelineColumn({
     const newTime = minutesToTime(startMin);
 
     if (libraryTaskId) {
-      const title = e.dataTransfer.getData('libraryTitle');
-      addTask({
-        title,
-        date,
-        time: newTime,
-        duration,
-        priority: 0,
-        type: 'one-time',
-      });
-      // Remove from library after scheduling
-      useLibraryStore.getState().removeItem(libraryTaskId);
+      scheduleLibraryItem(libraryTaskId, date, newTime, duration);
+      useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, duration);
       setDragOverTime(null);
       return;
     }
@@ -606,11 +687,13 @@ export function TimelineColumn({
         return;
       }
       moveTask(taskId, date, newTime);
+      useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, duration);
     } else {
       reorderTask(taskId, newTime);
+      useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, duration);
     }
     setDragOverTime(null);
-  }, [date, getMinutesFromY, canMoveTask, moveTask, reorderTask, addTask]);
+  }, [date, getMinutesFromY, canMoveTask, moveTask, reorderTask]);
 
   // Resize — completely silent, no dialogs.
   // LOCKED tasks are allowed to resize via the timing handles (duration only);
@@ -637,34 +720,45 @@ export function TimelineColumn({
       const deltaMinutes = (deltaY / HOUR_HEIGHT) * 60;
 
       // Get collision bounds. When resizing a Group container, its own children
-      // should not block the resize because they live inside that container.
+      // should not block the resize. When resizing a child inside a Group, its
+      // parent Group and siblings should not block the resize.
       const allTasks = useTaskStore.getState().tasks;
       const resizingTask = allTasks.find((t) => t.id === resizing.id);
+      const isGroupChild = !!resizingTask?.groupId;
       const occupiedSlots = getOccupiedSlots(allTasks, date, resizing.id, routinesEnabled).filter((slot) => {
-        if (resizingTask?.type !== 'group') return true;
-        const child = allTasks.find((t) => t.id === slot.id);
-        return child?.groupId !== resizing.id;
+        if (resizingTask?.type === 'group') {
+          const child = allTasks.find((t) => t.id === slot.id);
+          return child?.groupId !== resizing.id;
+        }
+        if (resizingTask?.groupId) {
+          if (slot.id === resizingTask.groupId) return false;
+          const sibling = allTasks.find((t) => t.id === slot.id);
+          return sibling?.groupId !== resizingTask.groupId;
+        }
+        return true;
       });
       const origStartMin = timeToMinutes(resizing.origTime);
       const origEndMin = origStartMin + resizing.origDuration;
-      const bounds = clampResize(resizing.id, resizing.edge, origStartMin, origEndMin, occupiedSlots);
+      const bounds = clampResize(resizing.id, resizing.edge, origStartMin, origEndMin, occupiedSlots, 0, 24 * 60);
+      const stepSnap = isGroupChild ? (m: number) => Math.round(m / 5) * 5 : snapTo15;
+      const minDur = isGroupChild ? 5 : 15;
 
       if (resizing.edge === 'bottom') {
-        const newDuration = snapTo15(resizing.origDuration + deltaMinutes);
-        const clamped = Math.max(15, newDuration);
+        const newDuration = stepSnap(resizing.origDuration + deltaMinutes);
+        const clamped = Math.max(minDur, newDuration);
         // Clamp end to not exceed next task
         const newEnd = origStartMin + clamped;
         const clampedEnd = Math.min(newEnd, bounds.maxEnd);
-        const finalDuration = Math.max(15, clampedEnd - origStartMin);
+        const finalDuration = Math.max(minDur, clampedEnd - origStartMin);
         resizeCommitRef.current = { time: resizing.origTime, duration: finalDuration };
         setResizePreview(resizeCommitRef.current);
       } else {
         const origStart = timeToMinutes(resizing.origTime);
-        const newStart = snapTo15(origStart + deltaMinutes);
+        const newStart = stepSnap(origStart + deltaMinutes);
         // Clamp start to not go past previous task
         const clampedStart = Math.max(newStart, bounds.minStart);
         const newDuration = resizing.origDuration + (origStart - clampedStart);
-        if (newDuration >= 15) {
+        if (newDuration >= minDur) {
           resizeCommitRef.current = { time: minutesToTime(clampedStart), duration: newDuration };
           setResizePreview(resizeCommitRef.current);
         }
@@ -675,7 +769,10 @@ export function TimelineColumn({
     const handleUp = () => {
       const commit = resizeCommitRef.current;
       resizeCommitRef.current = null;
-      if (commit) resizeTask(resizing.id, commit.time, commit.duration);
+      if (commit) {
+        resizeTask(resizing.id, commit.time, commit.duration);
+        useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(timeToMinutes(commit.time), commit.duration);
+      }
       setResizing(null);
       setResizePreview(null);
       setTimeout(() => { didDragRef.current = false; }, 50);
@@ -882,59 +979,56 @@ export function TimelineColumn({
     // Read from refs so values set synchronously (e.g. by TagAutocomplete just
     // before invoking submit) are visible even if React hasn't re-rendered yet.
     const rawTitle = selection?.title ?? (newTaskTitleRef.current || newTaskTitle);
-    const cleanTitle = rawTitle.replace(/#\S*$/, '').replace(/\/\/\S*$/, '').replace(/@\S*$/, '').trim();
+    const typed = reparseNewTask(rawTitle);
+    const cleanTitle = typed.title;
     if (!newTaskInput || !cleanTitle) {
       setNewTaskInput(null);
       setNewTaskCategory(undefined);
       setNewTaskDueDate(undefined);
+      resetNewTaskIgnored();
       return;
     }
 
-    const category = selection?.category ?? newTaskCategoryRef.current ?? newTaskCategory;
-    const dueDate = selection?.dueDate ?? newTaskDueDateRef.current ?? newTaskDueDate;
+    const category = selection?.category ?? newTaskCategoryRef.current ?? newTaskCategory ?? typed.category;
+    const dueDate = selection?.dueDate ?? newTaskDueDateRef.current ?? newTaskDueDate ?? typed.dueDate;
+    const duration = typed.duration ?? newTaskInput.duration;
+    let time = typed.time ?? newTaskInput.time;
 
     // Collision check before creating
     const allTasks = useTaskStore.getState().tasks;
     const occupiedSlots = getOccupiedSlots(allTasks, date, undefined, routinesEnabled);
-    const startMin = timeToMinutes(newTaskInput.time);
-    if (wouldOverlap(startMin, newTaskInput.duration, occupiedSlots)) {
-      const { startMin: validStart, blocked } = findValidPosition(startMin, newTaskInput.duration, occupiedSlots);
+    const startMin = timeToMinutes(time);
+    if (wouldOverlap(startMin, duration, occupiedSlots)) {
+      const { startMin: validStart, blocked } = findValidPosition(startMin, duration, occupiedSlots);
       if (blocked) {
         setDragMsg('No space available');
         setTimeout(() => setDragMsg(''), 2000);
         setNewTaskInput(null);
         setNewTaskCategory(undefined);
         setNewTaskDueDate(undefined);
+        resetNewTaskIgnored();
         return;
       }
-      addTask({
-        title: cleanTitle,
-        date,
-        time: minutesToTime(validStart),
-        duration: newTaskInput.duration,
-        priority: 0,
-        type: 'one-time',
-        category,
-        dueDate,
-      });
-    } else {
-      addTask({
-        title: cleanTitle,
-        date,
-        time: newTaskInput.time,
-        duration: newTaskInput.duration,
-        priority: 0,
-        type: 'one-time',
-        category,
-        dueDate,
-      });
+      time = minutesToTime(validStart);
     }
+    const id = addTask({
+      ...taskTitleFields(cleanTitle),
+      date,
+      time,
+      duration,
+      priority: 0,
+      type: 'one-time',
+      category,
+      dueDate,
+    });
+    void finishTaskCapture(id);
     incrementEntryCount();
     setNewTaskInput(null);
     setNewTaskTitle('');
     setNewTaskCategory(undefined);
     setNewTaskDueDate(undefined);
-  }, [newTaskInput, newTaskTitle, newTaskCategory, newTaskDueDate, date, addTask]);
+    resetNewTaskIgnored();
+  }, [newTaskInput, newTaskTitle, newTaskCategory, newTaskDueDate, date, addTask, reparseNewTask, resetNewTaskIgnored, routinesEnabled]);
 
   const creatingPreview = creating ? (() => {
     const startMin = Math.min(creating.startMin, creating.currentMin);
@@ -985,17 +1079,23 @@ export function TimelineColumn({
 
     // Calculate target time from tap position
     const mins = getMinutesFromY(e.clientY);
-    const snapped = snapTo15(mins);
 
     // Round carried duration to nearest 15-min (≥15) so dropped tasks always
     // land on a clean grid increment, regardless of where they came from.
     const dropDuration = roundCarriedDuration(carried.duration);
+    const snapped = Math.max(0, Math.min(24 * 60 - dropDuration, snapTo15(mins)));
 
     // Collision check for carry drop
     const allTasks = useTaskStore.getState().tasks;
     const excludeId = carried.fromLibrary ? undefined : carried.taskId;
     const occupiedSlots = getOccupiedSlots(allTasks, date, excludeId, routinesEnabled);
-    const { startMin, blocked } = findValidPosition(snapped, dropDuration, occupiedSlots);
+    const { startMin, blocked } = findValidPosition(
+      snapped,
+      dropDuration,
+      occupiedSlots,
+      Math.min(START_HOUR * 60, snapped),
+      Math.max(END_HOUR * 60, snapped + dropDuration),
+    );
 
     if (blocked) {
       setDragMsg('No space available');
@@ -1010,34 +1110,20 @@ export function TimelineColumn({
     if (!dropped) return;
 
     if (dropped.fromLibrary && dropped.libraryItemId) {
-      const libItem = useLibraryStore.getState().items.find(i => i.id === dropped.libraryItemId);
-      addTask({
-        title: dropped.title,
-        date,
-        time: newTime,
-        duration: dropDuration,
-        priority: 0,
-        type: 'one-time',
-        ...(libItem ? {
-          dueDate: libItem.dueDate ?? undefined,
-          description: libItem.note || undefined,
-          category: libItem.category || undefined,
-          icon: libItem.icon || undefined,
-          subtasks: libItem.subtasks,
-          attachments: libItem.attachments,
-        } : {}),
-      } as any);
-      // Remove from library after placing on schedule
-      useLibraryStore.getState().removeItem(dropped.libraryItemId);
+      if (!scheduleLibraryItem(dropped.libraryItemId, date, newTime, dropDuration)) return;
+      useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, dropDuration);
       window.dispatchEvent(new CustomEvent('tutorial:task-scheduled'));
     } else if (dropped.fromWaitingRoom) {
+      const task = allTasks.find(task => task.id === dropped.taskId);
+      if (!task || !isLimboTask(task)) return;
       const { updateTask } = useTaskStore.getState();
       updateTask(dropped.taskId, {
         inWaitingRoom: false,
         date,
         time: newTime,
         duration: dropDuration,
-      } as any);
+      });
+      useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, dropDuration);
     } else {
       // Regular scheduled task (incl. tasks picked up from a Group)
       if (dropped.fromDate !== date) {
@@ -1048,11 +1134,13 @@ export function TimelineColumn({
           return;
         }
         moveTask(dropped.taskId, date, newTime, dropDuration);
+        useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, dropDuration);
       } else {
         reorderTask(dropped.taskId, newTime, dropDuration);
+        useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, dropDuration);
       }
     }
-  }, [date, getMinutesFromY, addTask, canMoveTask, moveTask, reorderTask]);
+  }, [date, getMinutesFromY, canMoveTask, moveTask, reorderTask]);
 
   // Touch drop handler — listens for touchend globally when a touch drag is active
   useEffect(() => {
@@ -1063,8 +1151,9 @@ export function TimelineColumn({
       const touch = e.changedTouches[0];
       const rect = colRef.current.getBoundingClientRect();
 
-      // Check if the finger ended over this column
+      // Check if the finger ended over the visible portion of this column.
       if (
+        isInsideTimelineViewport(colRef.current, touch.clientX, touch.clientY) &&
         touch.clientX >= rect.left &&
         touch.clientX <= rect.right &&
         touch.clientY >= rect.top &&
@@ -1078,20 +1167,7 @@ export function TimelineColumn({
         if (dropGroupId && (dragging.type !== 'task' || dropGroupId !== dragging.id)) {
           const { addTaskToGroup } = useTaskStore.getState();
           if (dragging.type === 'library') {
-            const newId = addTask({
-              title: dragging.title,
-              date,
-              time: '09:00',
-              duration: dragging.duration,
-              priority: 0,
-              type: 'one-time',
-            });
-            const ok = addTaskToGroup(newId, dropGroupId);
-            if (!ok) {
-              useTaskStore.getState().deleteTask(newId);
-            } else if (dragging.id) {
-              useLibraryStore.getState().removeItem(dragging.id);
-            }
+            scheduleLibraryItem(dragging.id, date, '09:00', dragging.duration, dropGroupId);
           } else if (dragging.type === 'waitingRoom') {
             const { updateTask } = useTaskStore.getState();
             updateTask(dragging.id, { inWaitingRoom: false, date, time: '09:00' } as any);
@@ -1114,14 +1190,20 @@ export function TimelineColumn({
         // Use dragOffset to place task at its top edge, not finger position
         const y = touch.clientY - rect.top - dragOffsetRef.current;
         const mins = START_HOUR * 60 + (y / HOUR_HEIGHT) * 60;
-        const snapped = snapTo15(mins);
+        const duration = dragging.duration || 30;
+        const snapped = Math.max(0, Math.min(24 * 60 - duration, snapTo15(mins)));
 
         // Collision check for touch drop
         const allTasks = useTaskStore.getState().tasks;
         const excludeId = dragging.type === 'task' ? dragging.id : undefined;
-        const duration = dragging.duration || 30;
         const occupiedSlots = getOccupiedSlots(allTasks, date, excludeId, routinesEnabled);
-        const { startMin, blocked } = findValidPosition(snapped, duration, occupiedSlots);
+        const { startMin, blocked } = findValidPosition(
+          snapped,
+          duration,
+          occupiedSlots,
+          Math.min(START_HOUR * 60, snapped),
+          Math.max(END_HOUR * 60, snapped + duration),
+        );
 
         if (blocked) {
           setDragMsg('No space available');
@@ -1134,16 +1216,8 @@ export function TimelineColumn({
         const newTime = minutesToTime(startMin);
 
         if (dragging.type === 'library') {
-          addTask({
-            title: dragging.title,
-            date,
-            time: newTime,
-            duration: dragging.duration,
-            priority: 0,
-            type: 'one-time',
-          });
-          // Remove from library after scheduling
-          if (dragging.id) useLibraryStore.getState().removeItem(dragging.id);
+          scheduleLibraryItem(dragging.id, date, newTime, duration);
+          useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, duration);
         } else if (dragging.type === 'waitingRoom') {
           const { updateTask } = useTaskStore.getState();
           updateTask(dragging.id, {
@@ -1151,6 +1225,7 @@ export function TimelineColumn({
             date,
             time: newTime,
           } as any);
+          useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, duration);
         } else if (dragging.type === 'task') {
           if (dragging.sourceDate && dragging.sourceDate !== date) {
             const validation = canMoveTask(dragging.id, date, newTime);
@@ -1159,9 +1234,11 @@ export function TimelineColumn({
               requestPendingMove({ taskId: dragging.id, newDate: date, newTime, violation });
             } else {
               moveTask(dragging.id, date, newTime);
+              useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, duration);
             }
           } else {
             reorderTask(dragging.id, newTime);
+            useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, duration);
           }
         }
 
@@ -1171,7 +1248,7 @@ export function TimelineColumn({
 
     window.addEventListener('touchend', handleGlobalTouchEnd);
     return () => window.removeEventListener('touchend', handleGlobalTouchEnd);
-  }, [date, HOUR_HEIGHT, addTask, canMoveTask, moveTask, reorderTask]);
+  }, [date, HOUR_HEIGHT, canMoveTask, moveTask, reorderTask]);
 
   // Track touch drag ghost position over this column for live drop preview
   const touchDragging = useTouchDragStore((s) => s.dragging);
@@ -1179,6 +1256,7 @@ export function TimelineColumn({
 
   const touchDropPreview = (() => {
     if (!touchDragging || !touchGhostPos || !colRef.current) return null;
+    if (!isInsideTimelineViewport(colRef.current, touchGhostPos.x, touchGhostPos.y)) return null;
     const rect = colRef.current.getBoundingClientRect();
     if (touchGhostPos.x < rect.left || touchGhostPos.x > rect.right) return null;
     const y = touchGhostPos.y - rect.top - dragOffsetRef.current;
@@ -1187,7 +1265,18 @@ export function TimelineColumn({
     const duration = touchDragging.duration || 30;
     const top = ((snapped - START_HOUR * 60) / 60) * HOUR_HEIGHT;
     const height = Math.max((duration / 60) * HOUR_HEIGHT, 22);
-    return { top, height, time: minutesToTime(snapped), duration };
+    const draggingCat = touchDragging.type === 'library'
+      ? useLibraryStore.getState().items.find((i) => i.id === touchDragging.id)?.category
+      : useTaskStore.getState().tasks.find((t) => t.id === touchDragging.id)?.category;
+    const overBudgetGoalIds = getOverBudgetGoalIdsForPlacement({
+      tasks: allStoreTasks,
+      goals,
+      date,
+      category: draggingCat,
+      duration,
+      excludeTaskId: touchDragging.type === 'task' ? touchDragging.id : undefined,
+    });
+    return { top, height, time: minutesToTime(snapped), duration, overBudgetGoalIds };
   })();
 
   // ─── Library drag preview ─────────────────────────────────
@@ -1201,6 +1290,7 @@ export function TimelineColumn({
 
   const libraryDropPreview = (() => {
     if (!libDragActive || !libDragItem || !colRef.current) return null;
+    if (!isInsideTimelineViewport(colRef.current, libDragX, libDragY)) return null;
     const rect = colRef.current.getBoundingClientRect();
     if (libDragX < rect.left || libDragX > rect.right) return null;
     if (libDragY < rect.top || libDragY > rect.bottom) return null;
@@ -1209,12 +1299,25 @@ export function TimelineColumn({
     const duration = Math.max(15, libDragItem.duration || 30);
     // Anchor the block's START at the pointer (matches the actual drop logic,
     // which uses snapTo15(mins) as the start time).
-    const snapped = snapTo15(mins);
+    const snapped = Math.max(0, Math.min(24 * 60 - duration, snapTo15(mins)));
     const top = ((snapped - START_HOUR * 60) / 60) * HOUR_HEIGHT;
     const height = Math.max((duration / 60) * HOUR_HEIGHT, 22);
     // Collision check
     const occupied = getOccupiedSlots(useTaskStore.getState().tasks, date);
-    const { blocked } = findValidPosition(snapped, duration, occupied);
+    const { blocked } = findValidPosition(
+      snapped,
+      duration,
+      occupied,
+      Math.min(START_HOUR * 60, snapped),
+      Math.max(END_HOUR * 60, snapped + duration),
+    );
+    const overBudget = !blocked && getOverBudgetGoalIdsForPlacement({
+      tasks: allStoreTasks,
+      goals,
+      date,
+      category: libDragItem.category,
+      duration,
+    }).length > 0;
     return {
       top,
       height,
@@ -1222,6 +1325,7 @@ export function TimelineColumn({
       duration,
       title: libDragItem.title,
       blocked,
+      overBudget,
       Icon: getIconByName(libDragItem.icon) || null,
     };
   })();
@@ -1238,33 +1342,21 @@ export function TimelineColumn({
   const scheduledDragCopyMode = useScheduledDragStore((s) => s.copyMode);
   const scheduledDragRelinkMode = useScheduledDragStore((s) => s.relinkMode);
   const scheduledDragRelinkTargetId = useScheduledDragStore((s) => s.relinkTargetId);
-
-  // Track whether the active drag is hovering over any Group block (drop-to-add)
-  useEffect(() => {
-    if (!scheduledDragActive) return;
-    const handleMove = (e: PointerEvent) => {
-      const s = useScheduledDragStore.getState();
-      if (!s.active || !s.taskId) return;
-      const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
-      const groupEl = el?.closest('[data-group-block]') as HTMLElement | null;
-      const groupId = groupEl?.getAttribute('data-group-id') || null;
-      // Don't treat the dragged group itself as a drop target
-      const validGroupId = groupId && groupId !== s.taskId ? groupId : null;
-      if (s.dropTargetGroupId !== validGroupId) {
-        useScheduledDragStore.getState().setDropTargetGroup(validGroupId);
-      }
-    };
-    window.addEventListener('pointermove', handleMove);
-    return () => window.removeEventListener('pointermove', handleMove);
-  }, [scheduledDragActive]);
+  const scheduledDragBundleTargetId = useScheduledDragStore((s) => s.bundleTargetId);
+  const scheduledDragDropGroupId = useScheduledDragStore((s) => s.dropTargetGroupId);
 
   // Scheduled drag: single global drop handler — only the column matching targetDate processes it
   useEffect(() => {
     if (!scheduledDragActive) return;
-    const handleUp = () => {
+    const handleUp = (e: PointerEvent) => {
       const state = useScheduledDragStore.getState();
       if (!state.active || state.currentMinutes === null || !state.taskId) {
         return; // let another column or cancel handle it
+      }
+
+      if (colRef.current && !isInsideTimelineViewport(colRef.current, e.clientX, e.clientY)) {
+        useScheduledDragStore.getState().cancel();
+        return;
       }
 
       // ── Drop INTO a Group ────────────────────────────────────────────────
@@ -1275,7 +1367,7 @@ export function TimelineColumn({
         // Only one column should handle this — the one whose date matches the group's date.
         const group = useTaskStore.getState().tasks.find((t) => t.id === groupId);
         if (!group || group.date !== date) return;
-        const ok = useTaskStore.getState().addTaskToGroup(state.taskId, groupId);
+        const ok = useTaskStore.getState().bundleTaskIntoGroup(state.taskId, groupId);
         if (!ok && state.currentMinutes !== null) {
           setDragMsgTop(((state.currentMinutes - START_HOUR * 60) / 60) * HOUR_HEIGHT);
           setDragMsg("Couldn't add to Group");
@@ -1287,6 +1379,26 @@ export function TimelineColumn({
 
       // Only the column that matches targetDate should process the drop
       if (state.targetDate !== date) return;
+
+      // ── Bundle two loose tasks into a named Group ──────────────────────
+      if (state.bundleTargetId && state.bundleTargetId !== state.taskId) {
+        const allTasks = useTaskStore.getState().tasks;
+        const dragged = allTasks.find((t) => t.id === state.taskId);
+        const target = allTasks.find((t) => t.id === state.bundleTargetId);
+        useScheduledDragStore.getState().endDrag();
+        if (dragged && target) {
+          setBundlePrompt({
+            taskIds: [target.id, dragged.id],
+            contextLabel: `Group "${target.title}" + "${dragged.title}"`,
+            defaultName: suggestGroupTitle({
+              tasks: [target, dragged],
+              categories: libraryCategories,
+              time: target.time ?? dragged.time,
+            }),
+          });
+        }
+        return;
+      }
 
       // ── Completed library-item block (id prefix `lib:`) ─────────────────
       // These are synthesized in DayView from library items completed as
@@ -1349,6 +1461,7 @@ export function TimelineColumn({
             isRoutine: sourceTask.isRoutine,
             dueDate: sourceTask.dueDate,
           });
+          useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(state.currentMinutes, sourceTask.duration || 30);
         }
         useScheduledDragStore.getState().endDrag();
         return;
@@ -1419,7 +1532,14 @@ export function TimelineColumn({
         return;
       }
 
-      if (state.sourceDate && state.sourceDate !== state.targetDate) {
+      const draggedTask = useTaskStore.getState().tasks.find((t) => t.id === state.taskId);
+      const effectiveDuration = draggedTask?.duration || state.duration || 30;
+      if (draggedTask?.groupId && state.reorderGroupOrder !== null) {
+        reorderGroupChild(state.taskId, state.reorderGroupOrder);
+      } else if (draggedTask?.groupId) {
+        removeTaskFromGroup(state.taskId, state.targetDate || date, newTime);
+        useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(state.currentMinutes, effectiveDuration);
+      } else if (state.sourceDate && state.sourceDate !== state.targetDate) {
         const validation = canMoveTask(state.taskId, state.targetDate, state.currentMinutes !== null ? minutesToTime(state.currentMinutes) : undefined);
         if (!validation.allowed) {
           const violation = 'reason' in validation ? validation.reason : 'Cannot move';
@@ -1428,8 +1548,10 @@ export function TimelineColumn({
           return;
         }
         moveTask(state.taskId, state.targetDate, newTime);
+        useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(state.currentMinutes, effectiveDuration);
       } else {
         reorderTask(state.taskId, newTime);
+        useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(state.currentMinutes, effectiveDuration);
       }
       useScheduledDragStore.getState().endDrag();
     };
@@ -1460,11 +1582,11 @@ export function TimelineColumn({
           style={{ top: i * HOUR_HEIGHT }}
         >
           {showTimeLabels && (
-            <div className="w-[3.25rem] shrink-0 font-mono text-muted-foreground/70 font-medium -mt-2 text-right pr-2 select-none" style={{ fontSize: 'var(--ui-text-base)' }}>
+            <div className="w-[3.25rem] shrink-0 font-mono text-muted-foreground/70 font-medium text-right pr-2 select-none" style={{ fontSize: 'var(--ui-text-base)', marginTop: i === 0 ? 0 : '-0.5rem' }}>
               {formatHour12h(hour)}
             </div>
           )}
-          <div className="flex-1 border-t border-border/50" />
+          <div className="paper-hourline flex-1 border-t border-border/50" />
         </div>
       ))}
 
@@ -1478,13 +1600,13 @@ export function TimelineColumn({
           <Fragment key={`h30-${hour}`}>
             {/* Full-width grid line */}
             <div
-              className="absolute right-0 border-t border-border"
+              className="paper-subline absolute right-0 border-t border-border"
               style={{ top: topPos, left: timeLabelsWidth, opacity: lineOpacity, transition: 'opacity 0.15s ease' }}
             />
             {/* Gutter marker — right-aligned to time label column */}
             {showTimeLabels && (
               <div
-                className="absolute border-t border-muted-foreground/70"
+                className="paper-subline absolute border-t border-muted-foreground/70"
                 style={{ top: topPos, left: 'calc(3.25rem - 16px)', width: 12, opacity: markerOpacity, transition: 'opacity 0.15s ease' }}
               />
             )}
@@ -1505,13 +1627,13 @@ export function TimelineColumn({
                 <Fragment key={q}>
                   {/* Full-width grid line */}
                   <div
-                    className="absolute right-0 border-t border-border"
+                    className="paper-subline absolute right-0 border-t border-border"
                     style={{ top: topPos, left: timeLabelsWidth, opacity: lineOpacity, transition: 'opacity 0.15s ease' }}
                   />
                   {/* Gutter marker */}
                   {showTimeLabels && (
                     <div
-                      className="absolute border-t border-muted-foreground/70"
+                      className="paper-subline absolute border-t border-muted-foreground/70"
                       style={{ top: topPos, left: 'calc(3.25rem - 12px)', width: 8, opacity: markerOpacity, transition: 'opacity 0.15s ease' }}
                     />
                   )}
@@ -1525,7 +1647,7 @@ export function TimelineColumn({
       {/* Now line */}
       {isToday && nowTop > 0 && nowTop < HOURS.length * HOUR_HEIGHT && (
         <div
-          className="absolute right-0 z-30 pointer-events-none"
+          className="paper-now absolute right-0 z-30 pointer-events-none"
           style={{ top: nowTop, left: timeLabelsWidth }}
         >
           <div className="h-[1.5px] bg-primary" />
@@ -1536,6 +1658,7 @@ export function TimelineColumn({
       {/* Drop target indicator — shows a preview block */}
       {dragOverTime && (
         <div
+          data-timeline-preview
           className="absolute right-1 z-20 pointer-events-none"
           style={{
             top: ((timeToMinutes(dragOverTime) - START_HOUR * 60) / 60) * HOUR_HEIGHT,
@@ -1543,9 +1666,12 @@ export function TimelineColumn({
             left: showTimeLabels ? '3.25rem' : '2px',
           }}
         >
-          <div className={`h-full rounded-[2px] border border-dashed ${dragValid ? 'border-primary/40 bg-primary/[0.06]' : 'border-destructive/40 bg-destructive/[0.04]'}`}>
-            <div className="px-2 py-1">
-              <span className={`text-[10px] font-mono tracking-wider ${dragValid ? 'text-primary/50' : 'text-destructive/60'}`}>
+          <div
+            data-blocked={!dragValid || undefined}
+            className={`paper-create-preview h-full rounded-[2px] border border-dashed ${dragValid ? 'border-primary/40 bg-primary/[0.06]' : 'border-destructive/40 bg-destructive/[0.04]'}`}
+          >
+            <div className="py-1" style={{ paddingLeft: 'var(--ui-space-md)', paddingRight: 'var(--ui-space-md)' }}>
+              <span className={`paper-create-meta text-[10px] font-mono tracking-wider ${dragValid ? 'text-primary/50' : 'text-destructive/60'}`}>
                 {formatTime12h(dragOverTime)} · {formatDuration(dragOverDuration)}
               </span>
             </div>
@@ -1556,6 +1682,7 @@ export function TimelineColumn({
       {/* Touch drag drop preview */}
       {touchDropPreview && (
         <div
+          data-timeline-preview
           className="absolute right-1 z-20 pointer-events-none"
           style={{
             top: touchDropPreview.top,
@@ -1563,9 +1690,12 @@ export function TimelineColumn({
             left: showTimeLabels ? '3.25rem' : '2px',
           }}
         >
-          <div className="h-full rounded-[2px] border border-dashed border-primary/40 bg-primary/[0.06]">
-            <div className="px-2 py-1">
-              <span className="text-[10px] font-mono text-primary/50">
+          <div
+            data-budget-block-pulse={touchDropPreview.overBudgetGoalIds.length > 0 ? 'active' : undefined}
+            className="paper-create-preview h-full rounded-[2px] border border-dashed border-primary/40 bg-primary/[0.06]"
+          >
+            <div className="py-1" style={{ paddingLeft: 'var(--ui-space-md)', paddingRight: 'var(--ui-space-md)' }}>
+              <span className="paper-create-meta text-[10px] font-mono text-primary/50">
                 {formatTime12h(touchDropPreview.time)} · {formatDuration(touchDropPreview.duration)}
               </span>
             </div>
@@ -1576,6 +1706,7 @@ export function TimelineColumn({
       {/* Library click-and-drag drop preview — styled like a real task block */}
       {libraryDropPreview && (
         <div
+          data-timeline-preview
           className="absolute right-1 z-30 pointer-events-none"
           style={{
             top: libraryDropPreview.top,
@@ -1584,28 +1715,31 @@ export function TimelineColumn({
           }}
         >
           <div
-            className={`h-full rounded-[3px] border-2 border-dashed flex items-center gap-1.5 px-2 py-1 backdrop-blur-sm ${
+            data-blocked={libraryDropPreview.blocked || undefined}
+            data-budget-block-pulse={libraryDropPreview.overBudget ? 'active' : undefined}
+            className={`paper-drop-preview h-full rounded-[3px] border-2 border-dashed flex items-start gap-1.5 py-1 backdrop-blur-sm ${
               libraryDropPreview.blocked
                 ? 'border-destructive/60 bg-destructive/[0.08]'
                 : 'border-primary/70 bg-primary/[0.12]'
             }`}
+            style={{ paddingLeft: 'var(--ui-space-md)', paddingRight: 'var(--ui-space-md)' }}
           >
             {libraryDropPreview.Icon && (
               <libraryDropPreview.Icon
                 size={12}
-                className={libraryDropPreview.blocked ? 'text-destructive/70 shrink-0' : 'text-primary/80 shrink-0'}
+                className={libraryDropPreview.blocked ? 'mt-1 text-destructive/70 shrink-0' : 'mt-1 text-muted-foreground shrink-0'}
               />
             )}
             <div className="flex-1 min-w-0">
               <div
-                className={`text-[11px] font-mono font-medium truncate leading-tight ${
+                className={`paper-create-title text-[11px] font-mono font-medium truncate leading-tight ${
                   libraryDropPreview.blocked ? 'text-destructive/80' : 'text-primary'
                 }`}
               >
                 {libraryDropPreview.title}
               </div>
               <div
-                className={`text-[9px] font-mono tracking-wider truncate ${
+                className={`paper-create-meta text-[9px] font-mono tracking-wider truncate mt-0.5 ${
                   libraryDropPreview.blocked ? 'text-destructive/60' : 'text-primary/60'
                 }`}
               >
@@ -1709,10 +1843,119 @@ export function TimelineColumn({
             // gets ~1/laneCount of the column. If that's too narrow to fit
             // any legible text, fall back to an icon-only glyph.
             const perLanePx = columnWidthPx ? (columnWidthPx / Math.max(1, laneCount)) : Infinity;
-            const iconOnly = perLanePx < 70;
+            const iconOnly = perLanePx < 44;
 
-            // Groups have their own compact representation (single block, no inline expansion).
+            // Groups collapse into a single named block when zoomed out and expand
+            // inline into individual tasks once zoomed in enough for text to fit.
             if ((task as Task).type === 'group') {
+              const groupChildren = allStoreTasks
+                .filter((c) => c.groupId === task.id && !c.archivedAt)
+                .sort((a, b) => (a.groupOrder ?? 0) - (b.groupOrder ?? 0));
+              const minChildDuration = groupChildren.length > 0
+                ? Math.min(...groupChildren.map((c) => c.duration || 15))
+                : 0;
+              const fitThresholdPx = comfortMode ? 26 : 21;
+              // Anchor the expand threshold at >= 15m so shifting an item to 5m/10m never collapses the Group.
+              const expandBasisDuration = Math.max(15, minChildDuration);
+              const neededExpandScale = minChildDuration > 0 ? (fitThresholdPx * 60) / expandBasisDuration : 0;
+              const groupExpanded = groupChildren.length > 0 && !isResizingThis && HOUR_HEIGHT >= neededExpandScale - 0.5;
+
+              if (groupExpanded) {
+                const completedChildren = groupChildren.filter((c) => c.completed).length;
+                const isGroupDropHover = scheduledDragActive && scheduledDragDropGroupId === task.id && scheduledDragTaskId !== task.id;
+                let fallbackOffset = 0;
+                const railLeft = showTimeLabels ? '3.25rem' : '2px';
+                const anchorAbove = top >= 26;
+                const tabTop = anchorAbove ? top - 2 : 0;
+                return (
+                  <Fragment key={task.id}>
+                    <div
+                      data-group-expanded
+                      data-group-block
+                      data-group-id={task.id}
+                      className="absolute right-1 z-[8] rounded-r-sm border-l-2 transition-colors"
+                      style={{
+                        top,
+                        height,
+                        left: railLeft,
+                        borderLeftColor: isGroupDropHover
+                          ? 'var(--paper-now)'
+                          : 'color-mix(in srgb, var(--paper-ink) 32%, transparent)',
+                        backgroundColor: isGroupDropHover
+                          ? 'color-mix(in srgb, var(--paper-now) 7%, transparent)'
+                          : 'color-mix(in srgb, var(--paper-ink) 2.5%, transparent)',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      data-group-label
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingTask(task.id);
+                      }}
+                      className="absolute z-[25] inline-flex items-center gap-1.5 whitespace-nowrap rounded-[5px] transition-colors"
+                      style={{
+                        top: tabTop,
+                        transform: anchorAbove ? 'translateY(-100%)' : undefined,
+                        left: showTimeLabels ? 'calc(3.25rem + 6px)' : '8px',
+                        maxWidth: showTimeLabels ? 'calc(100% - 3.25rem - 12px)' : 'calc(100% - 14px)',
+                        padding: '3px 8px',
+                        background: 'var(--paper-fill)',
+                        border: '1px solid var(--paper-line)',
+                        boxShadow: '0 2px 8px rgb(25 25 23 / 0.12)',
+                        fontFamily: 'var(--paper-font)',
+                        fontSize: '13px',
+                        lineHeight: 1.2,
+                        color: 'var(--paper-ink)',
+                      }}
+                      title={`Edit or ungroup "${task.title}"`}
+                    >
+                      <Layers size={13} strokeWidth={1.6} className="shrink-0" style={{ color: 'var(--paper-ink)' }} />
+                      <span className="min-w-0 truncate font-normal tracking-[-0.015em]">{task.title}</span>
+                      <span className="shrink-0 font-mono text-[11px]" style={{ color: 'var(--paper-dim)' }}>
+                        {completedChildren}/{groupChildren.length}
+                      </span>
+                    </button>
+                    {groupChildren.map((child) => {
+                      const isResizingChild = resizing?.id === child.id;
+                      const activeChild = isResizingChild && resizePreview ? { ...child, ...resizePreview } : child;
+                      const childStartMin = activeChild.time ? timeToMinutes(activeChild.time) : (taskMinutes + fallbackOffset);
+                      const childDur = activeChild.duration || 15;
+                      fallbackOffset += child.duration || 15;
+                      const childTop = ((childStartMin - START_HOUR * 60) / 60) * HOUR_HEIGHT;
+                      const childHeight = (childDur / 60) * HOUR_HEIGHT;
+                      const childHasConflict = routineConflictIds.has(child.id) || calendarConflictIds.has(child.id);
+                      return (
+                        <TimelineTaskBlock
+                          key={child.id}
+                          task={activeChild}
+                          top={childTop}
+                          height={childHeight}
+                          isActive={child.id === activeTaskId}
+                          isLocked={false}
+                          showUnlinkedOutline={false}
+                          isResizingThis={isResizingChild}
+                          showTimeLabels={showTimeLabels}
+                          nowMinutes={nowMinutes}
+                          resizePreview={isResizingChild ? resizePreview : null}
+                          didDragRef={didDragRef}
+                          dragOffsetRef={dragOffsetRef}
+                          completeTask={completeTask}
+                          handleTaskClick={handleTaskClick}
+                          handleResizeStart={handleResizeStart}
+                          setDragMsg={setDragMsg}
+                          formatDuration={formatDuration}
+                          hourHeight={HOUR_HEIGHT}
+                          startHour={START_HOUR}
+                          hasRoutineConflict={childHasConflict}
+                          leftInsetPx={6}
+                        />
+                      );
+                    })}
+                  </Fragment>
+                );
+              }
+
               return (
                 <GroupTimelineBlock
                   key={task.id}
@@ -1726,6 +1969,10 @@ export function TimelineColumn({
                   isResizingThis={isResizingThis}
                   resizePreview={resizePreview}
                   handleResizeStart={handleResizeStart}
+                  onZoomIn={groupChildren.length > 0 && onZoomToSlot ? () => {
+                    const targetScale = Math.max(neededExpandScale + 8, 112);
+                    onZoomToSlot(task.time || '09:00', minChildDuration, targetScale);
+                  } : undefined}
                 />
               );
             }
@@ -1757,6 +2004,7 @@ export function TimelineColumn({
                 laneCount={laneCount}
                 iconOnly={iconOnly}
                 isCompact={cluster.titleFits === false}
+                budgetPulseMode={isResizingThis && resizingOverBudgetGoalIds.length > 0 ? 'active' : undefined}
                 onZoomIn={cluster.titleFits === false && onZoomToCluster ? () => {
                   const viewportH = window.innerHeight * 0.7;
                   const singleCluster: TaskCluster = {
@@ -1798,7 +2046,7 @@ export function TimelineColumn({
           const laneCount = info?.count ?? 1;
           const laneIndex = info?.lane ?? 0;
           const perLanePx = columnWidthPx ? (columnWidthPx / Math.max(1, laneCount)) : Infinity;
-          const iconOnly = perLanePx < 70;
+          const iconOnly = perLanePx < 44;
           return (
             <TimelineTaskBlock
               key={`completed-${task.id}`}
@@ -1865,6 +2113,7 @@ export function TimelineColumn({
       {/* Drag-to-create preview */}
       {creatingPreview && (
         <div
+          data-timeline-preview
           className="absolute right-1 z-20 pointer-events-none"
           style={{
             top: creatingPreview.top,
@@ -1872,9 +2121,9 @@ export function TimelineColumn({
             left: showTimeLabels ? '3.25rem' : '2px',
           }}
         >
-          <div className="h-full rounded-[2px] border border-primary/30 bg-primary/[0.06] border-dashed">
-            <div className="px-2 py-1">
-              <span className="text-[10px] font-mono text-primary/60">
+          <div className="paper-create-preview h-full rounded-[2px] border border-primary/30 bg-primary/[0.06] border-dashed">
+            <div className="py-1" style={{ paddingLeft: 'var(--ui-space-md)', paddingRight: 'var(--ui-space-md)' }}>
+              <span className="paper-create-meta text-[10px] font-mono text-primary/60">
                 {formatTime12h(creatingPreview.time)} · {formatDuration(creatingPreview.duration)}
               </span>
             </div>
@@ -1883,18 +2132,35 @@ export function TimelineColumn({
       )}
 
       {/* New task inline input */}
-      {newTaskInput && (
+      {newTaskInput && (() => {
+        const activeTime = parsedNewTask.time ?? newTaskInput.time;
+        const activeDuration = parsedNewTask.duration ?? newTaskInput.duration;
+        const effectiveTop = ((timeToMinutes(activeTime) - START_HOUR * 60) / 60) * HOUR_HEIGHT;
+        const effectiveHeight = (activeDuration / 60) * HOUR_HEIGHT;
+        const hasVisibleNaturalMeta = parsedNewTask.spans.some(
+          (s) => !(s.kind === 'tag' && newTaskCategory) && !(s.kind === 'date' && newTaskDueDate),
+        );
+        const hasInlineMeta = Boolean(newTaskCategory || newTaskDueDate || hasVisibleNaturalMeta);
+        return (
         <div
+          data-timeline-new-task
           className="absolute right-1 z-30"
           style={{
-            top: newTaskInput.top,
+            top: effectiveTop,
             height: 'auto',
-            minHeight: Math.max(newTaskInput.height, 32),
+            minHeight: Math.max(effectiveHeight, 32),
             left: showTimeLabels ? '3.25rem' : '2px',
           }}
         >
-          <div className="relative rounded-[2px] border border-primary/40 bg-card shadow-sm flex items-start px-2 py-1 gap-1.5"
-               style={{ borderLeftWidth: '2px', borderLeftColor: 'hsl(var(--priority-0) / 0.4)', minHeight: Math.max(newTaskInput.height, 32) }}>
+          <div
+            data-budget-block-pulse={newTaskOverBudgetGoalIds.length > 0 ? 'active' : undefined}
+            className="paper-create-box relative rounded-[2px] border border-primary/40 bg-card shadow-sm flex items-start py-1.5 gap-1.5"
+            style={{
+              minHeight: Math.max(effectiveHeight, 32),
+              paddingLeft: 'var(--ui-space-md)',
+              paddingRight: 'var(--ui-space-md)',
+            }}
+          >
             <div className="flex-1 min-w-0 relative">
               <input
                 ref={newTaskRef}
@@ -1907,24 +2173,38 @@ export function TimelineColumn({
                 onBlur={(e) => {
                   if (e.relatedTarget?.closest?.('[data-tag-autocomplete]')) return;
                   if (e.relatedTarget?.closest?.('[data-date-autocomplete]')) return;
+                  if (e.relatedTarget?.closest?.('[data-meta-chip]')) return;
                   // Don't submit while a tag/date autocomplete is mid-completion
                   // (#foo or @bar at end of input). Selecting a suggestion will
                   // continue the flow; submitting here would create a duplicate.
-                  if (/[#@]\S*$/.test(newTaskTitle) || /\/\/\S*$/.test(newTaskTitle)) return;
+                  if (/@\S*$/.test(newTaskTitle) || trailingTagQuery(newTaskTitle)) return;
                   handleNewTaskSubmit();
                 }}
-                placeholder={entryHint ? `Task name... (${entryHint})` : 'Task name...'}
-                className="w-full bg-transparent text-[12px] font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none leading-tight"
+                aria-label="Task name"
+                aria-description={entryHint || undefined}
+                title={entryHint || undefined}
+                placeholder={compactEntry ? 'Task' : 'Task name'}
+                className="paper-create-title block w-full bg-transparent text-[12px] font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none leading-tight"
               />
-              {newTaskCategory && (
-                <span className="text-[10px] font-mono text-primary/60">#{newTaskCategory}</span>
+              {hasInlineMeta && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+                  {newTaskCategory && (
+                    <span className="paper-create-tag break-words min-w-0 text-[10px] font-mono text-primary/60">
+                      {(libraryCategories.find(c => c.value === newTaskCategory)?.label ?? newTaskCategory).split('/').pop()!.trim()}
+                    </span>
+                  )}
+                  {newTaskDueDate && (
+                    <span className="paper-create-tag break-words min-w-0 text-[10px] font-mono text-primary/60">@{newTaskDueDate}</span>
+                  )}
+                  <NaturalMetaChips
+                    compact
+                    spans={parsedNewTask.spans}
+                    onDismiss={dismissNewTaskSpan}
+                    hideTag={!!newTaskCategory}
+                    hideDate={!!newTaskDueDate}
+                  />
+                </div>
               )}
-              {newTaskDueDate && (
-                <span className="text-[10px] font-mono text-primary/60">@{newTaskDueDate}</span>
-              )}
-              <span className="text-[10px] font-mono text-muted-foreground/40">
-                {formatTime12h(newTaskInput.time)} · {formatDuration(newTaskInput.duration)}
-              </span>
               <TagAutocomplete
                 inputValue={newTaskTitle}
                 inputRef={newTaskRef as React.RefObject<HTMLInputElement>}
@@ -1952,37 +2232,72 @@ export function TimelineColumn({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Scheduled task drag overlay — blue=linked, red=unlink */}
-      {scheduledDragActive && scheduledDragMinutes !== null && scheduledDragTargetDate === date && (
+      {scheduledDragActive && scheduledDragMinutes !== null && scheduledDragTargetDate === date && (() => {
+        const dropGroup = scheduledDragDropGroupId
+          ? allStoreTasks.find((t) => t.id === scheduledDragDropGroupId)
+          : undefined;
+        const draggedSourceTask = scheduledDragTaskId
+          ? allStoreTasks.find((t) => t.id === scheduledDragTaskId)
+          : undefined;
+        const scheduledOverBudget =
+          !scheduledDragBlocked &&
+          !scheduledDragBundleTargetId &&
+          !dropGroup &&
+          !!draggedSourceTask &&
+          getOverBudgetGoalIdsForPlacement({
+            tasks: allStoreTasks,
+            goals,
+            date,
+            category: draggedSourceTask.category,
+            duration: scheduledDragDuration || draggedSourceTask.duration || 30,
+            excludeTaskId: scheduledDragCopyMode ? undefined : draggedSourceTask.id,
+          }).length > 0;
+        return (
         <div
+          data-timeline-preview
           className="absolute right-1 z-[25] pointer-events-none"
           style={{
             top: ((scheduledDragMinutes - START_HOUR * 60) / 60) * HOUR_HEIGHT,
-            height: Math.max(((scheduledDragDuration || 30) / 60) * HOUR_HEIGHT, 22),
+            height: dropGroup
+              ? Math.max(((dropGroup.duration || 30) / 60) * HOUR_HEIGHT, 22)
+              : Math.max(((scheduledDragDuration || 30) / 60) * HOUR_HEIGHT, 22),
             left: showTimeLabels ? '3.25rem' : '2px',
           }}
         >
-          <div className={`h-full rounded-[2px] border-2 border-dashed transition-colors duration-200 relative ${
-            scheduledDragBlocked
-              ? 'border-destructive/50 bg-destructive/[0.12]'
-              : scheduledDragRelinkMode
-                ? 'border-primary/50 bg-primary/[0.08]'
-              : scheduledDragCopyMode
-                ? 'border-primary/50 bg-primary/[0.08]'
-                : scheduledDragUnlinkMode
-                  ? 'border-destructive/60 bg-destructive/[0.04]'
-                  : scheduledDragIsLinked
-                    ? 'border-primary/50 bg-primary/[0.06]'
-                    : 'border-muted-foreground/30 bg-muted/[0.06]'
-          }`}>
-            <div className={`px-2 py-1 flex flex-wrap content-center items-center gap-x-1.5 gap-y-0 h-full ${
-              scheduledDragBlocked ? 'justify-center flex-col' : scheduledDragRelinkMode ? 'justify-center flex-col' : ''
-            } ${!scheduledDragBlocked && !scheduledDragRelinkMode ? 'pr-6' : ''}`}>
-              <span className={`text-[10px] leading-none whitespace-nowrap font-mono transition-colors duration-200 ${
+          <div
+            data-budget-block-pulse={scheduledOverBudget ? 'active' : undefined}
+            className={`paper-drag-target h-full rounded-[2px] border-2 border-dashed transition-colors duration-200 relative ${
+              scheduledDragBlocked
+                ? 'border-destructive/50 bg-destructive/[0.12]'
+                : scheduledDragBundleTargetId || dropGroup
+                  ? ''
+                : scheduledDragRelinkMode
+                  ? 'border-primary/50 bg-primary/[0.08]'
+                : scheduledDragCopyMode
+                  ? 'border-primary/50 bg-primary/[0.08]'
+                  : scheduledDragUnlinkMode
+                    ? 'border-destructive/60 bg-destructive/[0.04]'
+                    : scheduledDragIsLinked
+                      ? 'border-primary/50 bg-primary/[0.06]'
+                      : 'paper-drag-neutral border-muted-foreground/30 bg-muted/[0.06]'
+            }`}
+            style={!scheduledDragBlocked && (scheduledDragBundleTargetId || dropGroup) ? {
+              borderColor: 'var(--paper-now)',
+              backgroundColor: 'color-mix(in srgb, var(--paper-now) 9%, var(--paper-fill))',
+            } : undefined}
+          >
+            <div className={`flex flex-wrap content-center items-center gap-x-1.5 gap-y-0 h-full py-1 ${
+              scheduledDragBlocked ? 'justify-center flex-col' : scheduledDragRelinkMode || scheduledDragBundleTargetId || dropGroup ? 'justify-center flex-col' : ''
+            }`} style={{ paddingLeft: 'var(--ui-space-md)', paddingRight: !scheduledDragBlocked && !scheduledDragRelinkMode && !scheduledDragBundleTargetId && !dropGroup ? '24px' : 'var(--ui-space-md)' }}>
+              <span className={`paper-create-meta text-[10px] leading-none whitespace-nowrap font-mono transition-colors duration-200 ${
                 scheduledDragBlocked
                   ? 'text-destructive/70'
+                  : scheduledDragBundleTargetId || dropGroup
+                    ? ''
                   : scheduledDragRelinkMode
                     ? 'text-primary/70'
                   : scheduledDragCopyMode
@@ -1993,9 +2308,21 @@ export function TimelineColumn({
                         ? 'text-primary/60'
                         : 'text-muted-foreground/50'
               }`}>
-                {scheduledDragBlocked ? '' : scheduledDragRelinkMode ? '' : scheduledDragCopyMode ? 'COPY HERE' : formatTime12h(minutesToTime(scheduledDragMinutes))}
+                {scheduledDragBlocked || scheduledDragRelinkMode || scheduledDragBundleTargetId || dropGroup ? '' : scheduledDragCopyMode ? 'COPY HERE' : formatTime12h(minutesToTime(scheduledDragMinutes))}
               </span>
-              {!scheduledDragBlocked && scheduledDragRelinkMode && (
+              {!scheduledDragBlocked && dropGroup && (
+                <span className="inline-flex items-center gap-1.5 text-[13px] tracking-[-0.01em]" style={{ color: 'var(--paper-now)', fontFamily: 'var(--paper-font)' }}>
+                  <Layers size={14} />
+                  Add to {dropGroup.title}
+                </span>
+              )}
+              {!scheduledDragBlocked && !dropGroup && scheduledDragBundleTargetId && (
+                <span className="inline-flex items-center gap-1.5 text-[13px] tracking-[-0.01em]" style={{ color: 'var(--paper-now)', fontFamily: 'var(--paper-font)' }}>
+                  <Layers size={14} />
+                  Group
+                </span>
+              )}
+              {!scheduledDragBlocked && !dropGroup && !scheduledDragBundleTargetId && scheduledDragRelinkMode && (
                 <>
                   <Link size={16} className="text-primary/70" />
                   {Math.max(((scheduledDragDuration || 30) / 60) * HOUR_HEIGHT, 22) > 40 && (
@@ -2005,7 +2332,7 @@ export function TimelineColumn({
                   )}
                 </>
               )}
-              {!scheduledDragBlocked && !scheduledDragCopyMode && !scheduledDragRelinkMode && scheduledDragIsLinked && (
+              {!scheduledDragBlocked && !dropGroup && !scheduledDragCopyMode && !scheduledDragRelinkMode && scheduledDragIsLinked && (
                 <span className={`text-[8px] leading-none whitespace-nowrap font-mono tracking-wider uppercase transition-colors duration-200 ${
                   scheduledDragUnlinkMode
                     ? 'text-destructive/50'
@@ -2016,7 +2343,7 @@ export function TimelineColumn({
               )}
             </div>
             {/* Copy icon on far right */}
-            {!scheduledDragBlocked && !scheduledDragIsLinked && !scheduledDragRelinkMode && (
+            {!scheduledDragBlocked && !dropGroup && !scheduledDragBundleTargetId && !scheduledDragIsLinked && !scheduledDragRelinkMode && (
               <div className={`absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors duration-150 ${
                 scheduledDragCopyMode ? 'text-primary/70' : 'text-muted-foreground/25'
               }`}>
@@ -2033,7 +2360,8 @@ export function TimelineColumn({
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Hidden proxy input — focused synchronously on touchend to open mobile keyboard */}
       <input
@@ -2051,12 +2379,24 @@ export function TimelineColumn({
       />
 
       <GroupNamePrompt
-        open={!!groupPromptSlot}
-        contextLabel="NEW GROUP"
+        open={!!groupPromptSlot || !!bundlePrompt}
+        contextLabel={bundlePrompt ? bundlePrompt.contextLabel : 'NEW GROUP'}
+        defaultName={
+          bundlePrompt
+            ? bundlePrompt.defaultName
+            : groupPromptSlot
+              ? suggestGroupTitle({ tasks: [], categories: libraryCategories, time: groupPromptSlot.time })
+              : ''
+        }
         confirmLabel="CREATE GROUP"
-        onCancel={() => setGroupPromptSlot(null)}
+        onCancel={() => {
+          setGroupPromptSlot(null);
+          setBundlePrompt(null);
+        }}
         onConfirm={(name) => {
-          if (groupPromptSlot) {
+          if (bundlePrompt) {
+            createGroupFromTasks(bundlePrompt.taskIds, name);
+          } else if (groupPromptSlot) {
             createEmptyGroup({
               name,
               date,
@@ -2065,6 +2405,7 @@ export function TimelineColumn({
             });
           }
           setGroupPromptSlot(null);
+          setBundlePrompt(null);
         }}
       />
     </div>

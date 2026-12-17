@@ -1,7 +1,9 @@
 import { useEffect, useMemo } from 'react';
 import { toast } from 'sonner';
-import { startOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth, format, parseISO, isWithinInterval } from 'date-fns';
-import { useTaskStore } from '@/store/taskStore';
+import { startOfDay, startOfWeek, startOfMonth, endOfMonth, format, parseISO, addDays } from 'date-fns';
+import { tagMatches, taskTotals } from '@/lib/analytics';
+import { useAnalyticsTasks } from './useAnalyticsData';
+import { useCurrentTime } from './useCurrentTime';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useGoalsStore, type Goal, type GoalPeriod } from '@/store/goalsStore';
 
@@ -16,14 +18,14 @@ export interface GoalProgress {
   tagLabel: string;
 }
 
-function periodRange(period: GoalPeriod, ref = new Date()): { start: Date; end: Date; key: string; label: string } {
+function periodRange(period: GoalPeriod, ref: Date, weekStart?: string): { start: Date; end: Date; key: string; label: string } {
   if (period === 'daily') {
     const d = startOfDay(ref);
     return { start: d, end: d, key: format(d, 'yyyy-MM-dd'), label: 'TODAY' };
   }
   if (period === 'weekly') {
-    const start = startOfWeek(ref, { weekStartsOn: 1 });
-    const end = endOfWeek(ref, { weekStartsOn: 1 });
+    const start = weekStart ? parseISO(weekStart) : startOfWeek(ref, { weekStartsOn: 1 });
+    const end = addDays(start, 6);
     return { start, end, key: `W-${format(start, 'yyyy-MM-dd')}`, label: 'THIS WEEK' };
   }
   const start = startOfMonth(ref);
@@ -31,37 +33,26 @@ function periodRange(period: GoalPeriod, ref = new Date()): { start: Date; end: 
   return { start, end, key: `M-${format(start, 'yyyy-MM')}`, label: 'THIS MONTH' };
 }
 
-/** A task counts toward goal-tag if its category equals tag OR is a subtag (parent rolls up). */
-function tagMatches(taskCategory: string | null | undefined, goalTag: string): boolean {
-  const cat = taskCategory || '';
-  if (goalTag === '') return cat === '';
-  return cat === goalTag || cat.startsWith(goalTag + '/');
-}
-
-export function useGoalsProgress(): GoalProgress[] {
-  const tasks = useTaskStore((s) => s.tasks);
+export function useGoalsProgress(weekStart?: string): GoalProgress[] {
+  const tasks = useAnalyticsTasks();
+  const { dateStr } = useCurrentTime();
   const goals = useGoalsStore((s) => s.goals);
   const categories = useLibraryStore((s) => s.categories);
 
   return useMemo(() => {
-    return goals.map((goal) => {
-      const { start, end, key, label } = periodRange(goal.period);
-      const inRange = tasks.filter((t) => {
-        if (t.archiveReason === 'deleted') return false;
-        try {
-          if (!isWithinInterval(parseISO(t.date), { start, end })) return false;
-        } catch { return false; }
-        return tagMatches(t.category, goal.tag);
-      });
+    const ref = parseISO(dateStr);
+    const visibleGoals = weekStart
+      ? goals.filter(g => g.metric === 'scheduled-minutes' && g.period === 'weekly')
+      : goals;
+    return visibleGoals.map((goal) => {
+      const { start, end, key, label } = periodRange(goal.period, ref, weekStart);
+      const first = format(start, 'yyyy-MM-dd');
+      const last = format(end, 'yyyy-MM-dd');
+      const inRange = tasks.filter(t => t.date >= first && t.date <= last && tagMatches(t.category, goal.tag));
 
-      let current = 0;
-      if (goal.metric === 'completed-tasks') {
-        current = inRange.filter((t) => t.completed).length;
-      } else if (goal.metric === 'scheduled-minutes') {
-        current = inRange.reduce((s, t) => s + (t.duration || 30), 0);
-      } else {
-        current = inRange.filter((t) => t.completed).reduce((s, t) => s + (t.duration || 30), 0);
-      }
+      const totals = taskTotals(inRange);
+      const current = goal.metric === 'completed-tasks' ? totals.completedCount
+        : goal.metric === 'scheduled-minutes' ? totals.scheduledMinutes : totals.completedMinutes;
 
       const tagLabel =
         goal.tag === '' ? 'UNTAGGED' : (categories.find((c) => c.value === goal.tag)?.label || goal.tag);
@@ -72,13 +63,13 @@ export function useGoalsProgress(): GoalProgress[] {
         current,
         target: goal.target,
         pct,
-        reached: current >= goal.target && goal.target > 0,
+        reached: goal.mode !== 'limit' && current >= goal.target && goal.target > 0,
         periodLabel: label,
         periodKey: key,
         tagLabel,
       };
     });
-  }, [goals, tasks, categories]);
+  }, [goals, tasks, categories, dateStr, weekStart]);
 }
 
 /** Mount once at the app/Analytics level — fires a single toast per period when a goal is hit. */

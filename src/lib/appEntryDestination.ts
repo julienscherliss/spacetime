@@ -28,7 +28,7 @@ export function scheduledWindow(task: Task) {
 
 export function eligibleTodayTasks(tasks: Task[], date: string, routinesEnabled: boolean) {
   const eligible = (t: Task) => t.date === date && !t.completed && !t.archivedAt &&
-    t.archiveReason !== 'deleted' && !t.inWaitingRoom &&
+    t.archiveReason !== 'deleted' && t.archiveReason !== 'archived' && !t.inWaitingRoom &&
     !(!routinesEnabled && t.isRoutine !== false &&
       (t.isRoutine === true || t.type === 'recurring' || !!t.recurrence));
   const parents = new Map(tasks.filter(t => t.type === 'group').map(t => [t.id, t]));

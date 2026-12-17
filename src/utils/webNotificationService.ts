@@ -10,6 +10,7 @@
  */
 
 import type { Task, Priority } from '@/store/taskStore';
+import { useTimezoneStore } from '@/store/timezoneStore';
 import type { NotificationLevel } from '@/utils/notificationService';
 
 interface ScheduledWebNotification {
@@ -35,6 +36,9 @@ function priorityLabel(p: Priority): string {
 function shouldNotify(task: Task, level: NotificationLevel): boolean {
   if (level === 'off') return false;
   if (level === 'all') return true;
+  if (useTimezoneStore.getState().checkInsRollout) {
+    return Boolean(task.reminders?.length || task.dueDate || (task.priority as number) >= 2);
+  }
   return (task.priority as number) >= 2;
 }
 
@@ -131,6 +135,7 @@ export function syncWebNotifications(tasks: Task[], level: NotificationLevel) {
 
     const warningMs = endMs - 5 * 60_000;
     const pLabel = priorityLabel(task.priority);
+    const titlePrefix = useTimezoneStore.getState().checkInsRollout ? '' : `${pLabel} — `;
 
     if (warningMs > now) {
       const key = makeKey(task.id, 'warning');
@@ -138,7 +143,7 @@ export function syncWebNotifications(tasks: Task[], level: NotificationLevel) {
         taskId: task.id,
         type: 'warning',
         fireAt: warningMs,
-        title: `${pLabel} — ${task.title}`,
+        title: `${titlePrefix}${task.title}`,
         body: '5 minutes until task completion time',
       });
     }

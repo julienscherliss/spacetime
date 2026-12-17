@@ -64,7 +64,7 @@ export function BillingModule() {
     () => {
       // Aggregate per-tag totals directly from invoice items so we include
       // tags that have been archived (and thus are absent from `rows`).
-      const totals = new Map<string, { minutes: number; amount: number; rateType: 'hourly' | 'flat'; rate: number; currency: string; lastStatus: 'invoiced' | 'paid' }>();
+      const totals = new Map<string, { minutes: number; amount: number; rateType: 'hourly' | 'flat'; rate: number; currency: string; lastStatus: import('@/store/billingStore').InvoiceStatus }>();
       // Sort invoices oldest -> newest so the latest status wins.
       const sorted = [...invoices].sort((a, b) => a.issuedAt.localeCompare(b.issuedAt));
       for (const inv of sorted) {
@@ -100,7 +100,7 @@ export function BillingModule() {
           rate: t.rate,
           currency: t.currency,
           clientName: existing?.settings.clientName || '',
-          status: t.lastStatus as 'invoiced' | 'paid',
+          status: t.lastStatus,
         };
       }).sort((a, b) => b.billedAmount - a.billedAmount);
     },

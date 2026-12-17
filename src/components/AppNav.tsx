@@ -12,18 +12,30 @@ import {
   Focus, List, CalendarDays, Grid3X3, Repeat,
   Archive, Clock, LogOut, Settings, MoreHorizontal, X, ArchiveRestore, BarChart3, Scan, Maximize, PauseCircle, MessageSquarePlus, Receipt, HelpCircle
 } from 'lucide-react';
+import { useQuickAddStore } from '@/store/quickAddStore';
+import { Plus, Check } from 'lucide-react';
 import { useBillingStore } from '@/store/billingStore';
+import { SampleTitleAI } from '@/sample/SampleTitleAI';
+import { openLimbo } from './LimboPreview';
+import { isLimboTask } from '@/utils/taskVisibility';
+import { SpacetimeMark } from '@/components/SpacetimeMark';
 
 const views: { mode: ViewMode; icon: typeof Focus; label: string }[] = [
-  { mode: 'focus', icon: Focus, label: 'FOCUS' },
-  { mode: 'day', icon: List, label: 'DAY' },
-  { mode: 'week', icon: CalendarDays, label: 'WEEK' },
-  { mode: 'calendar', icon: Grid3X3, label: 'MONTH' },
+  { mode: 'focus', icon: Focus, label: 'Focus' },
+  { mode: 'day', icon: List, label: 'Day' },
+  { mode: 'week', icon: CalendarDays, label: 'Week' },
+  { mode: 'calendar', icon: Grid3X3, label: 'Month' },
 ];
 
 export function AppNav() {
   const { viewMode, setViewMode, daySubMode, setDaySubMode, weekSubMode, setWeekSubMode, dayToggleTarget, routinesEnabled, toggleRoutines, tasks } = useTaskStore();
-  const { panelOpen: libPanelOpen, setPanelOpen: setLibPanelOpen } = useLibraryStore();
+  const { panelOpen: libPanelOpen, setPanelOpen: setLibPanelOpen, setSidebarMode: setLibSidebarMode } = useLibraryStore();
+  const toggleLibraryFullScreen = () => {
+    if (!libPanelOpen) setLibSidebarMode(false);
+    setLibPanelOpen(!libPanelOpen);
+  };
+  const hasTimelineLayout = (viewMode === 'week' && weekSubMode === 'timeline') ||
+    (viewMode === 'day' && daySubMode === 'timeline');
   const showBillingPref = useTimezoneStore(s => s.showBilling);
   const billingSettings = useBillingStore(s => s.settings);
   const billingLoaded = useBillingStore(s => s.loaded);
@@ -59,10 +71,9 @@ export function AppNav() {
   const { signOut } = useAuth();
   const { subscription, trialDaysLeft, cancellingDaysLeft, isAdmin } = useSubscription();
   const [newUserCount, setNewUserCount] = useState(0);
-  const waitingCount = tasks.filter((t) => t.inWaitingRoom && !t.completed && !t.archivedAt).length;
+  const waitingCount = tasks.filter(isLimboTask).length;
   const isMobile = useIsMobile();
   const [moreOpen, setMoreOpen] = useState(false);
-  const [showComfortHint, setShowComfortHint] = useState(() => !localStorage.getItem('comfort-hint-dismissed'));
   const moreRef = useRef<HTMLDivElement>(null);
 
   // Admin: check for new users
@@ -94,18 +105,85 @@ export function AppNav() {
 
   // Close overflow menu on outside click
   useEffect(() => {
-    if (!moreOpen) return;
+    if (!isMobile || !moreOpen) return;
     const handler = (e: MouseEvent) => {
-      if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
+      if (moreRef.current && !moreRef.current.contains(e.target as Node) && !(e.target as Element).closest('[data-more-menu]')) {
         setMoreOpen(false);
       }
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
-  }, [moreOpen]);
+  }, [moreOpen, isMobile]);
 
   // Close overflow on route/view change
   useEffect(() => { setMoreOpen(false); }, [viewMode]);
+
+  const menu = (
+    <div className="py-1">
+      {!isMobile && (viewMode === 'week' || viewMode === 'day') && (
+        <div className="paper-formats">
+          {(viewMode === 'week' ? ['timeline', 'list'] as const : ['timeline', 'list', 'sequencer'] as const).map(mode => (
+            <button key={mode} aria-pressed={mode === (viewMode === 'week' ? weekSubMode : daySubMode)}
+              onClick={() => {
+                if (viewMode === 'week' && mode !== 'sequencer') setWeekSubMode(mode);
+                else setDaySubMode(mode);
+                setMoreOpen(false);
+              }}>{mode === 'timeline' ? 'Grid' : mode === 'list' ? 'List' : 'Sequencer'}</button>
+          ))}
+        </div>
+      )}
+      <OverflowItem
+        icon={<Repeat size={18} strokeWidth={1.5} />}
+        label={routinesEnabled ? 'Routines on' : 'Routines off'}
+        active={routinesEnabled}
+        onClick={() => { toggleRoutines(); }}
+      />
+      <OverflowItem
+        icon={<ArchiveRestore size={18} strokeWidth={1.5} />}
+        label="Archive"
+        dataTutorial="archive-trigger"
+        onClick={() => { window.dispatchEvent(new CustomEvent('toggle-archive')); setMoreOpen(false); }}
+      />
+      <OverflowItem
+        icon={<BarChart3 size={18} strokeWidth={1.5} />}
+        label="Insights"
+        onClick={() => { window.dispatchEvent(new CustomEvent('toggle-analytics')); setMoreOpen(false); }}
+      />
+      {showBilling && (
+        <OverflowItem
+          icon={<Receipt size={18} strokeWidth={1.5} />}
+          label="Billing"
+          onClick={() => { window.dispatchEvent(new CustomEvent('toggle-billing')); setMoreOpen(false); }}
+        />
+      )}
+
+      <div className="border-t border-border/40 my-1" />
+
+      <OverflowItem
+        icon={<MessageSquarePlus size={18} strokeWidth={1.5} />}
+        label="Send feedback"
+        onClick={() => { window.dispatchEvent(new CustomEvent('toggle-feedback')); setMoreOpen(false); }}
+      />
+      <OverflowItem
+        icon={<HelpCircle size={18} strokeWidth={1.5} />}
+        label="Help & tips"
+        onClick={() => { window.dispatchEvent(new CustomEvent('open-help')); setMoreOpen(false); }}
+      />
+      <OverflowItem
+        icon={<Settings size={18} strokeWidth={1.5} />}
+        badge={newUserCount ? String(newUserCount) : undefined}
+        label={`Settings · ${getTzAbbr(useTimezoneStore.getState().timezone)}`}
+        onClick={() => { window.dispatchEvent(new CustomEvent('toggle-settings')); setMoreOpen(false); }}
+      />
+      <div className="border-t border-border/40 my-1" />
+      <OverflowItem
+        icon={<LogOut size={18} strokeWidth={1.5} />}
+        label="Sign out"
+        onClick={() => { signOut(); setMoreOpen(false); }}
+        destructive
+      />
+    </div>
+  );
 
   if (isMobile) {
     return (
@@ -114,88 +192,35 @@ export function AppNav() {
         {/* Overflow menu — opens upward from bottom nav */}
         <AnimatePresence>
           {moreOpen && (
-            <motion.div
+            <motion.div data-more-menu
               initial={{ opacity: 0, y: 16, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 16, scale: 0.95 }}
               transition={{ duration: 0.15 }}
-              className="fixed right-2 bottom-[68px] w-56 bg-card border border-border/60 rounded-lg shadow-lg overflow-hidden z-[51]"
+              className="paper-sheet paper-menu fixed right-2 bottom-[76px] w-64 overflow-hidden z-[51]"
             >
-              <div className="py-1">
-                <OverflowItem
-                  icon={<Repeat size={18} strokeWidth={1.5} />}
-                  label={routinesEnabled ? 'Routines on' : 'Routines off'}
-                  active={routinesEnabled}
-                  onClick={() => { toggleRoutines(); }}
-                />
-                <OverflowItem
-                  icon={<PauseCircle size={18} strokeWidth={1.5} />}
-                  label="Limbo"
-                  badge={waitingCount > 0 ? String(waitingCount) : undefined}
-                  onClick={() => { window.dispatchEvent(new CustomEvent('toggle-waiting-room')); setMoreOpen(false); }}
-                />
-                <OverflowItem
-                  icon={<ArchiveRestore size={18} strokeWidth={1.5} />}
-                  label="Archive"
-                  dataTutorial="archive-trigger"
-                  onClick={() => { window.dispatchEvent(new CustomEvent('toggle-archive')); setMoreOpen(false); }}
-                />
-                <OverflowItem
-                  icon={<BarChart3 size={18} strokeWidth={1.5} />}
-                  label="Analytics"
-                  onClick={() => { window.dispatchEvent(new CustomEvent('toggle-analytics')); setMoreOpen(false); }}
-                />
-                {showBilling && (
-                  <OverflowItem
-                    icon={<Receipt size={18} strokeWidth={1.5} />}
-                    label="Billing"
-                    onClick={() => { window.dispatchEvent(new CustomEvent('toggle-billing')); setMoreOpen(false); }}
-                  />
-                )}
-
-                <div className="border-t border-border/40 my-1" />
-
-                <OverflowItem
-                  icon={<MessageSquarePlus size={18} strokeWidth={1.5} />}
-                  label="Send feedback"
-                  onClick={() => { window.dispatchEvent(new CustomEvent('toggle-feedback')); setMoreOpen(false); }}
-                />
-                <OverflowItem
-                  icon={<HelpCircle size={18} strokeWidth={1.5} />}
-                  label="Help & tips"
-                  onClick={() => { window.dispatchEvent(new CustomEvent('open-help')); setMoreOpen(false); }}
-                />
-                <OverflowItem
-                  icon={<Settings size={18} strokeWidth={1.5} />}
-                  label={`Settings · ${getTzAbbr(useTimezoneStore.getState().timezone)}`}
-                  onClick={() => { window.dispatchEvent(new CustomEvent('toggle-settings')); setMoreOpen(false); }}
-                />
-                <OverflowItem
-                  icon={<LogOut size={18} strokeWidth={1.5} />}
-                  label="Sign out"
-                  onClick={() => { signOut(); setMoreOpen(false); }}
-                  destructive
-                />
-              </div>
+              {menu}
             </motion.div>
           )}
         </AnimatePresence>
 
         {/* Fixed bottom nav bar */}
         <nav
-          className="fixed bottom-0 left-0 right-0 z-40 bg-background/95 backdrop-blur-sm border-t border-border/60"
+          className="paper-bottom-nav fixed bottom-0 left-0 right-0 z-40"
           style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
           ref={moreRef}
         >
           <div className="flex items-center justify-between px-2 py-1.5">
-            {/* Fit/scan button with long-press menu — hidden on focus, calendar, and list sub-modes */}
-            {viewMode !== 'focus' && viewMode !== 'calendar'
-              && !(viewMode === 'day' && daySubMode !== 'timeline')
-              && !(viewMode === 'week' && weekSubMode === 'list')
-              ? <ScanButton /> : <div className="w-[40px]" />}
+            {hasTimelineLayout ? <ScanButton /> : waitingCount > 0 ? (
+              <button className="paper-tab paper-nav-limbo" type="button" onClick={openLimbo}
+                aria-label={`Open Limbo, ${waitingCount} overdue`}>
+                <PauseCircle size={18} strokeWidth={1.5} />
+                <span>Limbo</span>
+              </button>
+            ) : <div className="w-[40px]" />}
 
             {/* View tabs — primary action */}
-            <div className="flex items-center bg-muted/50 rounded-md p-0.5 gap-0.5">
+            <div className="paper-tabbar flex items-center">
               {views.map(({ mode, icon: Icon, label }) => (
                 <button
                   key={mode}
@@ -210,65 +235,37 @@ export function AppNav() {
                     }
                     setViewMode(mode);
                   }}
-                  className={`relative flex flex-col items-center justify-center min-w-[44px] h-[44px] rounded-md transition-colors ${
-                    viewMode === mode ? 'text-foreground' : 'text-muted-foreground'
-                  }`}
+                  aria-current={viewMode === mode ? 'page' : undefined}
+                  className="paper-tab"
                 >
-                  {viewMode === mode && (
-                    <motion.div
-                      layoutId="activeView"
-                      className="absolute inset-0 bg-card rounded-md border border-border/50 shadow-sm"
-                      transition={{ type: 'spring', bounce: 0.08, duration: 0.4 }}
-                    />
-                  )}
-                  <span className="relative z-10 flex flex-col items-center gap-0.5">
-                    <Icon size={18} strokeWidth={viewMode === mode ? 2 : 1.5} />
-                    <span className="text-[8px] font-mono tracking-[0.08em] leading-none">{label}</span>
-                  </span>
+                  <Icon size={19} strokeWidth={1.5} />
+                  <span>{label}</span>
                 </button>
               ))}
               {/* Library tab — sits alongside view tabs */}
               <button
                 data-library-nav-btn
                 data-tutorial="library-button"
-                onClick={() => setLibPanelOpen(!libPanelOpen)}
-                className={`relative flex flex-col items-center justify-center min-w-[44px] h-[44px] rounded-md transition-colors ${
-                  libPanelOpen ? 'text-foreground' : 'text-muted-foreground'
-                }`}
+                onClick={toggleLibraryFullScreen}
+                aria-current={libPanelOpen ? 'page' : undefined}
+                aria-label={libUrgentCount > 0 ? `Library, ${libUrgentCount} due soon` : 'Library'}
+                className="paper-tab"
               >
-                {libPanelOpen && (
-                  <motion.div
-                    layoutId="activeView"
-                    className="absolute inset-0 bg-card rounded-md border border-border/50 shadow-sm"
-                    transition={{ type: 'spring', bounce: 0.08, duration: 0.4 }}
-                  />
-                )}
-                <span className="relative z-10 flex flex-col items-center gap-0.5">
-                  <Archive size={18} strokeWidth={libPanelOpen ? 2 : 1.5} />
-                  <span className="text-[8px] font-mono tracking-[0.08em] leading-none">LIBRARY</span>
-                </span>
-                {libUrgentCount > 0 && (
-                  <span className="absolute top-0.5 right-0.5 min-w-[14px] h-[14px] rounded-full bg-primary text-primary-foreground text-[8px] font-mono flex items-center justify-center z-10">
-                    {libUrgentCount}
-                  </span>
-                )}
+                <Archive size={19} strokeWidth={1.5} />
+                <span>Library</span>
+                {libUrgentCount > 0 && <span className="paper-count" aria-hidden="true">{libUrgentCount}</span>}
               </button>
             </div>
 
             {/* More button */}
             <button
+              aria-label="More"
+              aria-expanded={moreOpen}
               data-tutorial="archive-trigger"
               onClick={() => setMoreOpen((o) => !o)}
-              className={`relative flex items-center justify-center w-[44px] h-[44px] rounded-md transition-colors ${
-                moreOpen ? 'bg-muted text-foreground' : 'text-muted-foreground'
-              }`}
+              className="paper-tab paper-tab-more"
             >
               {moreOpen ? <X size={20} strokeWidth={1.5} /> : <MoreHorizontal size={20} strokeWidth={1.5} />}
-              {waitingCount > 0 && !moreOpen && (
-                <span className="absolute top-1.5 right-1.5 min-w-[16px] h-[16px] rounded-full bg-primary text-primary-foreground text-[9px] font-mono flex items-center justify-center">
-                  {waitingCount}
-                </span>
-              )}
             </button>
           </div>
         </nav>
@@ -276,150 +273,34 @@ export function AppNav() {
     );
   }
 
-  // Desktop layout
-  const navItemBase = "relative flex items-center gap-[var(--ui-space-sm)] px-3 py-2 rounded-md font-mono tracking-[0.06em] transition-colors whitespace-nowrap" + " text-[length:var(--ui-text-base)]";
-  const navItemInactive = "text-muted-foreground/50 hover:text-foreground/70 hover:bg-muted/30";
-
   return (
-    <nav className="sticky top-[env(safe-area-inset-top)] z-40 bg-background border-b border-border/30 overflow-x-auto overflow-y-hidden scrollbar-hide" style={{ scrollbarWidth: 'none' }}>
-      <div className="flex items-center px-5 sm:px-6 gap-4 min-w-max" style={{ height: 'var(--ui-nav-h)' }}>
-        {/* Logo */}
-        <h1 data-electron-hide="logo" className="flex flex-col leading-[0.85] font-display font-bold uppercase shrink-0" style={{ fontSize: 'var(--ui-text-lg)' }}>
-          <span className="text-foreground tracking-[0.14em]">space</span>
-          <span className="text-muted-foreground/45 tracking-[0.38em]">time</span>
-        </h1>
-
-        {/* LEFT GROUP — View tabs */}
-        <div className="flex items-center bg-muted/30 rounded-md p-0.5 gap-0.5">
-          {views.map(({ mode, icon: Icon, label }) => (
-            <button
-              key={mode}
-              onClick={() => {
-                if (mode === 'day' && viewMode === 'day') {
-                  setDaySubMode(daySubMode === 'timeline' ? dayToggleTarget : 'timeline');
-                  return;
-                }
-                if (mode === 'week' && viewMode === 'week') {
-                  setWeekSubMode(weekSubMode === 'timeline' ? 'list' : 'timeline');
-                  return;
-                }
-                setViewMode(mode);
-              }}
-              className={`${navItemBase} ${
-                viewMode === mode
-                  ? 'text-foreground'
-                  : navItemInactive
-              }`}
-            >
-              {viewMode === mode && (
-                <motion.div
-                  layoutId="activeView"
-                  className="absolute inset-0 bg-card rounded-md border border-border/40 shadow-sm"
-                  transition={{ type: 'spring', bounce: 0.08, duration: 0.4 }}
-                />
-              )}
-              <span className="relative z-10 flex items-center gap-1.5">
-                <Icon size={13} strokeWidth={viewMode === mode ? 2 : 1.5} />
-                <span className={viewMode === mode ? 'font-medium' : ''}>{label}</span>
-              </span>
-            </button>
-          ))}
-
-        </div>
-
-        {/* Flexible spacer */}
-        <div className="flex-1" />
-
-        {/* RIGHT GROUP — Sections */}
-        <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            onClick={toggleRoutines}
-            className={`${navItemBase} ${
-              routinesEnabled
-                ? 'bg-primary/8 text-primary border border-primary/12'
-                : navItemInactive
-            }`}
-          >
-            <Repeat size={13} strokeWidth={1.5} />
-            <span className={routinesEnabled ? 'font-medium' : ''}>{routinesEnabled ? 'ROUTINES' : 'OFF'}</span>
-          </button>
-          <button
-            data-library-nav-btn
-            data-tutorial="library-button"
-            onClick={() => setLibPanelOpen(!libPanelOpen)}
-            className={`${navItemBase} ${
-              libPanelOpen
-                ? 'bg-primary/8 text-primary border border-primary/12'
-                : navItemInactive
-            } relative`}
-          >
-            <Archive size={13} strokeWidth={1.5} />
-            <span className={libPanelOpen ? 'font-medium' : ''}>LIBRARY</span>
-            {libCount > 0 && (
-              <span className="text-[9px] font-mono text-muted-foreground/35 ml-0.5">{libCount}</span>
-            )}
-            {libUrgentCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] rounded-full bg-primary text-primary-foreground text-[8px] font-mono flex items-center justify-center">
-                {libUrgentCount}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => window.dispatchEvent(new CustomEvent('toggle-waiting-room'))}
-            className={`${navItemBase} ${navItemInactive} relative`}
-          >
-            <PauseCircle size={13} strokeWidth={1.5} />
-            <span>LIMBO</span>
-            {waitingCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] rounded-full bg-primary text-primary-foreground text-[8px] font-mono flex items-center justify-center">
-                {waitingCount}
-              </span>
-            )}
-          </button>
-          <button
-            data-tutorial="archive-trigger"
-            onClick={() => window.dispatchEvent(new CustomEvent('toggle-archive'))}
-            className={`${navItemBase} ${navItemInactive}`}
-          >
-            <ArchiveRestore size={13} strokeWidth={1.5} />
-            <span>ARCHIVE</span>
-          </button>
-          <button
-            onClick={() => window.dispatchEvent(new CustomEvent('toggle-analytics'))}
-            className={`${navItemBase} ${navItemInactive}`}
-          >
-            <BarChart3 size={13} strokeWidth={1.5} />
-            <span>ANALYTICS</span>
-          </button>
-          {showBilling && (
-            <button
-              onClick={() => window.dispatchEvent(new CustomEvent('toggle-billing'))}
-              className={`${navItemBase} ${navItemInactive}`}
-            >
-              <Receipt size={13} strokeWidth={1.5} />
-              <span>BILLING</span>
-            </button>
-          )}
-
-          {/* Utility separator */}
-          <div className="w-px h-4 bg-border/25 mx-1.5" />
-
-          {/* Send feedback */}
-          <button
-            onClick={() => window.dispatchEvent(new CustomEvent('toggle-feedback'))}
-            className={`${navItemBase} ${navItemInactive} px-2`}
-            title="Send feedback"
-          >
-            <MessageSquarePlus size={13} strokeWidth={1.5} />
-          </button>
-
+    <nav className="paper-nav" aria-label="Spacetime">
+      <div className="paper-brand">
+        <SpacetimeMark size={30} />
+        Spacetime
+        {import.meta.env.DEV && import.meta.env.MODE === 'sample' && (
+          <button className="sample-reset" title="Sample data only. Reload to reset the week." onClick={() => location.reload()}>Sample ↺</button>
+        )}
+      </div>
+      <div className="paper-views">
+        {views.map(({mode,label}) => (
+          <button key={mode} aria-current={viewMode === mode ? 'page' : undefined}
+            title={viewMode === mode && (mode === 'week' || mode === 'day') ? 'Switch layout' : undefined}
+            onClick={() => {
+              if (mode === 'day' && viewMode === mode) setDaySubMode(daySubMode === 'timeline' ? dayToggleTarget : 'timeline');
+              else if (mode === 'week' && viewMode === mode) setWeekSubMode(weekSubMode === 'timeline' ? 'list' : 'timeline');
+              else setViewMode(mode);
+            }}>{label}</button>
+        ))}
+      </div>
+      <div className="paper-tools">
           {/* Trial indicator — clickable to open subscription */}
           {subscription?.status === 'trialing' && trialDaysLeft > 0 && (
             <button
               onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
-              className="text-[8px] font-mono text-primary/70 tracking-wider px-1.5 hover:text-primary hover:bg-primary/5 rounded-md py-1 transition-colors"
+              className="paper-nav-note"
             >
-              {trialDaysLeft}D TRIAL
+              Trial · {trialDaysLeft} {trialDaysLeft === 1 ? 'day' : 'days'} left
             </button>
           )}
 
@@ -432,9 +313,9 @@ export function AppNav() {
             return (
               <button
                 onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
-                className="text-[8px] font-mono text-primary/70 tracking-wider px-1.5 hover:text-primary hover:bg-primary/5 rounded-md py-1 transition-colors"
+                className="paper-nav-note"
               >
-                {daysLeft}D LEFT
+                Renews in {daysLeft} {daysLeft === 1 ? 'day' : 'days'}
               </button>
             );
           })()}
@@ -443,70 +324,31 @@ export function AppNav() {
           {subscription?.status === 'cancelling' && cancellingDaysLeft > 0 && cancellingDaysLeft <= 7 && (
             <button
               onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
-              className="text-[8px] font-mono text-destructive/70 tracking-wider px-1.5 hover:text-destructive hover:bg-destructive/5 rounded-md py-1 transition-colors"
+              className="paper-nav-note"
             >
-              {cancellingDaysLeft}D LEFT
+              Ends in {cancellingDaysLeft} {cancellingDaysLeft === 1 ? 'day' : 'days'}
             </button>
           )}
 
-          <div className="relative">
-            <button
-              onClick={() => {
-                window.dispatchEvent(new CustomEvent('toggle-settings'));
-                if (!localStorage.getItem('comfort-hint-dismissed')) {
-                  localStorage.setItem('comfort-hint-dismissed', 'true');
-                  setShowComfortHint(false);
-                }
-              }}
-              className={`${navItemBase} ${navItemInactive} px-2 relative`}
-              title="Settings"
-            >
-              <Settings size={13} strokeWidth={1.5} />
-              <span className="text-[9px] text-muted-foreground/25">{getTzAbbr(useTimezoneStore.getState().timezone)}</span>
-              {newUserCount > 0 && (
-                <span className="absolute -top-1 -right-1.5 min-w-[14px] h-[14px] rounded-full bg-destructive flex items-center justify-center px-0.5">
-                  <span className="text-[7px] font-mono font-bold text-destructive-foreground leading-none">{newUserCount}</span>
-                </span>
-              )}
-            </button>
-            {showComfortHint && (
-              <div className="fixed inset-0 z-[200] pointer-events-none">
-                <motion.div
-                  initial={{ opacity: 0, y: -6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.3, delay: 1.5 }}
-                  className="absolute w-52 pointer-events-auto"
-                  style={{ top: 'calc(var(--ui-nav-h, 40px) + 6px)', right: '48px' }}
-                >
-                  <div className="bg-white border border-border rounded-lg px-4 py-3 text-[12.5px] font-mono leading-relaxed shadow-lg relative">
-                    <div className="absolute -top-1.5 right-5 w-2.5 h-2.5 bg-white border-l border-t border-border rotate-45" />
-                    <span className="text-primary font-semibold">A bit hard to read?</span>
-                    <br />
-                    <span className="text-foreground">Try Comfortable mode here ↑</span>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        localStorage.setItem('comfort-hint-dismissed', 'true');
-                        setShowComfortHint(false);
-                      }}
-                      className="absolute top-1.5 right-1.5 p-0.5 rounded hover:bg-muted transition-colors text-muted-foreground"
-                    >
-                      <X size={10} />
-                    </button>
-                  </div>
-                </motion.div>
-              </div>
-            )}
-          </div>
-          <button
-            onClick={signOut}
-            className="flex items-center justify-center p-2 rounded-md text-muted-foreground/35 hover:text-foreground hover:bg-muted/30 transition-colors"
-            title="Sign out"
-          >
-            <LogOut size={13} strokeWidth={1.5} />
-          </button>
-        </div>
+
+        {viewMode !== 'focus' && !hasTimelineLayout && waitingCount > 0 && (
+          <button type="button" onClick={openLimbo} aria-label={`Open Limbo, ${waitingCount} overdue`}>Limbo</button>
+        )}
+        {viewMode !== 'focus' && (!hasTimelineLayout || libPanelOpen) && <button data-library-nav-btn data-tutorial="library-button"
+          aria-expanded={libPanelOpen} title={`Library · ${libCount} tasks · ${libUrgentCount} due soon`}
+          onClick={toggleLibraryFullScreen}>Library</button>}
+        <button aria-label="Add task" title="Add task" onClick={() => useQuickAddStore.getState().openBar()}>
+          <Plus size={23} strokeWidth={1.4} />
+        </button>
+        <Popover open={moreOpen} onOpenChange={setMoreOpen}>
+          <PopoverTrigger asChild>
+            <button title="More" aria-label="More"><MoreHorizontal size={20} strokeWidth={1.5} /></button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="paper-menu w-60 p-1 max-h-[80vh] overflow-y-auto">
+            {menu}
+            {import.meta.env.DEV && import.meta.env.MODE === 'sample' && <SampleTitleAI />}
+          </PopoverContent>
+        </Popover>
       </div>
     </nav>
   );
@@ -640,26 +482,14 @@ function OverflowItem({
     <button
       data-tutorial={dataTutorial}
       onClick={onClick}
-      className={`flex items-center gap-3 w-full px-4 py-3 text-sm font-mono tracking-wide transition-colors text-left ${
-        destructive
-          ? 'text-destructive hover:bg-destructive/5'
-          : active
-            ? 'text-primary bg-primary/5'
-            : 'text-foreground hover:bg-muted/60'
-      }`}
+      role={active === undefined ? undefined : 'menuitemcheckbox'}
+      aria-checked={active === undefined ? undefined : active}
+      className={`paper-menu-item ${destructive ? 'is-quiet' : ''}`}
     >
-      <span className={active ? 'text-primary' : destructive ? 'text-destructive' : 'text-muted-foreground'}>
-        {icon}
-      </span>
+      <span className="paper-menu-icon">{icon}</span>
       <span className="flex-1">{label}</span>
-      {badge && (
-        <span className="min-w-[20px] h-[20px] rounded-full bg-primary text-primary-foreground text-[10px] font-mono flex items-center justify-center">
-          {badge}
-        </span>
-      )}
-      {active && !badge && (
-        <span className="w-1.5 h-1.5 rounded-full bg-primary" />
-      )}
+      {badge && <span className="paper-count">{badge}</span>}
+      {active && !badge && <Check size={16} strokeWidth={1.75} aria-hidden="true" />}
     </button>
   );
 }

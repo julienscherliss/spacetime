@@ -1,12 +1,93 @@
-/** The visible timeline starts below the complete pinned mobile header. */
+/** Desktop has a dedicated timeline scrollport. Mobile keeps page scrolling.
+ * Use the supplied element's own scrollport when available, never the rail.
+ */
+export function getTimelineScrollContainer(element?: HTMLElement | null): HTMLElement | null {
+  const port = element
+    ? element.closest<HTMLElement>('[data-timeline-scroll]')
+    : document.querySelector<HTMLElement>('[data-timeline-scroll]');
+  return port && port.clientHeight > 0 ? port : null;
+}
+
+export function getTimelineScrollTop(container = getTimelineScrollContainer()): number {
+  return container ? container.scrollTop : window.scrollY;
+}
+
+/** Content origin in the coordinate system used by focal-point zoom. */
+export function getTimelineContentTop(element: HTMLElement | null): number {
+  return element ? element.getBoundingClientRect().top + getTimelineScrollTop(getTimelineScrollContainer(element)) : 0;
+}
+
+export function scrollTimelineTo(top: number, container = getTimelineScrollContainer()) {
+  if (container) container.scrollTop = Math.max(0, top);
+  else window.scrollTo({ top: Math.max(0, top), behavior: 'auto' });
+}
+
+export function scrollTimelineBy(top: number, container = getTimelineScrollContainer()) {
+  if (container) container.scrollTop += top;
+  else window.scrollBy({ top, behavior: 'auto' });
+}
+
+/** A column's full rect can extend behind the fixed header after scrolling. */
+export function isInsideTimelineViewport(element: HTMLElement, x: number, y: number): boolean {
+  const port = getTimelineScrollContainer(element);
+  if (!port) return true;
+  const rect = port.getBoundingClientRect();
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
+
+/** Scroll toward earlier/later hours while dragging within the visible edge. */
+export function scrollTimelineAtDragEdge(element: HTMLElement, y: number) {
+  const port = getTimelineScrollContainer(element);
+  if (!port) return;
+  const rect = port.getBoundingClientRect();
+  const edge = Math.min(36, rect.height / 4);
+  if (y >= rect.top && y < rect.top + edge) scrollTimelineBy(-12, port);
+  else if (y <= rect.bottom && y > rect.bottom - edge) scrollTimelineBy(12, port);
+}
+
+/** The visible timeline starts below the pinned schedule header. */
 export function getScheduleTopOffset(desktopFallback = 84): number {
-  if (window.innerWidth >= 640) return desktopFallback;
+  const port = getTimelineScrollContainer();
+  if (port) return port.getBoundingClientRect().top;
   const header = document.querySelector<HTMLElement>('[data-schedule-header]');
-  if (!header) return 36;
+  if (!header) return window.innerWidth >= 640 ? desktopFallback : 36;
   const pinnedTop = Number.parseFloat(getComputedStyle(header).top) || 0;
   return pinnedTop + header.getBoundingClientRect().height;
 }
 
 export function getScheduleViewportHeight(topOffset: number): number {
+  const port = getTimelineScrollContainer();
+  if (port) return Math.max(1, port.clientHeight);
   return Math.max(1, window.innerHeight - topOffset - (window.innerWidth < 640 ? 64 : 0));
+}
+
+/**
+ * Compute the minimum hourHeight (maximum zoom-out) so the full timeline
+ * stops zooming out once it fills the vertical space on the page.
+ */
+export function getTimelineMinScale(
+  totalHours: number,
+  scrollEl?: HTMLElement | null,
+  maxScale = Infinity,
+  fallbackMin = 28,
+): number {
+  if (typeof window === 'undefined' || totalHours <= 0) return fallbackMin;
+  const port = getTimelineScrollContainer(scrollEl);
+  if (port) return Math.min(maxScale, Math.max(fallbackMin, (port.clientHeight - 16) / totalHours));
+  const bottomReserve = window.innerWidth < 640 ? 72 : 16;
+  let gridDocTop = 0;
+  if (scrollEl) {
+    const rect = scrollEl.getBoundingClientRect();
+    if (rect.height > 0 || rect.top !== 0) {
+      gridDocTop = rect.top + window.scrollY;
+    }
+  }
+  if (gridDocTop <= 0) {
+    const header = document.querySelector<HTMLElement>('[data-schedule-header]');
+    if (!header) return Math.min(maxScale, fallbackMin);
+    gridDocTop = getScheduleTopOffset();
+  }
+  const availableHeight = window.innerHeight - gridDocTop - bottomReserve;
+  if (availableHeight <= 0) return Math.min(maxScale, fallbackMin);
+  return Math.min(maxScale, Math.max(fallbackMin, availableHeight / totalHours));
 }

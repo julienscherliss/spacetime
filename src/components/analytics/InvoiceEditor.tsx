@@ -72,6 +72,7 @@ export function InvoiceEditor({ open, onClose, invoice }: Props) {
   const save = async () => {
     if (!invoice) return;
     setSubmitting(true);
+    try {
     await updateInvoice(invoice.id, {
       invoiceNumber: invoiceNumber.trim() || invoice.invoiceNumber,
       clientName,
@@ -86,6 +87,12 @@ export function InvoiceEditor({ open, onClose, invoice }: Props) {
         amount: it.amount,
       })),
     });
+    } catch (e) {
+      // The previous invoice is intact; keep the edits here so they can be retried.
+      setSubmitting(false);
+      toast({ title: 'Invoice not saved', description: e instanceof Error ? e.message : 'Try again.' });
+      return;
+    }
     setSubmitting(false);
     toast({ title: 'Invoice updated' });
     onClose();

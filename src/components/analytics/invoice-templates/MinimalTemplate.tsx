@@ -1,15 +1,17 @@
 import { format, parseISO } from 'date-fns';
 import { formatCurrency } from '@/lib/billingFormat';
 import { FONT_FAMILIES } from '@/store/invoiceStyleStore';
-import { useClientStore } from '@/store/clientStore';
 import type { TemplateProps } from './types';
+import { itemQuantity, itemRate, useIssuedClientAddress } from './lineFormat';
+import { GroupRow, rowDescription, useInvoiceRows } from './invoiceRows';
 
 export function MinimalTemplate({ invoice, style }: TemplateProps) {
+  const rows = useInvoiceRows(invoice);
   const headingFont = FONT_FAMILIES[style.headingFont];
   const bodyFont = FONT_FAMILIES[style.bodyFont];
   const accent = style.accentColor;
   const issued = format(parseISO(invoice.issuedAt), 'MMM d, yyyy');
-  const clientAddress = useClientStore(s => invoice.clientId ? s.clients.find(c => c.id === invoice.clientId)?.address || '' : '');
+  const clientAddress = useIssuedClientAddress(invoice);
 
   return (
     <div className="bg-white text-neutral-900 px-16 py-20" style={{ fontFamily: bodyFont, minHeight: '100%' }}>
@@ -45,17 +47,21 @@ export function MinimalTemplate({ invoice, style }: TemplateProps) {
           <tr>
             <th className="text-left pb-3 text-[9px] tracking-[0.25em] font-normal text-neutral-400">DESCRIPTION</th>
             <th className="text-right pb-3 text-[9px] tracking-[0.25em] font-normal text-neutral-400 w-20">QTY</th>
+            <th className="text-right pb-3 text-[9px] tracking-[0.25em] font-normal text-neutral-400 w-28">RATE</th>
             <th className="text-right pb-3 text-[9px] tracking-[0.25em] font-normal text-neutral-400 w-32">AMOUNT</th>
           </tr>
         </thead>
         <tbody>
-          {invoice.items.map(it => (
+          {rows.map(row => row.kind === 'group'
+            ? <GroupRow key={row.key} row={row} currency={invoice.currency} cellClass="py-4 text-[13px]" rowStyle={{ borderTop: '1px solid #F0F0F0' }} />
+            : (it => (
             <tr key={it.id} style={{ borderTop: '1px solid #F0F0F0' }}>
-              <td className="py-4 text-[13px]">{it.description}</td>
-              <td className="py-4 text-[12px] text-right text-neutral-500 tabular-nums">{it.rateType === 'flat' ? '1' : it.hours.toFixed(2)}</td>
+              <td className="py-4 text-[13px]">{rowDescription(row)}</td>
+              <td className="py-4 text-[12px] text-right text-neutral-500 tabular-nums whitespace-nowrap">{itemQuantity(it)}</td>
+              <td className="py-4 text-[12px] text-right text-neutral-500 tabular-nums">{itemRate(it, invoice.currency)}</td>
               <td className="py-4 text-[13px] text-right tabular-nums">{formatCurrency(it.amount, invoice.currency)}</td>
             </tr>
-          ))}
+          ))(row.item))}
         </tbody>
       </table>
 

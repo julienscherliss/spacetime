@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { playUISound } from '@/utils/soundEngine';
+import type { Task } from '@/store/taskStore';
 export interface CarryPayload {
   taskId: string;
   title: string;
@@ -55,6 +56,18 @@ export const useCarryStore = create<CarryState>((set, get) => ({
 
   markScrollEnd: () => set({ lastScrollEnd: Date.now() }),
 }));
+
+export function pickUpLimboTask(task: Task) {
+  useCarryStore.getState().pickup({
+    taskId: task.id,
+    title: task.title,
+    duration: task.duration || 30,
+    fromDate: task.date,
+    fromTime: task.time,
+    fromWaitingRoom: true,
+    pickedUpAt: Date.now(),
+  });
+}
 
 /** Returns true if a tap should be blocked due to scroll cooldown */
 export function isInScrollCooldown(): boolean {

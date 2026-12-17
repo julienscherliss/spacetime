@@ -1,5 +1,8 @@
-import { getScheduleTopOffset, getScheduleViewportHeight } from '@/lib/scheduleViewport';
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { ScheduleRail } from './ScheduleRail';
+import { LimboPreview } from './LimboPreview';
+import { useWeekPosition } from '@/hooks/useWeekPosition';
+import { getScheduleTopOffset, getScheduleViewportHeight, getTimelineMinScale, getTimelineContentTop, getTimelineScrollTop, getTimelineScrollContainer, scrollTimelineTo } from '@/lib/scheduleViewport';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTrackpadSwipe } from '@/hooks/useTrackpadSwipe';
 import { useTouchDragStore } from '@/store/touchDragStore';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
@@ -10,31 +13,33 @@ import { useCalendarStore } from '@/store/calendarStore';
 import { useCurrentTime } from '@/hooks/useCurrentTime';
 import { WeekGrid, WeekDayHeaders, useWeekDays } from '@/components/WeekGrid';
 import { BlockedModal } from '@/components/BlockedModal';
-import { useTimeScale, SCALE_MIN, SCALE_MAX, animatePinchZoom } from '@/hooks/useTimeScale';
+import { useTimeScale, useTimelineZoomActions, animatePinchZoom, getEffectiveMax } from '@/hooks/useTimeScale';
 import { ChevronLeft, ChevronRight, X, ChevronsRight } from 'lucide-react';
 import { FitViewButton } from '@/components/FitViewButton';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { AllDayEventStrip } from '@/components/AllDayEventStrip';
-import { START_HOUR } from '@/components/TimelineColumn';
+import { START_HOUR, HOURS, setEffectiveTimelineHours } from '@/components/TimelineColumn';
 import { TaskCluster } from '@/utils/taskClustering';
 import { useTimezoneStore } from '@/store/timezoneStore';
 import { shouldShowScheduledTask } from '@/utils/taskVisibility';
+import { computeEffectiveTimelineWindow } from '@/lib/timelineWindow';
+import { useEmptyCalendarHint } from '@/lib/emptyCalendarHint';
+import { EmptyCalendarHint } from '@/components/EmptyCalendarHint';
 
 export function WeekView() {
   const { tasks, routinesEnabled, generateRecurringInstances } = useTaskStore();
-  useTaskStore((s) => s.dayStartHour);
-  useTaskStore((s) => s.dayEndHour);
+  const dayStartHour = useTaskStore((s) => s.dayStartHour);
+  const dayEndHour = useTaskStore((s) => s.dayEndHour);
+  const scheduledDragActive = useScheduledDragStore((s) => s.active);
+  const scheduledDragTargetDate = useScheduledDragStore((s) => s.targetDate);
+  const scheduledDragMinutes = useScheduledDragStore((s) => s.currentMinutes);
+  const scheduledDragDuration = useScheduledDragStore((s) => s.duration);
+  const scheduledDragExpandedStart = useScheduledDragStore((s) => s.expandedStartHour);
+  const scheduledDragExpandedEnd = useScheduledDragStore((s) => s.expandedEndHour);
   const { minutes: nowMinutes, dateStr: today } = useCurrentTime(15000);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [weekOffset, setWeekOffset] = useState(0);
-  // Default shift to "second half" view (Thu→Wed) when today is Thu/Fri/Sat/Sun,
-  // so the user lands on the most relevant slice of the week.
-  const [dayShift, setDayShift] = useState(() => {
-    const d = new Date(); // local today
-    const dow = d.getDay(); // 0=Sun .. 6=Sat
-    return dow === 0 || dow >= 4 ? 3 : 0;
-  });
   const isMobile = useIsMobile();
+  const {weekOffset, setWeekOffset, dayShift, setDayShift} = useWeekPosition(isMobile);
   const showCompletedTasks = useTimezoneStore((s) => s.showCompletedTasks);
 
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -42,11 +47,39 @@ export function WeekView() {
   const [swiping, setSwiping] = useState(false);
 
   const dayCount = isMobile ? 3 : 7;
+  const week = useWeekDays(weekOffset, today, dayCount, dayShift);
+  const visibleDateList = useMemo(() => week.map((d) => d.date), [week]);
+  const visibleDateSet = useMemo(() => new Set(visibleDateList), [visibleDateList]);
+  const visibleTasks = tasks.filter(t =>
+    visibleDateSet.has(t.date) && shouldShowScheduledTask(t, { showCompleted: showCompletedTasks, routinesEnabled })
+  );
+  const activeDragForView = scheduledDragActive && scheduledDragTargetDate && visibleDateSet.has(scheduledDragTargetDate)
+    ? {
+        minutes: scheduledDragMinutes,
+        duration: scheduledDragDuration,
+        expandedStartHour: scheduledDragExpandedStart,
+        expandedEndHour: scheduledDragExpandedEnd,
+      }
+    : null;
+  const effectiveWindow = computeEffectiveTimelineWindow(dayStartHour, dayEndHour, visibleTasks, activeDragForView);
+  setEffectiveTimelineHours(effectiveWindow.startHour, effectiveWindow.endHour);
+
+  const { visible: showEmptyHint, handleGridInteract } = useEmptyCalendarHint({
+    isEmpty: visibleTasks.length === 0,
+    tasks,
+    today,
+    viewKey: `${week[0]?.date ?? ''}:${dayShift}`,
+  });
+
+  const getMinScale = useCallback(
+    () => getTimelineMinScale(HOURS.length, scrollRef.current, getEffectiveMax()),
+    [],
+  );
 
   const {
-    hourHeight, setScale, resetZoom,
+    hourHeight, minScale, setScale, resetZoom,
     bindScrollZoom, bindPinchZoom,
-  } = useTimeScale('week');
+  } = useTimeScale('week', getMinScale, effectiveWindow.endHour - effectiveWindow.startHour, scrollRef);
 
   // Cluster zoom state
   const [clusterZoomed, setClusterZoomed] = useState(false);
@@ -56,14 +89,14 @@ export function WeekView() {
 
   const getTimelineDocTop = useCallback(() => {
     if (!scrollRef.current) return 0;
-    return scrollRef.current.getBoundingClientRect().top + window.scrollY;
+    return getTimelineContentTop(scrollRef.current);
   }, []);
 
   const handleZoomToCluster = useCallback((cluster: TaskCluster, targetHourHeight: number, scrollToMin: number) => {
     zoomCancelRef.current?.();
 
     preClusterScaleRef.current = hourHeight;
-    preClusterScrollRef.current = window.scrollY;
+    preClusterScrollRef.current = getTimelineScrollTop();
 
     const stickyOffset = getScheduleTopOffset();
     const viewportH = getScheduleViewportHeight(stickyOffset);
@@ -78,9 +111,10 @@ export function WeekView() {
       timelineDocTop: getTimelineDocTop(),
       duration: 300,
       setScale,
+      minScale,
       onComplete: () => { zoomCancelRef.current = null; },
     });
-  }, [hourHeight, setScale, getTimelineDocTop]);
+  }, [hourHeight, minScale, setScale, getTimelineDocTop]);
 
   const handleExitClusterZoom = useCallback(() => {
     zoomCancelRef.current?.();
@@ -106,6 +140,7 @@ export function WeekView() {
       timelineDocTop,
       duration: 300,
       setScale,
+      minScale,
       onComplete: () => {
         zoomCancelRef.current = null;
         setClusterZoomed(false);
@@ -113,9 +148,16 @@ export function WeekView() {
         preClusterScrollRef.current = null;
       },
     });
-  }, [hourHeight, setScale, getTimelineDocTop]);
+  }, [hourHeight, minScale, setScale, getTimelineDocTop]);
 
-  const week = useWeekDays(weekOffset, today, dayCount, dayShift);
+  const { handleZoomToSlot } = useTimelineZoomActions({
+    hourHeight,
+    minScale,
+    setScale,
+    getTimelineDocTop,
+    visibleDates: visibleDateList,
+    zoomCancelRef,
+  });
 
   useEffect(() => {
     const start = week[0]?.date;
@@ -132,13 +174,13 @@ export function WeekView() {
     if (connected && start && end) fetchEvents(start, end);
   }, [week, connected, calendars, fetchEvents]);
 
-  // Bind zoom gestures to the page-level scroll
+  // Bind zoom gestures to the timeline scrollport on desktop, page on mobile
   useEffect(() => {
-    const el = document.documentElement;
+    const el = getTimelineScrollContainer(scrollRef.current) ?? document.documentElement;
     const cleanScroll = bindScrollZoom(el);
     const cleanPinch = bindPinchZoom(el);
     return () => { cleanScroll?.(); cleanPinch?.(); };
-  }, [bindScrollZoom, bindPinchZoom]);
+  }, [bindScrollZoom, bindPinchZoom, isMobile]);
 
   // Trackpad horizontal swipe for week navigation
   const weekContainerRef = useRef<HTMLDivElement>(null);
@@ -208,7 +250,7 @@ export function WeekView() {
     resetSwipeGesture();
   }, [isNavigationGestureBlocked, resetSwipeGesture, swipeOffset]);
 
-  const goToCurrentWeek = () => setWeekOffset(0);
+  const goToCurrentWeek = () => { setWeekOffset(0); setDayShift(0); };
   const isCurrentWeek = weekOffset === 0;
 
   // Week range label, e.g. "Jun 16 – Jun 22"
@@ -225,24 +267,22 @@ export function WeekView() {
       : `${startMonth} ${startDay} – ${endMonth} ${endDay}`;
   })();
 
-  // Visible tasks for fit button
-  const visibleDates = new Set(week.map(d => d.date));
-  const visibleTasks = tasks.filter(t =>
-    visibleDates.has(t.date) && shouldShowScheduledTask(t, { showCompleted: showCompletedTasks, routinesEnabled })
-  );
-
   // Navigation controls placed in the sticky header gutter
   return (
     <div
       ref={weekContainerRef}
-      className="w-full px-2 sm:px-3 lg:px-4"
+      className="paper-schedule paper-week w-full px-2 sm:px-3 lg:px-4"
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
     >
+      {!isMobile && <ScheduleRail start={week[0].date} end={week[week.length-1].date}
+        previous={() => setWeekOffset(o => o - 1)} next={() => setWeekOffset(o => o + 1)}
+        today={goToCurrentWeek} shift={() => setDayShift(s => s === 0 ? 3 : 0)} shifted={dayShift !== 0}/>}
+      <div className="paper-grid">
       {/* Sticky header: title row + weekday headers pinned together */}
       <div data-schedule-header className="sticky top-[env(safe-area-inset-top)] sm:top-12 z-30 bg-background border-b border-border/30">
-        <div className="py-3 flex items-center justify-between gap-2">
+        <div className="paper-date py-3 flex items-center justify-between gap-2">
           <h2 className="text-base sm:text-lg font-display font-bold text-foreground tracking-tight truncate">
             {weekRangeLabel}
           </h2>
@@ -259,7 +299,7 @@ export function WeekView() {
                 isCurrentWeek ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              TODAY
+              Today
             </button>
             {!isMobile && (
               <button
@@ -292,7 +332,7 @@ export function WeekView() {
               controls={null}
             />
           </div>
-          <div className="flex items-center gap-1 pr-1 shrink-0 self-center">
+          <div className="paper-fit flex items-center gap-1 pr-1 shrink-0 self-center">
             {clusterZoomed && (
               <button
                 onClick={handleExitClusterZoom}
@@ -306,6 +346,7 @@ export function WeekView() {
               tasks={visibleTasks}
               scrollRef={scrollRef as React.RefObject<HTMLElement>}
               hourHeight={hourHeight}
+              minScale={minScale}
               setScale={setScale}
               resetZoom={resetZoom}
               nowMinutes={nowMinutes}
@@ -313,21 +354,27 @@ export function WeekView() {
             />
           </div>
         </div>
-        {isMobile && <div className="pl-6 max-h-[28dvh] overflow-y-auto overscroll-contain">
-          <AllDayEventStrip dates={week.map((day) => day.date)} compact />
-        </div>}
+        {isMobile && <LimboPreview compact />}
+        {/* Keep all-day events with the pinned header so it cannot cover them on scroll. */}
+        <div className="max-h-[28dvh] overflow-y-auto overscroll-contain">
+          <AllDayEventStrip dates={week.map((day) => day.date)} compact={isMobile} />
+        </div>
       </div>
 
-      {!isMobile && <div className="pl-[3.25rem]">
-        <AllDayEventStrip dates={week.map((day) => day.date)} />
-      </div>}
-
-      {/* Calendar grid — flows naturally, no inner scroll */}
+      {/* On desktop, only the hourly grid scrolls. Mobile retains page scrolling. */}
+      <div className="paper-timeline-scroll" data-timeline-scroll={isMobile ? undefined : ''} tabIndex={isMobile ? undefined : 0} role={isMobile ? undefined : 'region'} aria-label={isMobile ? undefined : 'Hourly timeline'}>
       <div
         ref={scrollRef}
+        className="relative"
+        onPointerDown={(e) => {
+          const target = e.target as HTMLElement;
+          if (!target.closest('button, input, textarea, a')) {
+            handleGridInteract();
+          }
+        }}
         style={{
           transform: swiping ? `translateX(${swipeOffset * 0.2}px)` : 'none',
-          overflow: 'hidden',
+          overflow: swiping ? 'hidden' : 'visible',
           isolation: 'isolate',
         }}
       >
@@ -340,10 +387,16 @@ export function WeekView() {
           compact={isMobile}
           dayCount={dayCount}
           dayShift={dayShift}
+          startHour={effectiveWindow.startHour}
+          endHour={effectiveWindow.endHour}
           onZoomToCluster={handleZoomToCluster}
+          onZoomToSlot={handleZoomToSlot}
         />
+        <EmptyCalendarHint visible={showEmptyHint} isMobile={isMobile} compactGutter={isMobile} />
+      </div>
       </div>
 
+      </div>
       <BlockedModal taskId="" open={false} onClose={() => {}} />
     </div>
   );

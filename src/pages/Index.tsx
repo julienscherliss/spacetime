@@ -1,3 +1,4 @@
+import '@/schedule.css';
 import { useState, useEffect } from 'react';
 import { useAppEntryNavigation } from '@/hooks/useAppEntryNavigation';
 import { useTaskStore } from '@/store/taskStore';
@@ -22,12 +23,15 @@ import { DailyCompletionModal } from '@/components/DailyCompletionModal';
 
 import { LibraryPanel } from '@/components/LibraryPanel';
 import { WaitingRoom } from '@/components/WaitingRoom';
-import { ArchivePanel } from '@/components/ArchivePanel';
+import { ArchivePanel, type ArchiveFocus } from '@/components/ArchivePanel';
 import { TouchDragGhost } from '@/components/TouchDragGhost';
 import { SettingsPanel } from '@/components/SettingsPanel';
+import { DayWindowPrompt } from '@/components/DayWindowPrompt';
 import { HelpPanel } from '@/components/HelpPanel';
 import { InventoryDropZones } from '@/components/InventoryDropZones';
 import { ReflectionSheet } from '@/components/ReflectionSheet';
+import { CheckInPrompt } from '@/components/CheckInPrompt';
+import { useTimezoneStore } from '@/store/timezoneStore';
 import { CarryIndicator } from '@/components/CarryIndicator';
 import { AnalyticsPanel } from '@/components/analytics/AnalyticsPanel';
 import { BillingPanel } from '@/components/billing/BillingPanel';
@@ -42,17 +46,21 @@ import { useLiveActivities } from '@/hooks/useLiveActivities';
 import { TutorialRoot } from '@/tutorial/TutorialRoot';
 import { useTutorialStore } from '@/tutorial/tutorialStore';
 import { FeedbackModal } from '@/components/FeedbackModal';
+import { installUndoShortcuts } from '@/lib/undoHistory';
 
 const Index = () => {
   const { viewMode, daySubMode, weekSubMode, routinesEnabled, moveOverdueToWaitingRoom } = useTaskStore();
   const librarySidebarOpen = useLibraryStore((s) => s.panelOpen && s.sidebarMode);
+  const checkInsRollout = useTimezoneStore((s) => s.checkInsRollout);
   useNativeNotifications();
   useForegroundReminders();
   useLiveActivities();
   useBillingSubtagWatcher();
   const [waitingOpen, setWaitingOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsFocusSection, setSettingsFocusSection] = useState<'day-window' | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiveFocus, setArchiveFocus] = useState<ArchiveFocus | null>(null);
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [billingOpen, setBillingOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -63,6 +71,8 @@ const Index = () => {
 
   // Handle Google Calendar OAuth callback. The connection is now keyed to the
   // signed-in user, so we no longer need to copy `state` into localStorage.
+  useEffect(() => installUndoShortcuts(), []);
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('code');
@@ -109,23 +119,39 @@ const Index = () => {
     return () => window.removeEventListener('toggle-waiting-room', handler);
   }, []);
 
-  // Listen for settings toggle from nav
+  // Listen for settings toggle from nav, or targeted open requests (e.g. from DayWindowPrompt)
   useEffect(() => {
     const handler = () => setSettingsOpen((o) => !o);
-    const close = () => setSettingsOpen(false);
+    const openTargeted = (e: Event) => {
+      const detail = (e as CustomEvent<{ section?: 'day-window' }>).detail;
+      setSettingsFocusSection(detail?.section ?? null);
+      setSettingsOpen(true);
+    };
+    const close = () => {
+      setSettingsOpen(false);
+      setSettingsFocusSection(null);
+    };
     window.addEventListener('toggle-settings', handler);
+    window.addEventListener('open-settings', openTargeted);
     window.addEventListener('close-settings', close);
     return () => {
       window.removeEventListener('toggle-settings', handler);
+      window.removeEventListener('open-settings', openTargeted);
       window.removeEventListener('close-settings', close);
     };
   }, []);
 
   // Listen for archive toggle from nav
   useEffect(() => {
-    const handler = () => setArchiveOpen((o) => !o);
+    const handler = () => { setArchiveFocus(null); setArchiveOpen((o) => !o); };
+    // Insights opens Archive narrowed to a tag and period, above itself.
+    const focus = (e: Event) => { setArchiveFocus({ ...(e as CustomEvent<ArchiveFocus>).detail }); setArchiveOpen(true); };
     window.addEventListener('toggle-archive', handler);
-    return () => window.removeEventListener('toggle-archive', handler);
+    window.addEventListener('open-archive', focus);
+    return () => {
+      window.removeEventListener('toggle-archive', handler);
+      window.removeEventListener('open-archive', focus);
+    };
   }, []);
 
   // Listen for analytics toggle from nav
@@ -140,6 +166,13 @@ const Index = () => {
     const handler = () => setBillingOpen((o) => !o);
     window.addEventListener('toggle-billing', handler);
     return () => window.removeEventListener('toggle-billing', handler);
+  }, []);
+
+  // Open Billing (never toggle) when a tag asks for its billing settings.
+  useEffect(() => {
+    const handler = () => setBillingOpen(true);
+    window.addEventListener('open-billing', handler);
+    return () => window.removeEventListener('open-billing', handler);
   }, []);
 
   // Listen for help panel open requests (e.g. from drag blocked info button)
@@ -173,7 +206,9 @@ const Index = () => {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key.length !== 1) return; // printable single characters only
+      if (e.key.length !== 1 || e.defaultPrevented || e.isComposing) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (e.key === ' ' && (e.target as HTMLElement)?.closest?.('button,a')) return; // printable single characters only
       const ae = document.activeElement as HTMLElement | null;
       if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) return;
       if (useQuickAddStore.getState().open) return;
@@ -190,7 +225,8 @@ const Index = () => {
   // Tab toggles the full-screen library view against the current main view.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab') return;
+      if (e.key !== 'Tab' || e.shiftKey) return;
+      if (document.activeElement !== document.body) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const ae = document.activeElement as HTMLElement | null;
       if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) return;
@@ -248,10 +284,16 @@ const Index = () => {
       <TouchDragGhost />
       <CarryIndicator />
       <InventoryDropZones />
-      <ReflectionSheet />
-      <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
-      <ArchivePanel open={archiveOpen} onClose={() => setArchiveOpen(false)} />
+      {checkInsRollout ? <CheckInPrompt /> : <ReflectionSheet />}
+      <DayWindowPrompt />
+      <SettingsPanel
+        open={settingsOpen}
+        onClose={() => { setSettingsOpen(false); setSettingsFocusSection(null); }}
+        focusSection={settingsFocusSection}
+        onFocusHandled={() => setSettingsFocusSection(null)}
+      />
       <AnalyticsPanel open={analyticsOpen} onClose={() => setAnalyticsOpen(false)} />
+      <ArchivePanel open={archiveOpen} focus={archiveFocus} onClose={() => setArchiveOpen(false)} />
       <BillingPanel open={billingOpen} onClose={() => setBillingOpen(false)} />
       <SubtagBillingPrompt />
       <HelpPanel open={helpOpen} onClose={() => { setHelpOpen(false); setHelpSection(undefined); }} initialSection={helpSection} />

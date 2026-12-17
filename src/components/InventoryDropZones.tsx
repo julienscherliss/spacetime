@@ -2,15 +2,16 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
 import { useTaskStore } from '@/store/taskStore';
-import { useLibraryStore } from '@/store/libraryStore';
+import { libraryFieldsFromTask } from '@/store/libraryStore';
+import { useLibraryDuePrompt } from '@/components/LibraryDueDatePrompt';
 import { HoldToConfirmRing } from '@/components/HoldToConfirmRing';
 import { playUISound } from '@/utils/soundEngine';
-import { Archive, Clock } from 'lucide-react';
+import { Archive } from 'lucide-react';
 
 const HOLD_DURATION_MS = 400;
 const ZONE_HEIGHT = 64;
 
-type ZoneType = 'library' | 'waitingRoom' | null;
+type ZoneType = 'library' | null;
 
 export function InventoryDropZones() {
   const dragActive = useScheduledDragStore((s) => s.active);
@@ -38,14 +39,11 @@ export function InventoryDropZones() {
 
     const handleMove = (e: PointerEvent) => {
       const y = e.clientY;
-      const screenH = window.innerHeight;
 
       let zone: ZoneType = null;
-      // Top zone = library, bottom zone = waiting room
+      // Top zone = library
       if (y <= ZONE_HEIGHT) {
         zone = 'library';
-      } else if (y >= screenH - ZONE_HEIGHT) {
-        zone = 'waitingRoom';
       }
 
       setHoveredZone(prev => {
@@ -101,26 +99,14 @@ export function InventoryDropZones() {
       const task = useTaskStore.getState().tasks.find(t => t.id === state.taskId);
       if (task) {
         const libNavBtn = document.querySelector('[data-library-nav-btn]') as HTMLElement | null;
-        import('@/components/LibraryDueDatePrompt').then(({ useLibraryDuePrompt }) => {
-          useLibraryDuePrompt.getState().request({
-            title: task.title,
-            duration: task.duration || 30,
-            category: task.category,
-            note: task.description,
-            dueDate: task.dueDate ?? null,
-            anchor: libNavBtn,
-            side: 'bottom',
-            align: 'end',
-          });
+        useLibraryDuePrompt.getState().request({
+          ...libraryFieldsFromTask(task),
+          sourceTaskId: task.id,
+          anchor: libNavBtn,
+          side: 'bottom',
+          align: 'end',
         });
-        useTaskStore.getState().deleteTask(task.id);
       }
-    } else if (zone === 'waitingRoom') {
-      // Send task to waiting room
-      useTaskStore.getState().updateTask(state.taskId, {
-        inWaitingRoom: true,
-        time: undefined,
-      } as any);
     }
 
     // Sound + haptic feedback
@@ -158,39 +144,8 @@ export function InventoryDropZones() {
               hoveredZone === 'library' ? 'text-primary/70' : 'text-muted-foreground/40'
             }`}>
               {hoveredZone === 'library' 
-                ? (holdProgress >= 1 ? 'SENT TO LIBRARY' : 'HOLD TO SEND TO LIBRARY')
+                ? (holdProgress >= 1 ? 'LIBRARY' : 'HOLD TO SEND TO LIBRARY')
                 : 'LIBRARY'}
-            </span>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Bottom zone — Waiting Room */}
-      <AnimatePresence>
-        {dragActive && (
-          <motion.div
-            initial={{ y: ZONE_HEIGHT, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: ZONE_HEIGHT, opacity: 0 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className={`fixed bottom-0 left-0 right-0 z-[90] flex items-center justify-center gap-3 transition-colors duration-150 ${
-              hoveredZone === 'waitingRoom'
-                ? 'bg-primary/10 border-t-2 border-primary/30'
-                : 'bg-background/80 border-t border-border/30 backdrop-blur-sm'
-            }`}
-            style={{ height: ZONE_HEIGHT }}
-          >
-            {hoveredZone === 'waitingRoom' ? (
-              <HoldToConfirmRing progress={holdProgress} size={36} strokeWidth={2.5} />
-            ) : (
-              <Clock size={16} className="text-muted-foreground/40" />
-            )}
-            <span className={`text-[10px] font-mono tracking-wider uppercase ${
-              hoveredZone === 'waitingRoom' ? 'text-primary/70' : 'text-muted-foreground/40'
-            }`}>
-              {hoveredZone === 'waitingRoom'
-                ? (holdProgress >= 1 ? 'SENT TO WAITING ROOM' : 'HOLD TO SEND TO WAITING')
-                : 'WAITING ROOM'}
             </span>
           </motion.div>
         )}

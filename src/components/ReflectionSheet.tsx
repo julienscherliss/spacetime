@@ -78,8 +78,7 @@ export function ReflectionSheet() {
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 80, opacity: 0 }}
             transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed bottom-16 sm:bottom-4 left-2 right-2 sm:left-auto sm:right-4 sm:w-[380px] z-[95]
-                       bg-card border border-border rounded-lg shadow-lg p-3"
+            className="paper-sheet fixed bottom-16 sm:bottom-4 left-2 right-2 sm:left-auto sm:right-4 sm:w-[400px] z-[95] p-4"
             style={{ pointerEvents: 'auto' }}
           >
             <div className="flex items-start justify-between mb-2">

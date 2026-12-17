@@ -9,7 +9,7 @@ import { MockupShowcase } from '@/components/landing/MockupShowcase';
 import { isNativePlatform, isIOSNative } from '@/utils/nativePlatform';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { toast } from 'sonner';
-import faviconUrl from '/favicon.png';
+import { SpacetimeMark } from '@/components/SpacetimeMark';
 
 // Resolved at click-time from the latest GitHub Release of this repo.
 const GITHUB_RELEASES_API = "https://api.github.com/repos/julienscherliss/spacetime/releases/latest";
@@ -78,7 +78,7 @@ export default function Landing() {
         <nav className="fixed top-0 inset-x-0 z-50 bg-background/80 backdrop-blur-md border-b border-border/40">
           <div className="max-w-5xl mx-auto flex items-center justify-between px-6 py-4">
             <div className="flex items-center gap-2">
-              <img src={faviconUrl} alt="Spacetime" className="w-4 h-4" />
+              <SpacetimeMark size={16} className="text-foreground" />
               <span className="font-display text-sm font-bold tracking-tight">spacetime</span>
             </div>
             <button
@@ -360,7 +360,7 @@ export default function Landing() {
       <footer className="border-t border-border/40 py-8 px-6">
         <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <img src={faviconUrl} alt="Spacetime" className="w-3 h-3 opacity-40" />
+            <SpacetimeMark size={12} className="text-muted-foreground/40" />
             <span className="text-[10px] font-mono text-muted-foreground/40 tracking-wider">
               SPACETIME © {new Date().getFullYear()}
             </span>

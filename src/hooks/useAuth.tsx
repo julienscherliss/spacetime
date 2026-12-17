@@ -44,6 +44,11 @@ export function useAuth() {
           try { localStorage.removeItem('do-calendar-store'); } catch (_) {}
         });
       }
+      if (lastUserId && lastUserId !== nextUserId) {
+        // Client invoices, clients and invoice style belong to one account.
+        import('@/store/billingStore').then(m => m.resetAccountBilling()).catch(() => {});
+        import('@/store/checkInsStore').then(m => m.useCheckInsStore.getState().resetAllCheckIns()).catch(() => {});
+      }
       lastUserId = nextUserId;
       // Entry navigation is selected once after current-account sync is ready.
       if (event === 'SIGNED_IN') {
@@ -93,9 +98,15 @@ export function useAuth() {
     const { useLibraryStore } = await import('@/store/libraryStore');
     const { useCarryStore } = await import('@/store/carryStore');
     const { useCalendarStore } = await import('@/store/calendarStore');
-    useTaskStore.setState({ tasks: [], editingTaskId: null, focusTaskId: null, focusEntryPanel: null });
-    useLibraryStore.setState({ items: [], hideFutureTasks: false });
+    const { withoutHistory, clearHistory } = await import('@/lib/undoHistory');
+    withoutHistory(() => {
+      useTaskStore.setState({ tasks: [], editingTaskId: null, focusTaskId: null, focusEntryPanel: null });
+      useLibraryStore.setState({ items: [], dueHorizon: 'all' });
+    });
+    clearHistory();
     useCarryStore.setState({ carried: null });
+    await import('@/store/checkInsStore').then(m => m.useCheckInsStore.getState().resetAllCheckIns()).catch(() => {});
+    await import('@/store/billingStore').then(m => m.resetAccountBilling()).catch(() => {});
     // Wipe Google Calendar UI state so the next signed-in user does not see
     // the previous user's connection/calendars/events. The connection itself
     // lives in the database keyed by user_id, not here.

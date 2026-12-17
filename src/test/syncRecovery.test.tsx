@@ -90,21 +90,21 @@ describe('failed-save and account recovery guards', () => {
 
   it('restores Library view preferences on real owned startup without restoring stale items or leaking preferences across accounts', async () => {
     const h = await harness(false, true);
-    act(() => { h.library.getState().setShowDetails(true); h.library.getState().setHideFutureTasks(true); });
+    act(() => { h.library.getState().setShowDetails(true); h.library.getState().setDueHorizon('30d'); });
     h.rows.library_items[0].title = 'Fresh server library';
     h.unmount();
     const cache = await import('@/lib/ownedDeviceCache'); cache.closeOwnedCache();
-    h.library.setState({ showDetails: false, hideFutureTasks: false, items: [] });
+    h.library.setState({ showDetails: false, dueHorizon: 'all', items: [] });
     await h.restart();
     expect(h.library.getState().showDetails).toBe(true);
-    expect(h.library.getState().hideFutureTasks).toBe(true);
+    expect(h.library.getState().dueHorizon).toBe('30d');
     expect(h.library.getState().items[0].title).toBe('Fresh server library');
     expect(h.writes.library_items).not.toHaveBeenCalled();
     h.rows.tasks = []; h.rows.library_items = []; h.rows.library_categories = [];
     act(() => h.switchUser());
     await waitFor(() => expect(h.ranges.library_items).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(h.library.getState().showDetails).toBe(false));
-    expect(h.library.getState().hideFutureTasks).toBe(false);
+    expect(h.library.getState().dueHorizon).toBe('all');
     expect(h.library.getState().items).toEqual([]);
   });
 

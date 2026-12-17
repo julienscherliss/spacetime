@@ -27,7 +27,7 @@ export function UnsavedChangesDialog({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.12 }}
-          className="fixed inset-0 z-[10050] flex items-center justify-center bg-background/70 backdrop-blur-[2px] p-4"
+          className="fixed inset-0 z-[10050] flex items-center justify-center paper-sheet-overlay p-4"
           onClick={(e) => { e.stopPropagation(); onCancel(); }}
         >
           <motion.div
@@ -35,12 +35,12 @@ export function UnsavedChangesDialog({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 12 }}
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-            className="bg-card border border-border rounded-sm w-full max-w-xs shadow-lg"
+            className="paper-sheet w-full max-w-[360px]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-5 pt-4 pb-3">
               <div className="font-mono text-[10px] tracking-widest text-muted-foreground/50 mb-2">
-                UNSAVED CHANGES
+                Unsaved changes
               </div>
               <p className="text-[12px] font-mono leading-relaxed text-foreground/75">
                 {message}
@@ -51,19 +51,19 @@ export function UnsavedChangesDialog({
                 onClick={onCancel}
                 className="px-2.5 py-1.5 rounded-sm font-mono text-[10px] tracking-widest text-muted-foreground/60 hover:text-foreground hover:bg-muted/40 transition-colors"
               >
-                KEEP EDITING
+                Keep editing
               </button>
               <button
                 onClick={onDiscard}
                 className="px-2.5 py-1.5 rounded-sm font-mono text-[10px] tracking-widest text-muted-foreground/60 hover:text-destructive transition-colors"
               >
-                DISCARD
+                Discard
               </button>
               <button
                 onClick={onSave}
                 className="px-3 py-1.5 rounded-sm font-mono text-[10px] tracking-widest bg-foreground text-background hover:bg-foreground/90 transition-colors"
               >
-                SAVE
+                Save
               </button>
             </div>
           </motion.div>

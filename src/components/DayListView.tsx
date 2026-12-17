@@ -5,11 +5,10 @@ import { useTouchDragStore } from '@/store/touchDragStore';
 import { useCalendarStore } from '@/store/calendarStore';
 import { useCarryStore } from '@/store/carryStore';
 import { useDragHandoffStore } from '@/store/dragHandoffStore';
-import { useColorSchemeStore } from '@/store/colorSchemeStore';
 import { useCurrentTime, formatTime12h } from '@/hooks/useCurrentTime';
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { GroupListRow } from '@/components/GroupListRow';
-import { DurationGlyph } from '@/components/DurationGlyph';
+import { formatMinutes } from '@/lib/analytics';
 import { useTimezoneStore } from '@/store/timezoneStore';
 import { shouldShowScheduledTask } from '@/utils/taskVisibility';
 
@@ -27,15 +26,6 @@ function formatDuration(mins: number): string {
   return `${m}m`;
 }
 
-/** Bracketed duration suffix shown next to task titles.
- *  < 2h → "[45]" (minutes only)
- *  ≥ 2h → "[2h 45]" or "[3h]" when no remainder. */
-function formatDurationBracket(mins: number): string {
-  if (mins < 120) return `[${mins}]`;
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  return m > 0 ? `[${h}h ${m}]` : `[${h}h]`;
-}
 
 function getEndTime(time: string, duration: number): string {
   const [h, m] = time.split(':').map(Number);
@@ -66,36 +56,12 @@ function NowMarker({
   const startLabel = formatTime12h(start);
 
   return (
-    <div className="relative w-full text-left px-3 py-4 border-b border-border/20 bg-muted/40" aria-label="Free time">
+    <div className="paper-day-row paper-day-free relative w-full text-left" data-current aria-label="Free time">
       {/* Active playhead: vertical accent bar with progress fill (only when bounded) */}
-      <div className="absolute left-0 top-0 bottom-0 w-0.5 bg-primary/15 overflow-hidden">
-        <div
-          className="absolute inset-x-0 top-0 bg-primary"
-          style={{ height: `${end !== null ? progress : 100}%` }}
-        />
-      </div>
-      <div className="flex items-baseline gap-3">
-        {/* Priority dot slot — muted to match "no priority" */}
-        <div className="w-2 h-2 rounded-full self-center flex-shrink-0 bg-muted-foreground/30" />
-        {/* Time column — matches focus row layout */}
-        <div className="w-16 flex-shrink-0">
-          <p className="text-[11px] font-mono leading-tight text-primary tabular-nums whitespace-nowrap">
-            {startLabel}
-          </p>
-        </div>
-
-        {/* Title */}
-        <div className="flex-1 min-w-0">
-          <p className="text-sm font-display font-medium text-muted-foreground italic leading-snug truncate">
-            Free time
-            {totalDuration !== null && totalDuration > 0 && (
-              <span className="ml-1.5 text-[11px] font-mono text-muted-foreground/50 not-italic">
-                {formatDurationBracket(totalDuration)}
-              </span>
-            )}
-          </p>
-        </div>
-      </div>
+      <div className="paper-day-playhead"><div style={{ height: `${end !== null ? progress : 100}%` }} /></div>
+      <span className="paper-list-time">{compactTime(startLabel)}</span>
+      <span className="paper-list-title">Free time</span>
+      <span className="paper-list-duration">{totalDuration !== null && totalDuration > 0 ? formatMinutes(totalDuration) : ''}</span>
     </div>
   );
 }
@@ -109,7 +75,6 @@ export function DayListView() {
   } = useTaskStore();
   const { dateStr: today } = useCurrentTime(15000);
   const { minutes: nowMinutes } = useCurrentTime(30000);
-  const activeScheme = useColorSchemeStore((s) => s.getActiveScheme());
   const showCompletedTasks = useTimezoneStore((s) => s.showCompletedTasks);
   const [selectedDate, _setSelectedDate] = useState(navigateToDate || currentDate || today);
 
@@ -338,39 +303,37 @@ export function DayListView() {
 
   return (
     <div
-      className="max-w-3xl mx-auto px-3 sm:px-4"
+      className="paper-daylist max-w-3xl mx-auto px-3 sm:px-4"
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
     >
       {/* Sticky header: title + controls pinned together */}
-      <div className="sticky top-[env(safe-area-inset-top)] sm:top-12 z-30 bg-background border-b border-border/30">
+      <div className="paper-list-head sticky top-[env(safe-area-inset-top)] sm:top-12 z-30 bg-background">
         <div className="py-3 flex items-center justify-between gap-2">
-          <h2 className="text-base sm:text-lg font-display font-bold text-foreground tracking-tight truncate">
+          <h2 className="paper-list-range truncate">
             {new Date(selectedDate + 'T12:00:00').toLocaleDateString('en-US', {
               weekday: 'long',
               month: 'long',
               day: 'numeric',
             })}
           </h2>
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="paper-list-nav flex items-center shrink-0">
             <button
               onClick={() => setSelectedDate(d => addDaysToDate(d, -1))}
-              className="p-2 rounded-sm border border-border text-muted-foreground hover:text-foreground transition-colors"
+              aria-label="Previous day"
             >
               <ChevronLeft size={14} strokeWidth={1.5} />
             </button>
             <button
               onClick={() => setSelectedDate(today)}
-              className={`px-2.5 py-1.5 rounded-sm border border-border text-[10px] font-mono tracking-widest transition-colors ${
-                isToday ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
-              }`}
+              aria-current={isToday ? 'date' : undefined}
             >
-              TODAY
+              Today
             </button>
             <button
               onClick={() => setSelectedDate(d => addDaysToDate(d, 1))}
-              className="p-2 rounded-sm border border-border text-muted-foreground hover:text-foreground transition-colors"
+              aria-label="Next day"
             >
               <ChevronRight size={14} strokeWidth={1.5} />
             </button>
@@ -387,7 +350,7 @@ export function DayListView() {
       >
         {dayTasks.length === 0 ? (
           <div className="text-center py-20">
-            <p className="text-muted-foreground/30 font-mono text-sm tracking-wider">NO TASKS</p>
+            <p className="paper-list-empty">Nothing scheduled</p>
           </div>
         ) : (
           <div className="flex flex-col">
@@ -525,9 +488,10 @@ export function DayListView() {
       {/* FAB — positioned above bottom nav on mobile */}
       <button
         onClick={handleAddTask}
-        className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] sm:bottom-6 right-6 z-40 w-12 h-12 rounded-full bg-primary text-primary-foreground shadow-lg flex items-center justify-center active:scale-95 transition-transform"
+        aria-label="Add a task to this day"
+        className="paper-day-add fixed bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] sm:bottom-6 right-6 z-40 w-12 h-12 rounded-full flex items-center justify-center active:scale-95 transition-transform"
       >
-        <Plus size={22} strokeWidth={2} />
+        <Plus size={20} strokeWidth={1.5} />
       </button>
     </div>
   );
@@ -542,9 +506,10 @@ export function DayListView() {
       : 0;
     return (
       <div
-        className={`relative w-full text-left px-3 py-${isChild ? '2' : '4'} ${isChild ? 'border-b border-border/10' : 'border-b border-border/20'} transition-colors ${
-          task.completed ? 'opacity-40' : ''
-        } ${isCurrentTask ? 'bg-muted/40' : ''}`}
+        className="paper-day-row relative w-full text-left"
+        data-completed={!!task.completed}
+        data-current={isCurrentTask || undefined}
+        data-child={isChild || undefined}
         onPointerDown={(e) => {
           if (e.pointerType === 'mouse' && e.button !== 0) return;
           if (useCarryStore.getState().carried) return;
@@ -618,69 +583,49 @@ export function DayListView() {
       >
         {/* Active-task playhead: thin accent left bar with vertical progress fill */}
         {isCurrentTask && (
-          <div className="absolute left-0 top-0 bottom-0 w-0.5 bg-primary/15 overflow-hidden">
-            <div
-              className="absolute inset-x-0 top-0 bg-primary"
-              style={{ height: `${currentProgress}%` }}
-            />
-          </div>
+          <div className="paper-day-playhead"><div style={{ height: `${currentProgress}%` }} /></div>
         )}
-        <div className="flex items-baseline gap-3">
-          {/* Priority dot — colored by task mobility, left of time */}
-          <span
-            aria-hidden
-            className="flex-shrink-0 self-center w-2 h-2 rounded-full"
-            style={{
-              backgroundColor: `hsl(${activeScheme.priorities[task.priority as 0 | 1 | 2 | 3]?.fill
-                ?? activeScheme.priorities[0].fill})`,
-            }}
-          />
-          {/* Time column — single line, baseline-aligned with title */}
+          {/* Time column */}
           <button
             onClick={(e) => {
               e.stopPropagation();
               handleTimeTap(task);
             }}
-            className={`${isChild ? 'w-12' : 'w-16'} flex-shrink-0 text-left active:bg-muted/40 rounded-sm -mx-1 px-1 py-0.5 transition-colors`}
+            className="paper-list-time"
           >
-            {task.time ? (
-              <span className={`text-[11px] font-mono ${isCurrentTask ? 'text-primary' : 'text-foreground/80'} tabular-nums`}>
-                {formatTime12h(task.time)}
-              </span>
-            ) : (
-              <span className="text-[9px] font-mono text-muted-foreground/30 tracking-wider">ANYTIME</span>
-            )}
+            {task.time ? compactTime(formatTime12h(task.time)) : 'Anytime'}
           </button>
 
           {/* Title — tappable to edit */}
           <button
             onClick={() => handleTaskTap(task.id)}
-            className="flex-1 min-w-0 text-left active:bg-muted/40 rounded-sm -mx-1 px-1 py-0.5 transition-colors"
+            className="paper-day-content"
           >
-            <p className={`${isChild ? 'text-xs' : 'text-sm'} font-display font-medium text-foreground leading-snug ${
-              task.completed ? 'line-through text-muted-foreground/50' : ''
-            }`}>
+            <span className="paper-list-title">
               {task.title}
-              {task.duration ? <DurationGlyph minutes={task.duration} size={isChild ? 12 : 14} className="ml-2" /> : null}
-            </p>
+              {task.completed && <span className="paper-list-check" aria-label="Completed" />}
+            </span>
             {task.description && !isChild && (
-              <p className="text-[11px] text-muted-foreground/50 mt-0.5 line-clamp-1">
-                {task.description}
-              </p>
+              <span className="paper-day-note">{task.description}</span>
             )}
             {task.subtasks && task.subtasks.length > 0 && (
-              <p className="text-[9px] font-mono text-muted-foreground/40 mt-1 tracking-wider">
-                {task.subtasks.filter((s: any) => s.completed).length}/{task.subtasks.length} SUBTASKS
-              </p>
+              <span className="paper-day-note">
+                {task.subtasks.filter((s: any) => s.completed).length} of {task.subtasks.length} subtasks
+              </span>
             )}
           </button>
-        </div>
+          <span className="paper-list-duration">{task.duration ? formatMinutes(task.duration) : ''}</span>
       </div>
     );
   }
 }
 
 // ─── Helpers ───────────────────────────────────────────
+
+/** "10:00 AM" → "10 am", "3:30 PM" → "3:30 pm". */
+function compactTime(label: string): string {
+  return label.replace(':00', '').toLowerCase();
+}
 
 function timeStrToMinutes(time: string): number {
   const [h, m] = time.split(':').map(Number);

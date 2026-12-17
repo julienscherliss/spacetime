@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useLibraryStore, LibraryTask, LibrarySubtask } from '@/store/libraryStore';
-import { X, Trash2, Clock, AlertTriangle, Tag, CalendarDays, Plus, Check, Paperclip, Upload, FileText, Sparkles } from 'lucide-react';
+import { X, Trash2, Clock, AlertTriangle, Tag, CalendarDays, Plus, Check, Paperclip, Upload, FileText, Sparkles, MoreHorizontal } from 'lucide-react';
 import { IconPicker } from '@/components/IconPicker';
 import { getIconByName } from '@/lib/iconLibrary';
 import { resolveCategoryIcon } from '@/lib/resolveTaskIcon';
@@ -10,17 +10,15 @@ import { AttachmentLightbox } from '@/components/AttachmentLightbox';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { TagAutocomplete } from '@/components/TagAutocomplete';
-import { TagPickerMenu } from '@/components/TagPickerMenu';
-import { DurationPicker } from '@/components/ScrollWheelPicker';
+import { useNaturalTitleMeta } from '@/hooks/useNaturalTitleMeta';
+import { NaturalMetaChips } from '@/components/NaturalMetaChips';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Calendar as CalendarPicker } from '@/components/ui/calendar';
 import { DescriptionWithLinks } from '@/components/DescriptionWithLinks';
 import { autosizeTextarea } from '@/lib/autosizeTextarea';
-import { useIsMobile } from '@/hooks/use-mobile';
-import { formatLocalDate, getLocalDayDiff, parseLocalDate } from '@/lib/dateOnly';
+import { describeDue } from '@/lib/dueLabel';
 import { removeAttachmentFile } from '@/lib/attachmentUrl';
 import { parseSubtaskText } from '@/lib/parseSubtaskText';
+import { SheetSwap, TagPanel, DurationPanel, DuePanel, PanelList, type SheetPanelName } from '@/components/SheetPanels';
 
 function formatDuration(m: number): string {
   const h = Math.floor(m / 60);
@@ -31,11 +29,8 @@ function formatDuration(m: number): string {
 }
 
 function getDueBadge(dueDate: string): { text: string; overdue: boolean } {
-  const diff = getLocalDayDiff(dueDate);
-  if (diff < 0) return { text: 'Overdue', overdue: true };
-  if (diff === 0) return { text: 'Today', overdue: false };
-  if (diff === 1) return { text: 'Tomorrow', overdue: false };
-  return { text: `${diff}d`, overdue: false };
+  const due = describeDue(dueDate);
+  return { text: due.text, overdue: due.tone === 'overdue' };
 }
 
 interface LibraryEditModalProps {
@@ -50,11 +45,12 @@ function SubtaskRow({ subtask, onToggle, onDelete, onChange }: {
   onChange: (title: string) => void;
 }) {
   return (
-    <div className="flex items-start gap-2.5 group py-1 min-w-0 w-full">
+    <div className="paper-subtask group">
       <Checkbox
         checked={subtask.completed}
         onCheckedChange={onToggle}
-        className="h-3.5 w-3.5 mt-1 border-muted-foreground/30 data-[state=checked]:bg-primary/50 data-[state=checked]:border-primary/30 shrink-0"
+        aria-label={subtask.completed ? `Mark "${subtask.title}" not done` : `Mark "${subtask.title}" done`}
+        className="paper-check"
       />
       <textarea
         ref={(el) => autosizeTextarea(el)}
@@ -66,23 +62,22 @@ function SubtaskRow({ subtask, onToggle, onDelete, onChange }: {
           autosizeTextarea(e.currentTarget);
         }}
         onInput={(e) => autosizeTextarea(e.currentTarget)}
-        className={`block flex-1 min-w-0 w-full bg-transparent text-[13px] font-mono leading-[1.4] whitespace-pre-wrap [overflow-wrap:anywhere] focus:outline-none resize-none overflow-hidden placeholder:text-muted-foreground/25 py-1 ${
-          subtask.completed ? 'text-muted-foreground/35 line-through' : 'text-foreground/75'
-        }`}
+        className={`paper-subtask-text ${subtask.completed ? 'is-done' : ''}`}
         placeholder="Subtask…"
       />
       <button
         onClick={onDelete}
-        className="p-0.5 mt-1 text-muted-foreground/20 hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+        aria-label="Remove subtask"
+        className="paper-subtask-remove opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
       >
-        <X size={11} />
+        <X size={14} />
       </button>
     </div>
   );
 }
 
 export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
-  const { updateItem, deleteItem, categories, addCategory } = useLibraryStore();
+  const { updateItem, deleteItem, categories } = useLibraryStore();
   const [title, setTitle] = useState(item.title);
   const [note, setNote] = useState(item.note || '');
   const [duration, setDuration] = useState(item.defaultDuration);
@@ -98,17 +93,30 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saved'>('idle');
-  const [showCatPicker, setShowCatPicker] = useState(false);
   const [showIconPicker, setShowIconPicker] = useState(false);
-  const [newCatInline, setNewCatInline] = useState('');
-  const [showNewCatInput, setShowNewCatInput] = useState(false);
-  const [showDurationPicker, setShowDurationPicker] = useState(false);
-  const [showDuePicker, setShowDuePicker] = useState(false);
+  const [panel, setPanel] = useState<SheetPanelName | null>(null);
+  const togglePanel = (next: SheetPanelName) => { setShowIconPicker(false); setPanel(current => current === next ? null : next); };
+  const closePanel = () => { setShowIconPicker(false); setPanel(null); };
   const titleRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const newSubtaskRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const { parsed, dismissSpan, seedFromText, reparse } = useNaturalTitleMeta(
+    title,
+    categories,
+    { allowTime: false },
+  );
+
+  const dismissKind = (kind: 'date' | 'duration' | 'tag') => {
+    parsed.spans.filter((s) => s.kind === kind).forEach(dismissSpan);
+  };
+
+  useEffect(() => {
+    seedFromText(item.title);
+  }, [item.id]);
+
   useEffect(() => {
     const isTouch =
       typeof window !== 'undefined' &&
@@ -124,6 +132,15 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
   }, [note]);
   useEffect(() => () => { if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current); }, []);
 
+  const commitParsedTitle = () => {
+    const live = reparse(title);
+    if (live.spans.length === 0) return;
+    if (live.title.trim()) setTitle(live.title);
+    if (live.dueDate) setDueDate(live.dueDate);
+    if (live.category) setCategory(live.category);
+    if (live.duration) setDuration(live.duration);
+  };
+
   const handleSave = () => {
     // Flush any subtask text typed but never committed with Enter.
     const pending = parseSubtaskText(newSubtaskText).map((t) => ({
@@ -136,14 +153,19 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
       setSubtasks(finalSubtasks);
       setNewSubtaskText('');
     }
+    const live = reparse(title);
+    const nextTitle = live.title.trim() || item.title;
+    const nextDuration = live.duration ?? duration;
+    const nextCategory = live.category ?? category;
+    const nextDueDate = live.dueDate ?? dueDate;
     updateItem(item.id, {
-      title: title.trim() || item.title,
+      title: nextTitle,
       note,
-      defaultDuration: duration,
-      category,
+      defaultDuration: nextDuration,
+      category: nextCategory,
       isUrgent,
       isImportant,
-      dueDate: dueDate || null,
+      dueDate: nextDueDate || null,
       subtasks: finalSubtasks,
       attachments,
       icon: icon || undefined,
@@ -191,14 +213,7 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
     onClose();
   };
 
-  const handleAddCatInline = () => {
-    if (!newCatInline.trim()) { setShowNewCatInput(false); return; }
-    addCategory(newCatInline.trim());
-    setCategory(newCatInline.trim().toLowerCase().replace(/\s+/g, '-'));
-    setNewCatInline('');
-    setShowNewCatInput(false);
-    setShowCatPicker(false);
-  };
+
 
   const addSubtask = () => {
     const parts = parseSubtaskText(newSubtaskText);
@@ -236,7 +251,7 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.15 }}
-      className="fixed inset-0 z-[9999] flex items-end sm:items-center justify-center bg-background/60 backdrop-blur-[2px]"
+      className="paper-sheet-overlay fixed inset-0 z-[9999] flex items-end sm:items-start sm:pt-[14vh] justify-center"
       onClick={handleSave}
     >
       <motion.div
@@ -244,246 +259,102 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: 24 }}
         transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-        className="bg-card border border-border/50 rounded-t-lg sm:rounded-lg w-full sm:max-w-md shadow-lg max-h-[90vh] overflow-y-auto"
+        className="paper-sheet paper-library-editor w-full sm:max-w-[560px] max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* ─── Header ─── */}
-        <div className="px-5 pt-4 pb-1 flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="paper-sheet-head">
+          <p className="paper-sheet-destination">Library</p>
+          <div className="flex items-center gap-3">
             {saveStatus === 'saved' && (
               <motion.span
-                initial={{ opacity: 0, x: 4 }}
-                animate={{ opacity: 1, x: 0 }}
-                className="flex items-center gap-1 text-[9px] font-mono text-primary/60 tracking-wider"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                className="paper-sheet-destination flex items-center gap-1"
               >
-                <Check size={10} /> Saved
+                <Check size={13} /> Saved
               </motion.span>
             )}
+            <button
+              onClick={handleSave}
+              className="paper-sheet-done min-h-11"
+            >
+              Done
+            </button>
           </div>
-          <button
-            onClick={handleSave}
-            className="text-[11px] font-mono tracking-wider text-foreground/60 hover:text-foreground transition-colors"
-          >
-            Done
-          </button>
         </div>
 
-        {/* ─── Metadata chips (top, above title) ─── */}
-        <div className="px-5 pb-2 flex items-center gap-1.5 flex-wrap">
-          {/* Duration */}
-          <Popover open={showDurationPicker} onOpenChange={setShowDurationPicker}>
-            <PopoverTrigger asChild>
-              <button className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide text-muted-foreground/60 hover:text-foreground bg-muted/40 hover:bg-muted/60 transition-colors">
-                <Clock size={11} strokeWidth={1.5} />
-                {formatDuration(duration)}
-              </button>
-            </PopoverTrigger>
-            <PopoverContent className="w-56 p-3 z-[10000]" align="start" onClick={(e) => e.stopPropagation()}>
-              <DurationPicker duration={duration} onChange={setDuration} />
-            </PopoverContent>
-          </Popover>
-
-          {/* Due date */}
-          <Popover open={showDuePicker} onOpenChange={setShowDuePicker}>
-            <PopoverTrigger asChild>
-              <button className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
-                dueBadge?.overdue
-                  ? 'text-destructive/80 bg-destructive/10'
-                  : dueDate
-                    ? 'text-foreground/70 bg-muted/40'
-                    : 'text-muted-foreground/40 bg-muted/30 hover:bg-muted/50'
-              }`}>
-                <CalendarDays size={11} strokeWidth={1.5} />
-                {dueBadge ? dueBadge.text : 'Due'}
-              </button>
-            </PopoverTrigger>
-            <PopoverContent data-date-autocomplete className="w-auto p-0 z-[9999]" align="start" onClick={(e) => e.stopPropagation()} onPointerDownOutside={(e) => e.preventDefault()}>
-              <CalendarPicker
-                mode="single"
-                selected={dueDate ? parseLocalDate(dueDate) : undefined}
-                onSelect={(d) => {
-                  if (d) setDueDate(formatLocalDate(d));
-                  else setDueDate('');
-                  setTimeout(() => setShowDuePicker(false), 0);
-                }}
-                className="p-3 pointer-events-auto"
-              />
-              <div className="flex items-center gap-1.5 px-3 pb-2">
-                {[
-                  { label: '1w', days: 7 },
-                  { label: '1m', days: 30 },
-                  { label: '6m', days: 182 },
-                  { label: '1y', days: 365 },
-                ].map((opt) => (
-                  <button
-                    key={opt.label}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const d = new Date();
-                      d.setDate(d.getDate() + opt.days);
-                      setDueDate(formatLocalDate(d));
-                      setTimeout(() => setShowDuePicker(false), 0);
-                    }}
-                    className="px-2.5 py-1 rounded-sm text-[10px] font-mono tracking-wider text-muted-foreground/60 bg-muted/30 hover:bg-muted/60 hover:text-foreground/70 transition-colors"
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-                {dueDate && (
-                  <button onClick={(e) => { e.stopPropagation(); setDueDate(''); setTimeout(() => setShowDuePicker(false), 0); }}
-                    className="ml-auto text-[10px] font-mono text-muted-foreground/40 hover:text-destructive/60">
-                    Clear
-                  </button>
-                )}
-              </div>
-            </PopoverContent>
-          </Popover>
-
-          {/* Category / Tag */}
-          <Popover open={showCatPicker} onOpenChange={setShowCatPicker}>
-            <PopoverTrigger asChild>
-              <button className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
-                category
-                  ? 'text-foreground/70 bg-muted/40 hover:bg-muted/60'
-                  : 'text-muted-foreground/40 bg-muted/30 hover:bg-muted/50'
-              }`}>
-                <Tag size={10} strokeWidth={1.5} />
-                {catLabel || 'Tag'}
-              </button>
-            </PopoverTrigger>
-            <PopoverContent className="w-44 p-1 z-[10000]" align="start" onClick={(e) => e.stopPropagation()}>
-              <TagPickerMenu
-                value={category}
-                onChange={(v) => setCategory(v)}
-                onClose={() => setShowCatPicker(false)}
-              />
-            </PopoverContent>
-          </Popover>
-
-          {/* Icon */}
-          {(() => {
-            const inheritedIcon = resolveCategoryIcon(category, categories);
-            const ResolvedIcon = getIconByName(icon) ?? inheritedIcon;
-            return (
-              <Popover open={showIconPicker} onOpenChange={setShowIconPicker}>
-                <PopoverTrigger asChild>
-                  <button className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
-                    icon
-                      ? 'text-foreground/80 bg-muted/40 hover:bg-muted/60'
-                      : 'text-muted-foreground/40 bg-muted/30 hover:bg-muted/50'
-                  }`}>
-                    {ResolvedIcon
-                      ? <ResolvedIcon size={11} strokeWidth={1.5} />
-                      : <Sparkles size={10} strokeWidth={1.5} />}
-                    {icon ? 'Icon' : (inheritedIcon ? 'Inherit' : 'Icon')}
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent className="p-0 z-[10000]" align="start" onClick={(e) => e.stopPropagation()}>
-                  <IconPicker
-                    value={icon}
-                    suggestFor={`${title} ${catLabel}`}
-                    clearLabel={inheritedIcon ? 'Inherit from tag' : 'No icon'}
-                    onChange={(name) => setIcon(name)}
-                    onClose={() => setShowIconPicker(false)}
-                  />
-                </PopoverContent>
-              </Popover>
-            );
-          })()}
-
-          {/* Urgent */}
-          <button
-            onClick={() => setIsUrgent(!isUrgent)}
-            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
-              isUrgent
-                ? 'text-foreground/80 bg-foreground/[0.07]'
-                : 'text-muted-foreground/35 bg-muted/25 hover:bg-muted/40'
-            }`}
-          >
-            <Clock size={10} strokeWidth={1.5} />
-            {isUrgent ? 'Urgent' : ''}
-          </button>
-
-          {/* Important */}
-          <button
-            onClick={() => setIsImportant(!isImportant)}
-            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
-              isImportant
-                ? 'text-foreground/80 bg-foreground/[0.07]'
-                : 'text-muted-foreground/35 bg-muted/25 hover:bg-muted/40'
-            }`}
-          >
-            <AlertTriangle size={10} strokeWidth={1.5} />
-            {isImportant ? 'Important' : ''}
-          </button>
-        </div>
-
-        <div className="px-5 pb-5">
+        <div className="paper-sheet-body">
           {/* ─── Title ─── */}
           <div className="relative">
             <input
               ref={titleRef}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitParsedTitle();
+                }
+              }}
+              onBlur={commitParsedTitle}
               placeholder="What needs doing…"
-              className="w-full bg-transparent font-display font-bold text-foreground text-lg leading-tight focus:outline-none placeholder:text-muted-foreground/25 mb-2"
+              className="paper-sheet-title-input w-full bg-transparent text-foreground leading-tight focus:outline-none placeholder:text-muted-foreground/40 mb-2"
             />
+            {parsed.spans.length > 0 && (
+              <div className="paper-meta-row !mb-2 items-center">
+                <NaturalMetaChips spans={parsed.spans} onDismiss={dismissSpan} />
+              </div>
+            )}
             <TagAutocomplete
               inputValue={title}
               inputRef={titleRef as React.RefObject<HTMLInputElement>}
               onSelectTag={(cat, cleaned) => {
+                dismissKind('tag');
                 setTitle(cleaned);
                 setCategory(cat.value);
               }}
             />
           </div>
 
-          {/* ─── Subtitle / Notes (always fully visible) ─── */}
-          <DescriptionWithLinks
-            value={note}
-            onChange={setNote}
-            placeholder="Add details, context, links…"
-          />
-
-          {/* ─── Subtasks ─── */}
-          {(subtasks.length > 0 || newSubtaskText) && (
-            <div className="mb-4">
-              {subtasks.map((st) => (
-                <SubtaskRow
-                  key={st.id}
-                  subtask={st}
-                  onToggle={() => setSubtasks(subtasks.map(s => s.id === st.id ? { ...s, completed: !s.completed } : s))}
-                  onDelete={() => setSubtasks(subtasks.filter(s => s.id !== st.id))}
-                  onChange={(t) => setSubtasks(subtasks.map(s => s.id === st.id ? { ...s, title: t } : s))}
-                />
-              ))}
-            </div>
-          )}
-          <div className="flex items-start gap-2 mb-5 min-w-0 w-full">
-            <Plus size={12} className="text-muted-foreground/25 shrink-0 mt-1.5" />
-            <textarea
-              ref={(el) => {
-                newSubtaskRef.current = el;
-                autosizeTextarea(el);
-              }}
-              value={newSubtaskText}
-              rows={1}
-              wrap="soft"
-              onChange={(e) => {
-                setNewSubtaskText(e.target.value);
-                autosizeTextarea(e.currentTarget);
-              }}
-              onInput={(e) => autosizeTextarea(e.currentTarget)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addSubtask(); } }}
-              onPaste={handleSubtaskPaste}
-              placeholder="Add subtask…"
-              className="block flex-1 min-w-0 w-full bg-transparent text-[12px] font-mono leading-[1.4] whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground/60 placeholder:text-muted-foreground/20 focus:outline-none resize-none overflow-hidden py-1"
-            />
+          {/* ─── Metadata: duration, due and tag; each opens its panel in place ─── */}
+          <div className="paper-meta-row">
+            <button type="button" className="paper-meta" data-active={panel === 'duration'} aria-expanded={panel === 'duration'} aria-label="Duration" onClick={() => togglePanel('duration')}>
+              <Clock strokeWidth={1.5} />{formatDuration(duration)}
+            </button>
+            <button type="button" className="paper-meta" data-active={panel === 'due'} aria-expanded={panel === 'due'} data-state-tone={dueBadge?.overdue ? 'warning' : dueDate ? 'set' : 'empty'} aria-label="Due date" onClick={() => togglePanel('due')}>
+              <CalendarDays strokeWidth={1.5} />{dueBadge ? dueBadge.text : 'Due'}
+            </button>
+            <button type="button" className="paper-meta" data-active={panel === 'tag'} aria-expanded={panel === 'tag'} data-state-tone={category ? 'set' : 'empty'} aria-label="Tag" onClick={() => togglePanel('tag')}>
+              <Tag strokeWidth={1.5} />{catLabel || 'Tag'}
+            </button>
+            {icon && (() => { const SetIcon = getIconByName(icon); return SetIcon ? <span className="paper-meta" data-state-tone="set" aria-label="Icon set"><SetIcon strokeWidth={1.5} /></span> : null; })()}
+            {isUrgent && <span className="paper-meta" data-state-tone="set"><Clock strokeWidth={1.5} />Urgent</span>}
+            {isImportant && <span className="paper-meta" data-state-tone="set"><AlertTriangle strokeWidth={1.5} />Important</span>}
+            <button type="button" className="paper-meta paper-meta-icon" data-active={panel === 'attachment'} aria-expanded={panel === 'attachment'}
+              aria-label={isUploading ? 'Uploading attachment' : attachments.length ? `Attachments (${attachments.length})` : 'Attachments'} title="Attachments"
+              onClick={() => togglePanel('attachment')}>
+              {isUploading ? <Upload strokeWidth={1.5} className="animate-pulse" /> : <Paperclip strokeWidth={1.5} />}
+              {attachments.length > 0 && attachments.length}
+            </button>
+            <button type="button" className="paper-meta paper-meta-more" data-active={panel === 'more'} aria-expanded={panel === 'more'} aria-label="More options" title="More options" onClick={() => togglePanel('more')}>
+              <MoreHorizontal strokeWidth={1.5} />
+            </button>
           </div>
 
+          <AnimatePresence mode="wait" initial={false}>
+            {panel === 'tag' ? (
+              <SheetSwap id="tag"><TagPanel value={category} onChange={(v) => { dismissKind('tag'); setCategory(v); }} onDone={closePanel} /></SheetSwap>
+            ) : panel === 'duration' ? (
+              <SheetSwap id="duration"><DurationPanel value={duration} onChange={(m) => { dismissKind('duration'); setDuration(m); }} onDone={closePanel} /></SheetSwap>
+            ) : panel === 'due' ? (
+              <SheetSwap id="due"><DuePanel value={dueDate} onChange={(d) => { dismissKind('date'); setDueDate(d); }} onDone={closePanel} /></SheetSwap>
+            ) : panel === 'attachment' ? (
+              <SheetSwap id="attachment">
+                <PanelList onDone={closePanel}>
           {/* ─── Attachments ─── */}
           {attachments.length > 0 && (
-            <div className="mb-3">
+            <div className="paper-panel-attachments">
               {attachments.some(a => a.type.startsWith('image/')) && (
                 <div className="flex flex-wrap gap-2 mb-2">
                   {attachments.map((att, i) => {
@@ -515,30 +386,90 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
               })}
             </div>
           )}
-          <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileUpload} />
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isUploading}
-            className="flex items-center gap-1.5 text-[9px] font-mono tracking-wider text-muted-foreground/30 hover:text-foreground transition-colors mb-3 disabled:opacity-50"
-          >
-            {isUploading ? (
-              <><Upload size={10} strokeWidth={1.5} className="animate-pulse" /> Uploading…</>
+                  <button type="button" className="paper-panel-option" disabled={isUploading} onClick={() => fileInputRef.current?.click()}>
+                    <Paperclip strokeWidth={1.5} />{isUploading ? 'Uploading…' : attachments.length ? 'Add another file' : 'Choose a file'}
+                  </button>
+                </PanelList>
+              </SheetSwap>
+            ) : panel === 'more' ? (
+              <SheetSwap id="more">
+                {showIconPicker ? (
+                  <PanelList onDone={() => setShowIconPicker(false)}>
+                    <IconPicker
+                      value={icon}
+                      suggestFor={`${title} ${catLabel}`}
+                      clearLabel={resolveCategoryIcon(category, categories) ? 'Inherit from tag' : 'No icon'}
+                      onChange={(name) => setIcon(name)}
+                      onClose={() => { setShowIconPicker(false); closePanel(); }}
+                    />
+                  </PanelList>
+                ) : (
+                  <PanelList onDone={closePanel}>
+                    <button type="button" className="paper-panel-option" onClick={() => setShowIconPicker(true)}>
+                      <Sparkles strokeWidth={1.5} />{icon ? 'Change icon' : 'Choose icon'}
+                    </button>
+                    <button type="button" className="paper-panel-option" aria-pressed={isUrgent} onClick={() => setIsUrgent(!isUrgent)}>
+                      <Clock strokeWidth={1.5} />Urgent{isUrgent && <Check strokeWidth={1.75} aria-hidden="true" />}
+                    </button>
+                    <button type="button" className="paper-panel-option" aria-pressed={isImportant} onClick={() => setIsImportant(!isImportant)}>
+                      <AlertTriangle strokeWidth={1.5} />Important{isImportant && <Check strokeWidth={1.75} aria-hidden="true" />}
+                    </button>
+                    <button type="button" className="paper-panel-option is-destructive" onClick={(e) => { e.stopPropagation(); handleDelete(); }}>
+                      <Trash2 strokeWidth={1.5} />Delete
+                    </button>
+                  </PanelList>
+                )}
+              </SheetSwap>
             ) : (
-              <><Paperclip size={10} strokeWidth={1.5} /> Add attachment</>
-            )}
-          </button>
+              <SheetSwap id="body">
+          {/* ─── Subtitle / Notes (always fully visible) ─── */}
+          <DescriptionWithLinks
+            value={note}
+            onChange={setNote}
+            placeholder="Add details"
+          />
 
-          {/* ─── Delete ─── */}
-          <div className="flex items-center pt-3 border-t border-border/20">
-            <div className="flex-1" />
-            <button
-              onClick={(e) => { e.stopPropagation(); handleDelete(); }}
-              className="p-2.5 rounded-md text-muted-foreground/35 hover:text-destructive transition-colors"
-              title="Delete"
-            >
-              <Trash2 size={14} strokeWidth={1.5} />
-            </button>
+          {/* ─── Subtasks ─── */}
+          {(subtasks.length > 0 || newSubtaskText) && (
+            <div className="paper-subtasks">
+              {subtasks.map((st) => (
+                <SubtaskRow
+                  key={st.id}
+                  subtask={st}
+                  onToggle={() => setSubtasks(subtasks.map(s => s.id === st.id ? { ...s, completed: !s.completed } : s))}
+                  onDelete={() => setSubtasks(subtasks.filter(s => s.id !== st.id))}
+                  onChange={(t) => setSubtasks(subtasks.map(s => s.id === st.id ? { ...s, title: t } : s))}
+                />
+              ))}
+            </div>
+          )}
+          <div className="paper-subtask paper-subtask-add">
+            <Plus className="paper-check-plus" strokeWidth={1.5} aria-hidden="true" />
+            <textarea
+              ref={(el) => {
+                newSubtaskRef.current = el;
+                autosizeTextarea(el);
+              }}
+              value={newSubtaskText}
+              rows={1}
+              wrap="soft"
+              onChange={(e) => {
+                setNewSubtaskText(e.target.value);
+                autosizeTextarea(e.currentTarget);
+              }}
+              onInput={(e) => autosizeTextarea(e.currentTarget)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addSubtask(); } }}
+              onPaste={handleSubtaskPaste}
+              placeholder="Add subtask"
+              aria-label="Add subtask"
+              className="paper-subtask-text"
+            />
           </div>
+
+              </SheetSwap>
+            )}
+          </AnimatePresence>
+          <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileUpload} />
         </div>
       </motion.div>
       {lightboxIndex !== null && (

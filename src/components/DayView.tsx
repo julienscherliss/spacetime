@@ -1,7 +1,8 @@
-import { getScheduleTopOffset, getScheduleViewportHeight } from '@/lib/scheduleViewport';
+import { ScheduleRail } from './ScheduleRail';
+import { LimboPreview } from './LimboPreview';
+import { getScheduleTopOffset, getScheduleViewportHeight, getTimelineMinScale, getTimelineContentTop, getTimelineScrollTop, getTimelineScrollContainer, scrollTimelineTo } from '@/lib/scheduleViewport';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTrackpadSwipe } from '@/hooks/useTrackpadSwipe';
-import { motion, AnimatePresence } from 'framer-motion';
 import { useTaskStore, Task } from '@/store/taskStore';
 import { useTimezoneStore } from '@/store/timezoneStore';
 import { getLocalDateKeyFromIso, getLocalTimeKeyFromIso, isTaskScheduledForDate, shouldShowScheduledTask } from '@/utils/taskVisibility';
@@ -11,15 +12,18 @@ import { useTouchDragStore } from '@/store/touchDragStore';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
 import { useCarryStore } from '@/store/carryStore';
 import { useCurrentTime } from '@/hooks/useCurrentTime';
-import { TimelineColumn, START_HOUR } from '@/components/TimelineColumn';
+import { TimelineColumn, START_HOUR, HOURS, setEffectiveTimelineHours } from '@/components/TimelineColumn';
 import { BlockedModal } from '@/components/BlockedModal';
-import { useTimeScale, SCALE_MIN, SCALE_MAX, animatePinchZoom } from '@/hooks/useTimeScale';
+import { useTimeScale, useTimelineZoomActions, SCALE_MAX, animatePinchZoom, getEffectiveMax } from '@/hooks/useTimeScale';
 import { ChevronLeft, ChevronRight, X, CornerUpLeft } from 'lucide-react';
 import { FitViewButton } from '@/components/FitViewButton';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { AllDayEventStrip } from '@/components/AllDayEventStrip';
 import { TaskCluster } from '@/utils/taskClustering';
 import { LibraryEditModal } from '@/components/LibraryEditModal';
+import { computeEffectiveTimelineWindow } from '@/lib/timelineWindow';
+import { useEmptyCalendarHint } from '@/lib/emptyCalendarHint';
+import { EmptyCalendarHint } from '@/components/EmptyCalendarHint';
 
 function addDaysToDate(dateStr: string, days: number): string {
   const d = new Date(dateStr + 'T12:00:00');
@@ -32,19 +36,59 @@ export function DayView() {
     currentDate, setCurrentDate,
     listReturnZoom, setListReturnZoom, showListReturn, setShowListReturn, setDaySubMode } = useTaskStore();
   const libraryItems = useLibraryStore((s) => s.items);
-  useTaskStore((s) => s.dayStartHour);
-  useTaskStore((s) => s.dayEndHour);
+  const dayStartHour = useTaskStore((s) => s.dayStartHour);
+  const dayEndHour = useTaskStore((s) => s.dayEndHour);
+  const scheduledDragActive = useScheduledDragStore((s) => s.active);
+  const scheduledDragTargetDate = useScheduledDragStore((s) => s.targetDate);
+  const scheduledDragMinutes = useScheduledDragStore((s) => s.currentMinutes);
+  const scheduledDragDuration = useScheduledDragStore((s) => s.duration);
+  const scheduledDragExpandedStart = useScheduledDragStore((s) => s.expandedStartHour);
+  const scheduledDragExpandedEnd = useScheduledDragStore((s) => s.expandedEndHour);
+  const showCompletedSetting = useTimezoneStore((s) => s.showCompletedTasks);
   const isMobile = useIsMobile();
   const { minutes: nowMinutes, dateStr: today } = useCurrentTime(15000);
   const [selectedDate, _setSelectedDate] = useState(navigateToDate || currentDate || today);
-  const [helperDismissed, setHelperDismissed] = useState(false);
-  // Avoid flashing the empty-state helper while task data is still loading from
-  // localStorage / remote sync on initial mount.
-  const [helperReady, setHelperReady] = useState(false);
-  useEffect(() => {
-    const t = setTimeout(() => setHelperReady(true), 800);
-    return () => clearTimeout(t);
-  }, []);
+  const completedLibraryTasks = useMemo(() => {
+    if (!showCompletedSetting) return [] as Task[];
+    return libraryItems
+      .filter((item) => item.completed && item.completedAt && getLocalDateKeyFromIso(item.completedAt) === selectedDate)
+      .map((item) => ({
+        id: `lib:${item.id}`,
+        title: item.title,
+        description: item.note || '',
+        category: item.category || '',
+        subtasks: item.subtasks as any,
+        attachments: item.attachments as any,
+        type: 'one-time' as const,
+        priority: 0 as const,
+        originalPriority: 0 as const,
+        date: getLocalDateKeyFromIso(item.completedAt!) || selectedDate,
+        time: getLocalTimeKeyFromIso(item.completedAt!),
+        duration: item.defaultDuration || 30,
+        completed: true,
+        createdAt: item.createdAt,
+        moveCount: 0,
+        archivedAt: item.completedAt!,
+        archiveReason: 'completed' as const,
+        icon: item.icon,
+      }));
+  }, [libraryItems, selectedDate, showCompletedSetting]);
+  const dayTasks = [
+    ...tasks.filter((t) => isTaskScheduledForDate(t, selectedDate) &&
+    !t.groupId && // hide Group children — they live inside the Group block
+    shouldShowScheduledTask(t, { showCompleted: showCompletedSetting, routinesEnabled })),
+    ...completedLibraryTasks,
+  ];
+  const activeDragForView = scheduledDragActive && scheduledDragTargetDate === selectedDate
+    ? {
+        minutes: scheduledDragMinutes,
+        duration: scheduledDragDuration,
+        expandedStartHour: scheduledDragExpandedStart,
+        expandedEndHour: scheduledDragExpandedEnd,
+      }
+    : null;
+  const effectiveWindow = computeEffectiveTimelineWindow(dayStartHour, dayEndHour, dayTasks, activeDragForView);
+  setEffectiveTimelineHours(effectiveWindow.startHour, effectiveWindow.endHour);
 
   const selectedDateRef = useRef(selectedDate);
   const setSelectedDate = useCallback((dateOrFn: string | ((prev: string) => string)) => {
@@ -70,10 +114,15 @@ export function DayView() {
   const [swipeOffset, setSwipeOffset] = useState(0);
   const [swiping, setSwiping] = useState(false);
 
+  const getMinScale = useCallback(
+    () => getTimelineMinScale(HOURS.length, scrollRef.current, getEffectiveMax()),
+    [],
+  );
+
   const {
-    hourHeight, resetZoom, setScale,
+    hourHeight, minScale, resetZoom, setScale,
     bindScrollZoom, bindPinchZoom,
-  } = useTimeScale('day');
+  } = useTimeScale('day', getMinScale, effectiveWindow.endHour - effectiveWindow.startHour, scrollRef);
 
   // Cluster zoom state
   const [clusterZoomed, setClusterZoomed] = useState(false);
@@ -83,15 +132,25 @@ export function DayView() {
 
   const getTimelineDocTop = useCallback(() => {
     if (!scrollRef.current) return 0;
-    return scrollRef.current.getBoundingClientRect().top + window.scrollY;
+    return getTimelineContentTop(scrollRef.current);
   }, []);
+
+  const visibleDates = useMemo(() => [selectedDate], [selectedDate]);
+  const { handleZoomToSlot } = useTimelineZoomActions({
+    hourHeight,
+    minScale,
+    setScale,
+    getTimelineDocTop,
+    visibleDates,
+    zoomCancelRef,
+  });
 
   const handleZoomToCluster = useCallback((cluster: TaskCluster, targetHourHeight: number, scrollToMin: number) => {
     // Cancel any in-flight zoom
     zoomCancelRef.current?.();
 
     preClusterScaleRef.current = hourHeight;
-    preClusterScrollRef.current = window.scrollY;
+    preClusterScrollRef.current = getTimelineScrollTop();
 
     const stickyOffset = getScheduleTopOffset();
     const viewportH = getScheduleViewportHeight(stickyOffset);
@@ -106,9 +165,10 @@ export function DayView() {
       timelineDocTop: getTimelineDocTop(),
       duration: 300,
       setScale,
+      minScale,
       onComplete: () => { zoomCancelRef.current = null; },
     });
-  }, [hourHeight, setScale, getTimelineDocTop]);
+  }, [hourHeight, minScale, setScale, getTimelineDocTop]);
 
   const handleExitClusterZoom = useCallback(() => {
     zoomCancelRef.current?.();
@@ -135,6 +195,7 @@ export function DayView() {
       timelineDocTop,
       duration: 300,
       setScale,
+      minScale,
       onComplete: () => {
         zoomCancelRef.current = null;
         setClusterZoomed(false);
@@ -142,7 +203,7 @@ export function DayView() {
         preClusterScrollRef.current = null;
       },
     });
-  }, [hourHeight, setScale, getTimelineDocTop]);
+  }, [hourHeight, minScale, setScale, getTimelineDocTop]);
 
   useEffect(() => {
     generateRecurringInstances(selectedDate, selectedDate);
@@ -167,31 +228,29 @@ export function DayView() {
     const windowHours = (windowEndMin - windowStartMin) / 60;
     const stickyOffset = getScheduleTopOffset(96);
     const viewportH = getScheduleViewportHeight(stickyOffset);
-    const targetHourHeight = Math.min(SCALE_MAX, Math.max(SCALE_MIN, viewportH / windowHours));
+    const targetHourHeight = Math.min(SCALE_MAX, Math.max(minScale, viewportH / windowHours));
 
     setScale(targetHourHeight);
     setListReturnZoom(null);
 
     // Wait for layout with new scale, then scroll
     requestAnimationFrame(() => {
-      const timelineTop = scrollRef.current
-        ? scrollRef.current.getBoundingClientRect().top + window.scrollY
-        : 0;
+      const timelineTop = getTimelineContentTop(scrollRef.current);
       const windowCenterMin = (windowStartMin + windowEndMin) / 2;
       const centerDocY = timelineTop + ((windowCenterMin - START_HOUR * 60) / 60) * targetHourHeight;
       const scrollTarget = Math.max(0, centerDocY - stickyOffset - viewportH / 2);
-      window.scrollTo({ top: scrollTarget, behavior: 'auto' });
+      scrollTimelineTo(scrollTarget);
     });
-  }, [listReturnZoom, setListReturnZoom, setScale]);
+  }, [listReturnZoom, minScale, setListReturnZoom, setScale]);
 
   
-  // Bind zoom gestures to the page-level scroll container
+  // Bind zoom gestures to the timeline scrollport on desktop, page on mobile
   useEffect(() => {
-    const el = document.documentElement;
+    const el = getTimelineScrollContainer(scrollRef.current) ?? document.documentElement;
     const cleanScroll = bindScrollZoom(el);
     const cleanPinch = bindPinchZoom(el);
     return () => { cleanScroll?.(); cleanPinch?.(); };
-  }, [bindScrollZoom, bindPinchZoom]);
+  }, [bindScrollZoom, bindPinchZoom, isMobile]);
 
   // Trackpad horizontal swipe for day navigation
   const dayContainerRef = useRef<HTMLDivElement>(null);
@@ -270,65 +329,31 @@ export function DayView() {
 
   const goToToday = () => setSelectedDate(today);
 
-  const showCompletedSetting = useTimezoneStore((s) => s.showCompletedTasks);
-  const completedLibraryTasks = useMemo(() => {
-    if (!showCompletedSetting) return [] as Task[];
-    return libraryItems
-      .filter((item) => item.completed && item.completedAt && getLocalDateKeyFromIso(item.completedAt) === selectedDate)
-      .map((item) => ({
-        id: `lib:${item.id}`,
-        title: item.title,
-        description: item.note || '',
-        category: item.category || '',
-        subtasks: item.subtasks as any,
-        attachments: item.attachments as any,
-        type: 'one-time' as const,
-        priority: 0 as const,
-        originalPriority: 0 as const,
-        date: getLocalDateKeyFromIso(item.completedAt!) || selectedDate,
-        time: getLocalTimeKeyFromIso(item.completedAt!),
-        duration: item.defaultDuration || 30,
-        completed: true,
-        createdAt: item.createdAt,
-        moveCount: 0,
-        archivedAt: item.completedAt!,
-        archiveReason: 'completed' as const,
-        icon: item.icon,
-      }));
-  }, [libraryItems, selectedDate, showCompletedSetting]);
-
-  const dayTasks = [
-    ...tasks.filter((t) => isTaskScheduledForDate(t, selectedDate) &&
-    !t.groupId && // hide Group children — they live inside the Group block
-    shouldShowScheduledTask(t, { showCompleted: showCompletedSetting, routinesEnabled })),
-    ...completedLibraryTasks,
-  ];
   const completedCount = dayTasks.filter((t) => t.completed).length;
   const isToday = selectedDate === today;
 
-  // Helper: has the user *completed* anything in the past 7 days (relative to today)?
-  // Deleting tasks does not count — only completions suppress the helper.
-  const sevenDaysAgo = (() => {
-    const d = new Date(today + 'T12:00:00');
-    d.setDate(d.getDate() - 7);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  })();
-  const hasRecentCompletion = tasks.some(
-    (t) => t.completed && !!t.date && t.date >= sevenDaysAgo && t.date <= today
-  );
-  const showFirstTimeHelper = helperReady && dayTasks.length === 0 && !hasRecentCompletion;
+  const { visible: showEmptyHint, handleGridInteract } = useEmptyCalendarHint({
+    isEmpty: dayTasks.length === 0,
+    tasks,
+    today,
+    viewKey: selectedDate,
+  });
 
   return (
     <div
       ref={dayContainerRef}
-      className="max-w-3xl mx-auto px-3 sm:px-4"
+      className="paper-schedule paper-day mx-auto px-3 sm:px-4"
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
     >
+      {!isMobile && <ScheduleRail start={selectedDate}
+        previous={() => setSelectedDate(d => addDaysToDate(d, -1))}
+        next={() => setSelectedDate(d => addDaysToDate(d, 1))} today={goToToday}/>}
+      <div className="paper-grid">
       {/* Sticky header: title + controls pinned together */}
       <div data-schedule-header className="sticky top-[env(safe-area-inset-top)] sm:top-12 z-30 bg-background border-b border-border/30">
-        <div className="py-3 flex items-center justify-between gap-2">
+        <div className="paper-date py-3 flex items-center justify-between gap-2">
           <h2 className="text-base sm:text-lg font-display font-bold text-foreground tracking-tight truncate">
             {new Date(selectedDate + 'T12:00:00').toLocaleDateString('en-US', {
               weekday: 'long',
@@ -349,7 +374,7 @@ export function DayView() {
                 isToday ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              TODAY
+              Today
             </button>
             <button
               onClick={() => setSelectedDate(d => addDaysToDate(d, 1))}
@@ -360,7 +385,7 @@ export function DayView() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="paper-fit flex items-center gap-1">
           {showListReturn && (
             <button
               onClick={() => {
@@ -386,32 +411,34 @@ export function DayView() {
             tasks={dayTasks}
             scrollRef={scrollRef as React.RefObject<HTMLElement>}
             hourHeight={hourHeight}
+            minScale={minScale}
             setScale={setScale}
             resetZoom={resetZoom}
             nowMinutes={nowMinutes}
             hideButton={isMobile}
           />
         </div>
-        {isMobile && <div className="max-h-[28dvh] overflow-y-auto overscroll-contain"><AllDayEventStrip dates={[selectedDate]} /></div>}
+        {isMobile && <LimboPreview compact />}
+        {/* Keep all-day events with the pinned header so it cannot cover them on scroll. */}
+        <div className="max-h-[28dvh] overflow-y-auto overscroll-contain">
+          <AllDayEventStrip dates={[selectedDate]} />
+        </div>
       </div>
 
-      {!isMobile && <AllDayEventStrip dates={[selectedDate]} />}
-
-      {/* Calendar grid — flows naturally, no inner scroll */}
+      {/* On desktop, only the hourly grid scrolls. Mobile retains page scrolling. */}
+      <div className="paper-timeline-scroll" data-timeline-scroll={isMobile ? undefined : ''} tabIndex={isMobile ? undefined : 0} role={isMobile ? undefined : 'region'} aria-label={isMobile ? undefined : 'Hourly timeline'}>
       <div
         ref={scrollRef}
+        className="relative"
         onPointerDown={(e) => {
-          if (showFirstTimeHelper && !helperDismissed) {
-            // Only dismiss when interacting with empty timeline space, not chrome
-            const target = e.target as HTMLElement;
-            if (!target.closest('button, input, textarea, a')) {
-              setHelperDismissed(true);
-            }
+          const target = e.target as HTMLElement;
+          if (!target.closest('button, input, textarea, a')) {
+            handleGridInteract();
           }
         }}
         style={{
           transform: swiping ? `translateX(${swipeOffset * 0.3}px)` : 'none',
-          overflow: 'hidden',
+          overflow: swiping ? 'hidden' : 'visible',
           isolation: 'isolate',
         }}
       >
@@ -422,39 +449,16 @@ export function DayView() {
           isToday={isToday}
           showTimeLabels
           hourHeight={hourHeight}
+          startHour={effectiveWindow.startHour}
+          endHour={effectiveWindow.endHour}
           onZoomToCluster={handleZoomToCluster}
+          onZoomToSlot={handleZoomToSlot}
         />
+        <EmptyCalendarHint visible={showEmptyHint} isMobile={isMobile} />
+      </div>
       </div>
 
-      {dayTasks.length === 0 && !showFirstTimeHelper && (
-        <div className="text-center py-20">
-          <p className="text-muted-foreground/30 font-mono text-sm tracking-wider">NO TASKS</p>
-        </div>
-      )}
-
-      <AnimatePresence>
-        {showFirstTimeHelper && !helperDismissed && (
-          <motion.div
-            key="first-time-helper"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4, scale: 0.98 }}
-            transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-          className="pointer-events-none fixed inset-x-0 top-1/2 -translate-y-1/2 z-20 flex justify-center px-12 sm:px-6"
-          >
-            <div className="max-w-[18rem] sm:max-w-sm text-center">
-              <p className="font-display font-bold text-foreground tracking-tight text-xl sm:text-2xl mb-3">
-                Your day is empty
-              </p>
-              <p className="font-mono text-muted-foreground text-xs sm:text-sm leading-relaxed tracking-wide text-balance">
-                {isMobile
-                  ? 'Press for a moment then drag on the timeline to create a new task.'
-                  : 'Click and drag on the timeline to create a new task.'}
-              </p>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      </div>
 
       <BlockedModal taskId="" open={false} onClose={() => {}} />
       <TimelineLibraryEditPortal />

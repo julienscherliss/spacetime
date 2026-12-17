@@ -1,4 +1,5 @@
 import React from 'react';
+import { Capacitor } from '@capacitor/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { TaskEditPanel } from '@/components/TaskEditPanel';
@@ -35,14 +36,14 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
-const description = () => screen.getByPlaceholderText('Description');
+const description = () => screen.getByPlaceholderText('Add details');
 const quick = () => document.querySelector('.quick-controls') as HTMLElement;
 const current = () => useTaskStore.getState().tasks.find(t => t.id === sample.id)!;
 
 it('shows only applied attributes, with app-timezone due days and a visible missing tag', () => {
   render(<TaskEditPanel />);
-  expect(screen.getByLabelText('Edit due date')).toHaveTextContent('3d left');
-  expect(screen.getByLabelText('Edit tag')).toHaveTextContent('no tag');
+  expect(screen.getByLabelText('Edit due date')).toHaveTextContent('In 3 days');
+  expect(screen.getByLabelText('Edit tag')).toHaveTextContent('Tag');
   expect(screen.getByLabelText('Edit tag')).toHaveClass('missing-tag');
   expect(screen.getByLabelText('Edit reminders')).toBeVisible();
   expect(quick()).not.toBeVisible();
@@ -133,10 +134,10 @@ it('dismisses title suggestions with Escape without saving or closing the editor
   render(<TaskEditPanel />);
   const title = screen.getByLabelText('Task name');
   fireEvent.change(title, { target: { value: 'Draft #' } });
-  expect(screen.getByRole('button', { name: '#Work' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Work' })).toBeVisible();
   fireEvent.keyDown(title, { key: 'Escape' });
   act(() => vi.advanceTimersByTime(500));
-  expect(screen.queryByRole('button', { name: '#Work' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Work' })).not.toBeInTheDocument();
   expect(screen.getByRole('dialog', { name: 'Edit task' })).toBeVisible();
   expect(current().title).toBe(sample.title);
 });
@@ -144,9 +145,9 @@ it('dismisses title suggestions with Escape without saving or closing the editor
 it('allows a suggestion list touch to scroll before selecting a tag on click', () => {
   render(<TaskEditPanel />);
   fireEvent.change(screen.getByLabelText('Task name'), { target: { value: 'Draft #' } });
-  const suggestion = screen.getByRole('button', { name: '#Work' });
+  const suggestion = screen.getByRole('button', { name: 'Work' });
   fireEvent.pointerDown(suggestion, { pointerType: 'touch' });
-  expect(screen.getByLabelText('Edit tag')).toHaveTextContent('no tag');
+  expect(screen.getByLabelText('Edit tag')).toHaveTextContent('Tag');
   fireEvent.click(suggestion);
   expect(screen.getByLabelText('Task name')).toHaveValue('Draft');
   expect(screen.getByLabelText('Edit tag')).toHaveTextContent('Work');
@@ -182,4 +183,84 @@ it('retains the selected tag when saving an existing scheduled task', () => {
   act(() => vi.advanceTimersByTime(400));
   fireEvent.click(screen.getByLabelText('Done editing task'));
   expect(current()).toMatchObject({ title: 'Morning review', category: 'work' });
+});
+
+it.each([
+  [true, 'send an email to dave about new video project', 'Email Dave'],
+  [false, 'send an email to dave about new video project', 'Email Dave'],
+  [true, 'go to the market with evan', 'Market with Evan'],
+])('only shortens the first saved title (new task = %s)', (isNew, text, shortTitle) => {
+  if (isNew) useTaskStore.setState({ tasks: [{ ...sample, title: '' }] });
+  render(<TaskEditPanel />);
+  fireEvent.change(screen.getByLabelText('Task name'), { target: { value: text } });
+  fireEvent.click(screen.getByLabelText('Done editing task'));
+  expect(current().title).toBe(isNew ? shortTitle : text);
+  expect(current().description).toBe(isNew ? sample.description + '\n\n' + text : sample.description);
+});
+
+it('accepts a fast on-device suggestion after dismissal without delaying save', async () => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('electron');
+  const text = 'Prepare a detailed project budget for the upcoming marketing campaign';
+  window.shortenTaskTitle = async () => 'Prepare project budget';
+  try {
+    useTaskStore.setState({ tasks: [{ ...sample, title: '' }] });
+    render(<TaskEditPanel />);
+    fireEvent.change(screen.getByLabelText('Task name'), { target: { value: text } });
+    fireEvent.click(screen.getByLabelText('Done editing task'));
+    expect(current().title).toBe(text);
+    await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+    expect(current().title).toBe('Prepare project budget');
+    expect(current().description).toBe(sample.description + '\n\n' + text);
+  } finally {
+    delete window.shortenTaskTitle;
+  }
+});
+
+it('anchors Task settings Tag and Priority popovers to their visible triggers rather than a hidden or stale pill', async () => {
+  const cw = Object.getOwnPropertyDescriptor(document.documentElement, 'clientWidth');
+  const ch = Object.getOwnPropertyDescriptor(document.documentElement, 'clientHeight');
+  Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 1280 });
+  Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 800 });
+  try {
+    useTaskStore.setState({ tasks: [{ ...sample, priority: 1 }] });
+    render(<TaskEditPanel />);
+
+    const priorityPill = screen.getByLabelText('Edit priority');
+    priorityPill.getBoundingClientRect = () => ({ x: 180, y: 140, left: 180, top: 140, right: 240, bottom: 170, width: 60, height: 30, toJSON() {} });
+    fireEvent.click(priorityPill);
+    await act(async () => { await Promise.resolve(); });
+    expect(document.querySelector('[data-radix-popper-content-wrapper]')).toHaveStyle({ transform: 'translate(180px, 174px)' });
+
+    // Simulate hiding attributes when entering Task settings; stale pill now reports zero rect.
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    priorityPill.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON() {} });
+
+    fireEvent.click(screen.getByLabelText('Open task settings'));
+    const tagRow = document.querySelector('button[data-setting="tag"]') as HTMLButtonElement;
+    tagRow.getBoundingClientRect = () => ({ x: 420, y: 310, left: 420, top: 310, right: 680, bottom: 359, width: 260, height: 49, toJSON() {} });
+
+    fireEvent.click(tagRow);
+    await act(async () => { await Promise.resolve(); });
+    expect(document.querySelector('[data-radix-popper-content-wrapper]')).toHaveStyle({ transform: 'translate(420px, 363px)' });
+  } finally {
+    if (cw) Object.defineProperty(document.documentElement, 'clientWidth', cw);
+    else delete (document.documentElement as any).clientWidth;
+    if (ch) Object.defineProperty(document.documentElement, 'clientHeight', ch);
+    else delete (document.documentElement as any).clientHeight;
+  }
+});
+
+it('parses natural-language attributes added to an existing task title and lets chips be dismissed', () => {
+  render(<TaskEditPanel />);
+  const input = screen.getByLabelText('Task name');
+  fireEvent.change(input, { target: { value: 'Morning review tomorrow for 45m //work' } });
+  expect(screen.getByRole('button', { name: 'Discard Due tomorrow' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Discard 45m' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Discard Work' })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Done editing task' }));
+  expect(current().title).toBe('Morning review');
+  expect(current().dueDate).toBe('2026-10-11');
+  expect(current().duration).toBe(45);
+  expect(current().category).toBe('work');
 });

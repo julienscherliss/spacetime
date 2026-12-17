@@ -21,6 +21,7 @@
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import type { Task, Priority } from '@/store/taskStore';
+import { useTimezoneStore } from '@/store/timezoneStore';
 
 export type NotificationLevel = 'off' | 'important' | 'all';
 export type NotificationPermissionStatus = 'granted' | 'denied' | 'prompt';
@@ -157,6 +158,9 @@ function priorityLabel(p: Priority): string {
 function shouldNotify(task: Task, level: NotificationLevel): boolean {
   if (level === 'off') return false;
   if (level === 'all') return true;
+  if (useTimezoneStore.getState().checkInsRollout) {
+    return Boolean(task.reminders?.length || task.dueDate || (task.priority as number) >= 2);
+  }
   return (task.priority as number) >= 2;
 }
 
@@ -250,12 +254,14 @@ function computeDesired(
     })),
   });
 
+  const showPriorityLabels = !useTimezoneStore.getState().checkInsRollout;
+
   for (const { task, startMs, endMs } of top3) {
     const slots: { type: SlotType; fireMs: number; title: string; body: string }[] = [
       {
         type: 'startminus5',
         fireMs: endMs - LEAD_MINUTES * 60_000,
-        title: `${priorityLabel(task.priority)} — ${task.title}`,
+        title: showPriorityLabels ? `${priorityLabel(task.priority)} — ${task.title}` : task.title,
         body: `${LEAD_MINUTES} minutes until task completion time`,
       },
       {

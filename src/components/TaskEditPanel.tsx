@@ -1,26 +1,34 @@
+import { taskTitleFields, finishTaskCapture, finishLibraryCapture } from '@/lib/titleCapture';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTaskStore, Priority, RecurrencePattern, CustomUnit, NthWeekday, NthWeek } from '@/store/taskStore';
+import { useCheckInsStore } from '@/store/checkInsStore';
 import { SubtaskList, Subtask, SubtaskListHandle } from '@/components/SubtaskList';
-import { X, Trash2, Repeat, ChevronDown, Archive, Link, Unlink, Clock, Calendar, Inbox, CalendarCheck, XCircle, Paperclip, ExternalLink, Check, AlertTriangle, Tag, Upload, FileText, Bell, PauseCircle, Layers, Sparkles, Menu, ArrowLeft, Flag, ListChecks } from 'lucide-react';
+import { X, Trash2, Repeat, ChevronDown, Archive, Link, Unlink, Clock, Calendar, Inbox, CalendarCheck, XCircle, Paperclip, ExternalLink, Check, AlertTriangle, Tag, Upload, FileText, Bell, PauseCircle, Layers, Sparkles, ArrowLeft, Flag, ListChecks, MoreHorizontal } from 'lucide-react';
 import { GroupNamePrompt } from '@/components/GroupNamePrompt';
 import { AttachmentLightbox } from '@/components/AttachmentLightbox';
 import { AttachmentThumb } from '@/components/AttachmentThumb';
 import { removeAttachmentFile } from '@/lib/attachmentUrl';
 import { useTimezoneStore } from '@/store/timezoneStore';
 import { supabase } from '@/integrations/supabase/client';
-import { useLibraryStore } from '@/store/libraryStore';
+import { libraryFieldsFromTask, useLibraryStore } from '@/store/libraryStore';
+import { useLibraryDuePrompt } from '@/components/LibraryDueDatePrompt';
 import { IconPicker } from '@/components/IconPicker';
 import { getIconByName, suggestIcons } from '@/lib/iconLibrary';
 import { resolveCategoryIcon } from '@/lib/resolveTaskIcon';
 import { TagAutocomplete } from '@/components/TagAutocomplete';
 import { TagPickerMenu } from '@/components/TagPickerMenu';
+import { useNaturalTitleMeta } from '@/hooks/useNaturalTitleMeta';
+import { NaturalMetaChips } from '@/components/NaturalMetaChips';
 import { formatTime12h } from '@/hooks/useCurrentTime';
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar as CalendarPicker } from '@/components/ui/calendar';
 import { DurationPicker } from '@/components/ScrollWheelPicker';
 import { format, differenceInCalendarDays } from 'date-fns';
 import { getAppClock } from '@/lib/appEntryDestination';
+import { formatMinutes } from '@/lib/analytics';
+import { describeDue } from '@/lib/dueLabel';
+import { SheetSwap, TagPanel, DurationPanel, DuePanel, PanelList, type SheetPanelName } from '@/components/SheetPanels';
 import './taskEditor.css';
 import { DescriptionWithLinks } from '@/components/DescriptionWithLinks';
 import { toast } from 'sonner';
@@ -124,10 +132,7 @@ function getDueDateText(dueDate: string): { relative: string; absolute: string; 
   const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
   const absolute = due.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
-  if (diffDays < 0) return { relative: `Overdue by ${Math.abs(diffDays)}d`, absolute, isOverdue: true };
-  if (diffDays === 0) return { relative: 'Due today', absolute, isOverdue: false };
-  if (diffDays === 1) return { relative: 'Tomorrow', absolute, isOverdue: false };
-  return { relative: `${diffDays}d`, absolute, isOverdue: false };
+  return { relative: describeDue(dueDate, today).text, absolute, isOverdue: diffDays < 0 };
 }
 
 function isValidUrl(str: string): boolean {
@@ -151,9 +156,14 @@ export function TaskEditPanel() {
   const task = tasks.find((t) => t.id === editingTaskId);
   const [showGroupPrompt, setShowGroupPrompt] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  // One surface, one decision: a metadata control swaps the body for its panel.
+  const [panel, setPanel] = useState<SheetPanelName | null>(null);
+  const togglePanel = (next: SheetPanelName) => setPanel(current => current === next ? null : next);
+  const closePanel = () => setPanel(null);
   const [editingDetails, setEditingDetails] = useState(false);
   const [showPriorityPicker, setShowPriorityPicker] = useState(false);
-  const [settingAnchor, setSettingAnchor] = useState<HTMLElement | null>(null);
+  const [showAttrPriorityPicker, setShowAttrPriorityPicker] = useState(false);
+  const [showAttrIconPicker, setShowAttrIconPicker] = useState(false);
   const detailsRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState<{height:number;top:number}|null>(null);
@@ -230,7 +240,7 @@ export function TaskEditPanel() {
   const [showDurationPicker, setShowDurationPicker] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [attachments, setAttachments] = useState<{ name: string; url: string; type: string }[]>(
-    (task?.attachments || []).filter((a: any) => a.type !== 'link')
+    task?.attachments || []
   );
   const [isUploading, setIsUploading] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -248,6 +258,20 @@ export function TaskEditPanel() {
   const autoIconRef = useRef<string | null>(null);
   const hydratedTaskIdRef = useRef<string | null>(null);
   const openedAtRef = useRef(0);
+  const libraryCategories = useLibraryStore((s) => s.categories);
+  const checkInsRollout = useTimezoneStore((s) => s.checkInsRollout);
+  const logicalTaskId = task ? (task.logicalTaskId || task.id) : '';
+  const checkInsMuted = useCheckInsStore((s) =>
+    logicalTaskId ? Boolean(s.historyByLogicalId[logicalTaskId]?.muted) : false,
+  );
+  const { parsed, dismissSpan, seedFromText, reparse } = useNaturalTitleMeta(
+    title,
+    libraryCategories,
+    { allowTime: !task?.inWaitingRoom },
+  );
+  const dismissKind = (kind: 'date' | 'duration' | 'tag' | 'time') => {
+    parsed.spans.filter((s) => s.kind === kind).forEach(dismissSpan);
+  };
 
   const isRecurring = !!(task?.recurrence || task?.isRecurrenceInstance) && recurrenceType !== 'none';
 
@@ -281,7 +305,9 @@ export function TaskEditPanel() {
       setShowSettings(false);
       setEditingDetails(false);
       setShowPriorityPicker(false);
+      setShowAttrPriorityPicker(false);
       setShowIconPicker(false);
+      setShowAttrIconPicker(false);
       setShowRecurrence(false);
       setShowDeleteConfirm(false);
       setDueDate(task.dueDate || '');
@@ -291,10 +317,11 @@ export function TaskEditPanel() {
       setShowDuePicker(false);
       setShowCatPicker(false);
       setSaveStatus('idle');
-      setAttachments((task.attachments || []).filter((a: any) => a.type !== 'link'));
+      setAttachments(task.attachments || []);
       setIsUploading(false);
       setReminders(task.reminders || []);
       setShowReminderModal(false);
+      seedFromText(task.title);
       hydratedTaskIdRef.current = task.id;
       
     } else {
@@ -362,9 +389,12 @@ export function TaskEditPanel() {
     const parentId = task?.recurrenceParentId || task?.id;
     const seriesId = task?.seriesId || parentId;
     const finalSubtasks = overrideSubtasks ?? subtasks;
+    const live = reparse(title);
+    const cleanedTitle = live.spans.length > 0 && live.title.trim() ? live.title : title;
+    const nextDueDate = live.dueDate ?? dueDate;
+    const nextCategory = live.category ?? taskCategory;
     return {
-      title,
-      description: description || undefined,
+      ...(!task?.title.trim() ? taskTitleFields(cleanedTitle, description) : { title: cleanedTitle, description: description || undefined }),
       // Always send the array (even empty) so a stale `undefined` can never wipe persisted subtasks.
       subtasks: finalSubtasks,
       priority,
@@ -376,8 +406,10 @@ export function TaskEditPanel() {
       linked: recurrence ? true : false,
       linkedGroupId: recurrence ? (task?.linkedGroupId || task?.id || seriesId) : undefined,
       detachedFromSeries: false,
-      dueDate: dueDate || undefined,
-      category: taskCategory || undefined,
+      dueDate: nextDueDate || undefined,
+      category: nextCategory || undefined,
+      ...(live.duration !== undefined ? { duration: live.duration } : {}),
+      ...(live.time && !task?.inWaitingRoom ? { time: live.time } : {}),
       icon: taskIcon || undefined,
       reminders: reminders.length > 0 ? reminders : undefined,
       attachments: attachments.length > 0 ? attachments : undefined,
@@ -435,6 +467,11 @@ export function TaskEditPanel() {
       }
     } else {
       updateTask(task.id, updates);
+      if (updates.title !== title) {
+        // A second save during the close animation must keep the same result.
+        setTitle(updates.title);
+        setDescription(updates.description ?? '');
+      }
     }
 
     if (!hasRecurrence && hadRecurrence) {
@@ -454,11 +491,27 @@ export function TaskEditPanel() {
     if (!explicit && Date.now() - openedAtRef.current < 350) return;
     handleSave();
     showSaveConfirmation();
-    setTimeout(() => setEditingTask(null), 400);
+    // Start optional native generation after dismissal so even a fast response
+    // cannot race this editor. Discard it if another save replaced the draft.
+    const saved = task && !task.title.trim()
+      ? useTaskStore.getState().tasks.find(t => t.id === task.id) : undefined;
+    setTimeout(() => {
+      const state = useTaskStore.getState();
+      if (state.editingTaskId !== task?.id) return;
+      setEditingTask(null);
+      if (saved && state.tasks.includes(saved)) void finishTaskCapture(saved.id);
+    }, 400);
   };
 
   const closeRef = useRef(handleClose);
   closeRef.current = handleClose;
+  // Another part of Spacetime is taking over the screen (Billing from a tag):
+  // close the way Done does, so edits are saved.
+  useEffect(() => {
+    const onCloseSheets = () => { if (useTaskStore.getState().editingTaskId) closeRef.current(true); };
+    window.addEventListener('spacetime:close-sheets', onCloseSheets);
+    return () => window.removeEventListener('spacetime:close-sheets', onCloseSheets);
+  }, []);
   useEffect(() => {
     if (!task || isGroup) return;
     const previousFocus = document.activeElement as HTMLElement | null;
@@ -538,30 +591,101 @@ export function TaskEditPanel() {
   }, []);
 
   const dueInfo = dueDate ? getDueDateText(dueDate) : null;
-  const tagLabel = useLibraryStore.getState().categories.find(c=>c.value===taskCategory)?.label || taskCategory;
+  // The tag itself ("Preproduction"); its full path ("Coast / Preproduction") is the tooltip.
+  const tagPath = useLibraryStore.getState().categories.find(c=>c.value===taskCategory)?.label || taskCategory;
+  const tagLabel = tagPath ? tagPath.split(' / ').pop()?.trim() || tagPath : tagPath;
   const today = getAppClock(new Date(), useTimezoneStore.getState().timezone).date;
   const dueDays = dueDate ? differenceInCalendarDays(new Date(dueDate+'T12:00:00'),new Date(today+'T12:00:00')) : null;
-  const dueLabel = dueDays === null ? '' : dueDays < 0 ? `${Math.abs(dueDays)}d overdue` : dueDays === 0 ? 'Due today' : `${dueDays}d left`;
-  const openSetting = (open:()=>void, anchor?: HTMLElement) => {
-    if (anchor) setSettingAnchor(anchor);
+  const dueLabel = dueDate ? describeDue(dueDate, new Date(today + 'T12:00:00')).text : '';
+  const scheduleLabel = (() => {
+    if (!task) return '';
+    if (task.inWaitingRoom) return 'Limbo';
+    const day = task.date ? format(new Date(task.date + 'T12:00:00'), 'EEE d MMM') : '';
+    if (!task.time) return day;
+    // "9–10:30 am", "11:30 am–1 pm": drop :00 and share the period when both match.
+    const [h, m] = task.time.split(':').map(Number);
+    const part = (mins: number) => {
+      const [clock, period] = formatTime12h(mins).split(' ');
+      return { clock: clock.replace(/:00$/, ''), period: period.toLowerCase() };
+    };
+    const start = part(h * 60 + m);
+    if (!task.duration) return [day, `${start.clock} ${start.period}`].filter(Boolean).join(' · ');
+    const end = part(h * 60 + m + task.duration);
+    const range = start.period === end.period
+      ? `${start.clock}–${end.clock} ${end.period}`
+      : `${start.clock} ${start.period}–${end.clock} ${end.period}`;
+    return [day, range].filter(Boolean).join(' · ');
+  })();
+  const openSetting = (open:()=>void) => {
     setEditingDetails(true);
     open();
   };
+  const renderIconPicker = (close: () => void) => (
+    <IconPicker
+      value={taskIcon}
+      suggestFor={`${title} ${taskCategory}`}
+      clearLabel={resolveCategoryIcon(taskCategory, useLibraryStore.getState().categories) ? 'Inherit from tag' : 'No icon'}
+      onChange={(name) => setTaskIcon(name)}
+      onClose={close}
+    />
+  );
+  const renderPriorityOptions = (close: () => void) =>
+    ([0, 1, 2, 3] as Priority[]).map((p) => {
+      const mobilityMode = useTimezoneStore.getState().mobilityMode;
+      const isElite = mobilityMode === 'elite';
+      const isDisabled = isElite && p < priority;
+      return (
+        <button
+          key={p}
+          onClick={() => { if (!isDisabled) { setPriority(p); close(); } }}
+          disabled={isDisabled}
+          className={`w-full text-left px-3 py-2 text-[11px] font-mono rounded-sm transition-colors ${
+            isDisabled
+              ? 'cursor-not-allowed opacity-30'
+              : priority === p
+                ? 'bg-muted/50'
+                : 'hover:bg-muted/30'
+          }`}
+        >
+          <span aria-hidden="true" className="inline-block w-2 h-2 mr-2 border border-border/50" style={{ backgroundColor: `hsl(${getPriorityColor(p)})` }} />
+          {PRIORITY_LABELS[p]}
+          {isDisabled && <span className="text-[8px] ml-1 opacity-50">▼</span>}
+        </button>
+      );
+    });
   const attributes = [
-    ...(dueDate ? [<button key="due" aria-label="Edit due date" title={dueDate} onClick={(event)=>openSetting(()=>setShowDuePicker(true), event.currentTarget)}>{dueLabel}</button>] : []),
-    <button key="tag" aria-label="Edit tag" className={!taskCategory?'missing-tag':''} onClick={(event)=>openSetting(()=>setShowCatPicker(true), event.currentTarget)}>{tagLabel || 'no tag'}</button>,
-    ...(reminders.length ? [<button key="reminders" aria-label="Edit reminders" title="Reminders" onClick={()=>setShowReminderModal(true)}><Bell/></button>] : []),
-    ...(taskIcon ? [<button key="icon" aria-label="Edit task icon" onClick={(event)=>openSetting(()=>setShowIconPicker(true), event.currentTarget)}>{(() => {const Icon=getIconByName(taskIcon)||Sparkles;return <Icon/>;})()}</button>] : []),
-    ...(priority ? [<button key="priority" aria-label="Edit priority" onClick={(event)=>openSetting(()=>setShowPriorityPicker(true), event.currentTarget)}>{PRIORITY_LABELS[priority]}</button>] : []),
-    ...(recurrenceType !== 'none' ? [<button key="repeat" aria-label="Edit repeat" onClick={()=>openSetting(()=>setShowRecurrence(true))}>{recurrenceLabel(buildRecurrence())}</button>] : []),
-    ...(isRoutine && recurrenceType !== 'none' ? [<button key="routine" aria-label="Turn off routine" onClick={()=>setIsRoutine(false)}>Routine</button>] : []),
+    <button key="due" data-active={panel === 'due'} aria-expanded={panel === 'due'} aria-label="Edit due date" title={dueDate ? describeDue(dueDate, new Date(today + 'T12:00:00')).sentence : 'Due date'} className="paper-meta" data-state-tone={dueDays !== null && dueDays < 0 ? 'warning' : dueDate ? 'set' : 'empty'} onClick={()=>togglePanel('due')}><CalendarCheck strokeWidth={1.5}/>{dueDate ? dueLabel : 'Due'}</button>,
+    ...(!dueDate && task?.linkedParentLibraryId && task.parentDueDate ? [<span key="parent-due" className="paper-meta" title={`Parent due date: ${task.parentDueDate}`}><CalendarCheck strokeWidth={1.5}/>Parent due {describeDue(task.parentDueDate, new Date(today + 'T12:00:00')).text}</span>] : []),
+    <button key="tag" data-active={panel === 'tag'} aria-expanded={panel === 'tag'} aria-label="Edit tag" title={tagPath || undefined} className={`paper-meta ${!taskCategory?'missing-tag':''}`} data-state-tone={taskCategory ? 'set' : 'empty'} onClick={()=>togglePanel('tag')}><Tag strokeWidth={1.5}/>{tagLabel || 'Tag'}</button>,
+    ...(reminders.length ? [<button key="reminders" className="paper-meta" data-state-tone="set" aria-label="Edit reminders" title="Reminders" onClick={()=>setShowReminderModal(true)}><Bell strokeWidth={1.5}/>{reminders.length > 1 ? reminders.length : ''}</button>] : []),
+    ...(taskIcon ? [
+      <Popover key="icon" open={showAttrIconPicker} onOpenChange={setShowAttrIconPicker}>
+        <PopoverTrigger asChild>
+          <button className="paper-meta" data-state-tone="set" aria-label="Edit task icon">{(() => {const Icon=getIconByName(taskIcon)||Sparkles;return <Icon strokeWidth={1.5}/>;})()}</button>
+        </PopoverTrigger>
+        <PopoverContent className="task-editor-popover p-0 z-[10000]" side="bottom" collisionPadding={16} align="start" onClick={(e) => e.stopPropagation()}>
+          {renderIconPicker(() => setShowAttrIconPicker(false))}
+        </PopoverContent>
+      </Popover>
+    ] : []),
+    ...(priority ? [
+      <Popover key="priority" open={showAttrPriorityPicker} onOpenChange={setShowAttrPriorityPicker}>
+        <PopoverTrigger asChild>
+          <button className="paper-meta" data-state-tone="set" aria-label="Edit priority"><Flag strokeWidth={1.5}/>{PRIORITY_LABELS[priority]}</button>
+        </PopoverTrigger>
+        <PopoverContent className="task-editor-popover w-32 p-1 z-[10000]" side="bottom" collisionPadding={16} align="start" onClick={(e) => e.stopPropagation()}>
+          {renderPriorityOptions(() => setShowAttrPriorityPicker(false))}
+        </PopoverContent>
+      </Popover>
+    ] : []),
+    ...(recurrenceType !== 'none' ? [<button key="repeat" className="paper-meta" data-state-tone="set" aria-label="Edit repeat" onClick={()=>openSetting(()=>setShowRecurrence(true))}><Repeat strokeWidth={1.5}/>{recurrenceLabel(buildRecurrence())}</button>] : []),
+    ...(isRoutine && recurrenceType !== 'none' ? [<button key="routine" className="paper-meta" data-state-tone="set" aria-label="Turn off routine" onClick={()=>setIsRoutine(false)}><ListChecks strokeWidth={1.5}/>Routine</button>] : []),
   ];
   const settingControls = (<div className={`task-editor-controls ${showSettings?'settings-controls':'quick-controls'}`} hidden={!showSettings && !editingDetails && !showDuePicker && !showCatPicker && !showIconPicker && !showPriorityPicker && !showRecurrence}>
               {/* Due date */}
               <Popover open={showDuePicker} onOpenChange={setShowDuePicker}>
-                {settingAnchor && <PopoverAnchor virtualRef={{ current: settingAnchor }} />}
                 <PopoverTrigger asChild>
-                  <button onClick={event => setSettingAnchor(event.currentTarget)} data-setting="due" aria-label="Due date" title="Due date" className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
+                  <button data-setting="due" aria-label="Due date" title="Due date" className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
                     dueInfo?.isOverdue
                       ? 'text-destructive/80 bg-destructive/10'
                       : dueDate
@@ -573,11 +697,12 @@ export function TaskEditPanel() {
                   </button>
                 </PopoverTrigger>
                 <PopoverContent data-date-autocomplete className="task-editor-popover w-auto p-0 z-[10000]" side="bottom" collisionPadding={16} align="start"
-                  onCloseAutoFocus={event => {event.preventDefault();settingAnchor?.focus({preventScroll:true});}} onClick={(e) => e.stopPropagation()}>
+                  onClick={(e) => e.stopPropagation()}>
                   <CalendarPicker
                     mode="single"
                     selected={dueDate ? new Date(dueDate + 'T12:00:00') : undefined}
                     onSelect={(d) => {
+                      dismissKind('date');
                       if (d) setDueDate(format(d, 'yyyy-MM-dd'));
                       else setDueDate('');
                       setShowDuePicker(false);
@@ -594,6 +719,7 @@ export function TaskEditPanel() {
                       <button
                         key={opt.label}
                         onClick={() => {
+                          dismissKind('date');
                           const d = new Date(today + 'T12:00:00');
                           d.setDate(d.getDate() + opt.days);
                           setDueDate(format(d, 'yyyy-MM-dd'));
@@ -605,7 +731,7 @@ export function TaskEditPanel() {
                       </button>
                     ))}
                     {dueDate && (
-                      <button onClick={() => { setDueDate(''); setShowDuePicker(false); }}
+                      <button onClick={() => { dismissKind('date'); setDueDate(''); setShowDuePicker(false); }}
                         className="ml-auto text-[10px] font-mono text-muted-foreground/40 hover:text-destructive/60">
                         Clear
                       </button>
@@ -616,9 +742,8 @@ export function TaskEditPanel() {
 
               {/* Category / Tag */}
               <Popover open={showCatPicker} onOpenChange={setShowCatPicker}>
-                {settingAnchor && <PopoverAnchor virtualRef={{ current: settingAnchor }} />}
                 <PopoverTrigger asChild>
-                  <button onClick={event => setSettingAnchor(event.currentTarget)} data-setting="tag" aria-label="Tag" title="Tag" className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
+                  <button data-setting="tag" aria-label="Tag" title="Tag" className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
                     taskCategory
                       ? 'text-foreground/70 bg-muted/40 hover:bg-muted/60'
                       : 'text-muted-foreground/40 bg-muted/30 hover:bg-muted/50'
@@ -628,14 +753,14 @@ export function TaskEditPanel() {
                       const TagI = getIconByName(cats.find(c => c.value === taskCategory)?.icon);
                       return TagI ? <TagI size={10} strokeWidth={1.5} /> : <Tag size={10} strokeWidth={1.5} />;
                     })()}
-                    <span>{taskCategory ? (useLibraryStore.getState().categories.find(c => c.value === taskCategory)?.label || taskCategory) : 'Tag'}</span>
+                    <span title={tagPath || undefined}>{taskCategory ? tagLabel : 'Tag'}</span>
                   </button>
                 </PopoverTrigger>
                 <PopoverContent className="task-editor-popover w-44 p-1 z-[10000]" side="bottom" collisionPadding={16} align="start"
-                  onCloseAutoFocus={event => {event.preventDefault();settingAnchor?.focus({preventScroll:true});}} onClick={(e) => e.stopPropagation()}>
+                  onClick={(e) => e.stopPropagation()}>
                   <TagPickerMenu
                     value={taskCategory}
-                    onChange={(v) => setTaskCategory(v)}
+                    onChange={(v) => { dismissKind('tag'); setTaskCategory(v); }}
                     onClose={() => setShowCatPicker(false)}
                   />
                 </PopoverContent>
@@ -643,9 +768,8 @@ export function TaskEditPanel() {
 
               {/* Icon */}
               <Popover open={showIconPicker} onOpenChange={setShowIconPicker}>
-                {settingAnchor && <PopoverAnchor virtualRef={{ current: settingAnchor }} />}
                 <PopoverTrigger asChild>
-                  <button onClick={event => setSettingAnchor(event.currentTarget)} data-setting="icon" aria-label="Task icon" title="Task icon" className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
+                  <button data-setting="icon" aria-label="Task icon" title="Task icon" className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
                     taskIcon
                       ? 'text-foreground/80 bg-muted/40 hover:bg-muted/60'
                       : 'text-muted-foreground/40 bg-muted/30 hover:bg-muted/50'
@@ -662,22 +786,16 @@ export function TaskEditPanel() {
                   </button>
                 </PopoverTrigger>
                 <PopoverContent className="task-editor-popover p-0 z-[10000]" side="bottom" collisionPadding={16} align="start"
-                  onCloseAutoFocus={event => {event.preventDefault();settingAnchor?.focus({preventScroll:true});}} onClick={(e) => e.stopPropagation()}>
-                  <IconPicker
-                    value={taskIcon}
-                    suggestFor={`${title} ${taskCategory}`}
-                    clearLabel={resolveCategoryIcon(taskCategory, useLibraryStore.getState().categories) ? 'Inherit from tag' : 'No icon'}
-                    onChange={(name) => setTaskIcon(name)}
-                    onClose={() => setShowIconPicker(false)}
-                  />
+                  onClick={(e) => e.stopPropagation()}>
+                  {renderIconPicker(() => setShowIconPicker(false))}
                 </PopoverContent>
               </Popover>
 
-              {/* Priority dropdown chip */}
+              {/* Priority dropdown chip (legacy mobility mode only) */}
+              {!checkInsRollout && (
               <Popover open={showPriorityPicker} onOpenChange={setShowPriorityPicker}>
-                {settingAnchor && <PopoverAnchor virtualRef={{ current: settingAnchor }} />}
                 <PopoverTrigger asChild>
-                  <button onClick={event => setSettingAnchor(event.currentTarget)} data-setting="priority" aria-label="Priority" title="Priority"
+                  <button data-setting="priority" aria-label="Priority" title="Priority"
                     className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors border bg-muted/40 hover:bg-muted/60"
                   >
                     <Flag size={15}/><span>{PRIORITY_LABELS[priority]}</span>
@@ -685,32 +803,28 @@ export function TaskEditPanel() {
                   </button>
                 </PopoverTrigger>
                 <PopoverContent className="task-editor-popover w-32 p-1 z-[10000]" side="bottom" collisionPadding={16} align="start"
-                  onCloseAutoFocus={event => {event.preventDefault();settingAnchor?.focus({preventScroll:true});}} onClick={(e) => e.stopPropagation()}>
-                  {([0, 1, 2, 3] as Priority[]).map((p) => {
-                    const mobilityMode = useTimezoneStore.getState().mobilityMode;
-                    const isElite = mobilityMode === 'elite';
-                    const isDisabled = isElite && p < priority;
-                    return (
-                    <button
-                      key={p}
-                      onClick={() => {if (!isDisabled) {setPriority(p);setShowPriorityPicker(false);}}}
-                      disabled={isDisabled}
-                      className={`w-full text-left px-3 py-2 text-[11px] font-mono rounded-sm transition-colors ${
-                        isDisabled
-                          ? 'cursor-not-allowed opacity-30'
-                          : priority === p
-                            ? 'bg-muted/50'
-                            : 'hover:bg-muted/30'
-                      }`}
-                    >
-                      <span aria-hidden="true" className="inline-block w-2 h-2 mr-2 border border-border/50" style={{backgroundColor: `hsl(${getPriorityColor(p)})`}} />
-                      {PRIORITY_LABELS[p]}
-                      {isDisabled && <span className="text-[8px] ml-1 opacity-50">▼</span>}
-                    </button>
-                    );
-                  })}
+                  onClick={(e) => e.stopPropagation()}>
+                  {renderPriorityOptions(() => setShowPriorityPicker(false))}
                 </PopoverContent>
               </Popover>
+              )}
+
+              {/* Per-task check-in mute (Check-ins rollout only) */}
+              {checkInsRollout && task && task.type === 'one-time' && !task.groupId && !task.isRoutine && (
+                <button
+                  type="button"
+                  data-setting="skip-check-ins"
+                  aria-pressed={checkInsMuted}
+                  onClick={() => useCheckInsStore.getState().setMuted(logicalTaskId, !checkInsMuted)}
+                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
+                    checkInsMuted
+                      ? 'text-foreground/80 bg-muted/50 hover:bg-muted/70'
+                      : 'text-muted-foreground/45 bg-muted/30 hover:bg-muted/50'
+                  }`}
+                >
+                  <span>{checkInsMuted ? 'Check-ins skipped' : 'Skip check-ins for this task'}</span>
+                </button>
+              )}
 
               {/* Repeat */}
               <button data-setting="repeat" aria-label="Repeat" title="Repeat"
@@ -810,7 +924,7 @@ export function TaskEditPanel() {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.15 }}
-          className="task-editor-overlay fixed inset-0 z-[9999] flex items-center justify-center bg-background/60 backdrop-blur-[2px]"
+          className="task-editor-overlay paper-sheet-overlay fixed inset-0 z-[9999] flex items-center justify-center"
           style={viewport?{height:viewport.height,top:viewport.top,bottom:'auto'}:undefined}
           onClick={(e) => {
             if (e.target === e.currentTarget) handleClose();
@@ -821,7 +935,7 @@ export function TaskEditPanel() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 24 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="task-editor-card bg-card border border-border/50 rounded-lg shadow-lg"
+            className="task-editor-card paper-sheet"
             ref={dialogRef} tabIndex={-1}
             role="dialog" aria-modal="true" aria-label={showSettings?'Task settings':'Edit task'} data-settings={showSettings}
             style={{maxHeight:viewport?Math.max(0,Math.min(viewport.height-24,isMobile?(window.innerHeight>600?window.innerHeight*.68:viewport.height-24):window.innerHeight*.84)):undefined}}
@@ -829,8 +943,9 @@ export function TaskEditPanel() {
           >
             <div className="task-editor-header">
               <div className="task-editor-header-left">
-                <button aria-label={showSettings?'Back to task':'Open task settings'} className="task-editor-menu" onClick={()=>{setShowSettings(!showSettings);setEditingDetails(false);setShowRecurrence(false);}}>{showSettings?<ArrowLeft/>:<Menu/>}</button>
-                {showSettings?<span>Back to task</span>:<div className="task-editor-attributes" aria-label="Applied task attributes">{attributes.map((item,i)=><span key={item.key}>{i>0&&<span className="task-editor-divider" aria-hidden="true">|</span>}{item}</span>)}</div>}
+                {showSettings
+                  ? <><button aria-label="Back to task" className="task-editor-menu" onClick={()=>{setShowSettings(false);setEditingDetails(false);setShowRecurrence(false);}}><ArrowLeft/></button><span>Back to task</span></>
+                  : <span className="paper-sheet-destination">{scheduleLabel}</span>}
               </div>
               <div className="flex items-center gap-2">
                 <AnimatePresence mode="wait">
@@ -870,7 +985,7 @@ export function TaskEditPanel() {
                     className="task-editor-reminders relative bg-card border border-border rounded-lg shadow-lg w-[300px]"
                   >
                     <div className="flex items-center justify-between px-4 py-3 border-b border-border/50">
-                      <h3 className="text-[12px] font-display font-bold text-foreground tracking-tight">REMINDERS</h3>
+                      <h3 className="text-[12px] font-display font-bold text-foreground tracking-tight">Reminders</h3>
                       <button aria-label="Close reminders" onClick={() => setShowReminderModal(false)} className="text-muted-foreground hover:text-foreground transition-colors">
                         <X size={14} strokeWidth={1.5} />
                       </button>
@@ -926,19 +1041,79 @@ export function TaskEditPanel() {
                     const val = e.target.value;
                     setTitle(val);
                   }}
-                  placeholder="Task name…"
-                  className="w-full bg-transparent font-display font-bold text-foreground text-lg leading-tight focus:outline-none placeholder:text-muted-foreground/20 mb-1"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && parsed.spans.length > 0) {
+                      e.preventDefault();
+                      const live = reparse(title);
+                      if (live.title.trim()) setTitle(live.title);
+                      if (live.dueDate) setDueDate(live.dueDate);
+                      if (live.category) setTaskCategory(live.category);
+                      if (task && live.duration !== undefined) updateTask(task.id, { duration: live.duration });
+                      if (task && live.time && !task.inWaitingRoom) updateTask(task.id, { time: live.time });
+                      dismissKind('duration');
+                      dismissKind('time');
+                    }
+                  }}
+                  placeholder="Task name"
+                  className="w-full bg-transparent text-foreground leading-tight focus:outline-none placeholder:text-muted-foreground/40 mb-1"
                 />
+                {parsed.spans.length > 0 && (
+                  <div className="paper-meta-row !mb-2 items-center">
+                    <NaturalMetaChips spans={parsed.spans} onDismiss={dismissSpan} />
+                  </div>
+                )}
                 <TagAutocomplete
                   placement="inline"
                   inputValue={title}
                   inputRef={titleInputRef as React.RefObject<HTMLInputElement>}
                   onSelectTag={(cat, cleaned) => {
+                    dismissKind('tag');
                     setTitle(cleaned);
                     setTaskCategory(cat.value);
                   }}
                 />
               </div>
+
+              {/* ─── Metadata: due and tag always, set attributes after; everything else behind ••• ─── */}
+              <div className="paper-meta-row task-editor-attributes" aria-label="Applied task attributes" hidden={showSettings}>
+                {task.duration ? <button type="button" className="paper-meta" data-state-tone="set" data-active={panel === 'duration'} aria-expanded={panel === 'duration'} aria-label="Duration" onClick={() => togglePanel('duration')}><Clock strokeWidth={1.5}/>{formatMinutes(task.duration)}</button> : null}
+                {attributes}
+                <button className="paper-meta paper-meta-icon" data-active={panel === 'attachment'} aria-expanded={panel === 'attachment'}
+                  aria-label={attachments.length ? `Attachments (${attachments.length})` : 'Attachments'} title="Attachments"
+                  onClick={() => togglePanel('attachment')}>
+                  {isUploading ? <Upload strokeWidth={1.5} className="animate-pulse"/> : <Paperclip strokeWidth={1.5}/>}
+                  {attachments.length > 0 && attachments.length}
+                </button>
+                <button aria-label="Open task settings" title="More options" className="paper-meta paper-meta-more"
+                  onClick={()=>{closePanel();setShowSettings(true);setEditingDetails(false);setShowRecurrence(false);}}>
+                  <MoreHorizontal strokeWidth={1.5}/>
+                </button>
+              </div>
+
+              <AnimatePresence mode="wait" initial={false}>
+                {panel && !showSettings && (
+                  panel === 'tag' ? <SheetSwap id="tag"><TagPanel value={taskCategory} onChange={(v) => { dismissKind('tag'); setTaskCategory(v); }} onDone={closePanel} /></SheetSwap>
+                  : panel === 'due' ? <SheetSwap id="due"><DuePanel value={dueDate} onChange={(d) => { dismissKind('date'); setDueDate(d); }} onDone={closePanel} /></SheetSwap>
+                  : panel === 'duration' ? <SheetSwap id="duration"><DurationPanel value={task.duration ?? 30} onChange={(minutes) => { dismissKind('duration'); updateTask(task.id, { duration: minutes }); }} onDone={closePanel} /></SheetSwap>
+                  : <SheetSwap id="attachment">
+                      <PanelList onDone={closePanel}>
+                        {attachments.map((att, i) => (
+                          <div key={i} className="paper-panel-cell">
+                            <button type="button" className="paper-panel-option" onClick={() => setLightboxIndex(i)}>
+                              <FileText strokeWidth={1.5}/>{att.name}
+                            </button>
+                            <button type="button" className="paper-panel-drill" aria-label={`Remove ${att.name}`} onClick={() => removeAttachment(i)}><X strokeWidth={1.5}/></button>
+                          </div>
+                        ))}
+                        <button type="button" className="paper-panel-option" disabled={isUploading} onClick={() => fileInputRef.current?.click()}>
+                          <Paperclip strokeWidth={1.5}/>{isUploading ? 'Uploading…' : attachments.length ? 'Add another file' : 'Choose a file'}
+                        </button>
+                      </PanelList>
+                    </SheetSwap>
+                )}
+              </AnimatePresence>
+
+              <div className="task-editor-body" hidden={!!panel && !showSettings}>
 
               {/* ─── Subtitle / Description (always fully visible) ─── */}
               <div ref={detailsRef} className="task-editor-details-group" onFocusCapture={()=>setEditingDetails(true)}>
@@ -948,7 +1123,7 @@ export function TaskEditPanel() {
                 onChange={(val) => {
                   setDescription(val);
                 }}
-                placeholder="Description"
+                placeholder="Add details"
               />
                 </div>
                 {settingControls}
@@ -1120,7 +1295,7 @@ export function TaskEditPanel() {
                       {recurrenceType !== 'none' && (
                         <div className="pt-2 space-y-2">
                           <div className="flex items-center justify-between">
-                            <span className="text-[9px] font-mono tracking-wider text-muted-foreground/50">ROUTINE</span>
+                            <span className="text-[9px] font-mono tracking-wider text-muted-foreground/50">Routine</span>
                             <button
                               onClick={() => setIsRoutine(!isRoutine)}
                               className={`relative w-7 h-4 rounded-full transition-colors ${isRoutine ? 'bg-primary/30' : 'bg-muted'}`}
@@ -1132,7 +1307,7 @@ export function TaskEditPanel() {
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-1.5">
                                 <Link size={10} className="text-primary/50" />
-                                <span className="text-[9px] font-mono tracking-wider text-muted-foreground/50">LINKED</span>
+                                <span className="text-[9px] font-mono tracking-wider text-muted-foreground/50">Linked</span>
                               </div>
                               <button
                                 onClick={() => {
@@ -1162,7 +1337,7 @@ export function TaskEditPanel() {
                           {!isLinked && task?.recurrenceParentId && (
                             <div className="flex items-center gap-1.5">
                               <Unlink size={10} className="text-muted-foreground/30" />
-                              <span className="text-[9px] font-mono tracking-wider text-muted-foreground/35">UNLINKED</span>
+                              <span className="text-[9px] font-mono tracking-wider text-muted-foreground/35">Unlinked</span>
                             </div>
                           )}
                         </div>
@@ -1174,7 +1349,7 @@ export function TaskEditPanel() {
 
               {/* ─── Subtasks ─── */}
               <div className="task-editor-subtasks mb-4" hidden={showSettings}>
-                <SubtaskList ref={subtaskListRef} subtasks={subtasks} onChange={setSubtasks} />
+                <SubtaskList ref={subtaskListRef} subtasks={subtasks} onChange={setSubtasks} inputPlaceholder="Add subtask" />
               </div>
 
               {/* ─── Attachments ─── */}
@@ -1227,11 +1402,16 @@ export function TaskEditPanel() {
                 className="hidden"
                 onChange={handleFileUpload}
               />
+              </div>
 
-              {/* Move info */}
-              {task.moveCount > 0 && (
+              {task.inWaitingRoom && (task.waitingRoomCount ?? 0) > 1 && (
+                <p className="paper-limbo-date mb-3">Returned to Limbo {task.waitingRoomCount} times</p>
+              )}
+
+              {/* Move info (legacy mobility flow only) */}
+              {!checkInsRollout && task.moveCount > 0 && (
                 <div className="text-[8px] font-mono text-muted-foreground/35 tracking-widest mb-3">
-                  MOVED {task.moveCount}× · ORIGINALLY {PRIORITY_LABELS[task.originalPriority].toUpperCase()}
+                  Moved {task.moveCount}× · originally {PRIORITY_LABELS[task.originalPriority].toLowerCase()}
                 </div>
               )}
 
@@ -1249,40 +1429,45 @@ export function TaskEditPanel() {
                       handleSave();
                       updateTask(task.id, { inWaitingRoom: true, time: undefined });
                       setEditingTask(null);
+                      if (!task.title.trim()) void finishTaskCapture(task.id);
                     }}
                     className="flex items-center gap-1.5 px-3 py-2 rounded-sm text-[9px] font-mono tracking-wider text-muted-foreground/50 hover:text-foreground hover:bg-muted/30 transition-colors"
                     title="Move to Limbo">
                     <PauseCircle size={12} strokeWidth={1.5} />
-                    <span>LIMBO</span>
+                    <span>Limbo</span>
                   </button>
                   <button type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       e.preventDefault();
                       if (!task) return;
-                      const draft = getUpdates(subtaskListRef.current?.flushPendingInput());
-                      const taskTitle = draft.title;
-                      const libNavBtn = document.querySelector('[data-library-nav-btn]') as HTMLElement | null;
-                      import('@/components/LibraryDueDatePrompt').then(({ useLibraryDuePrompt }) => {
-                        useLibraryDuePrompt.getState().request({
-                          title: draft.title,
-                          duration: task.duration || 30,
-                          category: draft.category,
-                          note: draft.description,
-                          dueDate: draft.dueDate ?? null,
-                          anchor: libNavBtn,
-                          side: 'bottom',
-                          align: 'end',
-                        });
-                      });
-                      deleteTask(task.id);
+                      // Save the draft (including pending checklist text) even if
+                      // the user dismisses the subsequent date picker.
+                      handleSave();
+                      const saved = useTaskStore.getState().tasks.find(t => t.id === task.id);
+                      if (!saved) return;
                       setEditingTask(null);
-                      toast.success(`"${taskTitle}" sent to library`);
+                      useLibraryDuePrompt.getState().request({
+                        ...libraryFieldsFromTask(saved),
+                        sourceTaskId: saved.id,
+                        anchor: document.querySelector<HTMLElement>('[data-library-nav-btn]'),
+                        side: 'bottom',
+                        align: 'end',
+                        onCommit: (id) => {
+                          if (!task.title.trim()) {
+                            const item = useLibraryStore.getState().items.find(i => i.id === id);
+                            if (item?.title === saved.title && item.note === (saved.description ?? '')) {
+                              void finishLibraryCapture(id);
+                            }
+                          }
+                          toast.success(`"${saved.title}" sent to library`);
+                        },
+                      });
                     }}
                     className="flex items-center gap-1.5 px-3 py-2 rounded-sm text-[9px] font-mono tracking-wider text-muted-foreground/50 hover:text-foreground hover:bg-muted/30 transition-colors"
                     aria-label="Send to Library" title="Send to Library">
                     <Archive size={12} strokeWidth={1.5} />
-                    <span>LIBRARY</span>
+                    <span>Library</span>
                   </button>
                   {/* Convert to Group — allowed for normal scheduled tasks not already in a Group.
                       Recurring tasks are disallowed unless explicitly unlinked from their series. */}
@@ -1298,7 +1483,7 @@ export function TaskEditPanel() {
                       className="flex items-center gap-1.5 px-3 py-2 rounded-sm text-[9px] font-mono tracking-wider text-muted-foreground/50 hover:text-foreground hover:bg-muted/30 transition-colors"
                       title="Convert this task into a Group container">
                       <Layers size={12} strokeWidth={1.5} />
-                      <span>GROUP</span>
+                      <span>Group</span>
                     </button>
                   )}
                   <div className="flex-1" />

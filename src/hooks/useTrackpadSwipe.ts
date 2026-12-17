@@ -14,6 +14,7 @@ interface UseTrackpadSwipeOptions {
   containerRef?: React.RefObject<HTMLElement | null>;
   onSwipePositive?: () => void; // right or down
   onSwipeNegative?: () => void; // left or up
+  canTrigger?: (dir: 'positive' | 'negative', e: WheelEvent) => boolean;
   enabled?: boolean;
 }
 
@@ -24,6 +25,7 @@ export function useTrackpadSwipe({
   containerRef,
   onSwipePositive,
   onSwipeNegative,
+  canTrigger,
   enabled = true,
 }: UseTrackpadSwipeOptions) {
   const accumulatedRef = useRef(0);
@@ -57,6 +59,7 @@ export function useTrackpadSwipe({
 
     if (accumulatedRef.current > threshold) {
       accumulatedRef.current = 0;
+      if (canTrigger && !canTrigger('negative', e)) return;
       lastTriggerRef.current = now;
       if (direction === 'horizontal') {
         onSwipeNegative?.(); // scrolled right = swipe left = next
@@ -65,6 +68,7 @@ export function useTrackpadSwipe({
       }
     } else if (accumulatedRef.current < -threshold) {
       accumulatedRef.current = 0;
+      if (canTrigger && !canTrigger('positive', e)) return;
       lastTriggerRef.current = now;
       if (direction === 'horizontal') {
         onSwipePositive?.(); // scrolled left = swipe right = prev
@@ -72,7 +76,7 @@ export function useTrackpadSwipe({
         onSwipePositive?.(); // scrolled up = swipe down = prev
       }
     }
-  }, [direction, threshold, cooldown, onSwipePositive, onSwipeNegative, enabled]);
+  }, [direction, threshold, cooldown, onSwipePositive, onSwipeNegative, canTrigger, enabled]);
 
   useEffect(() => {
     const el = containerRef?.current ?? document.documentElement;

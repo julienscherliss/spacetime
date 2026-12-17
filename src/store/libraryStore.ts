@@ -1,6 +1,8 @@
 import { create } from 'zustand';
+import type { Task } from '@/store/taskStore';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { accountCacheStorage } from '@/lib/ownedDeviceCache';
+import { getLocalDayDiff } from '@/lib/dateOnly';
 
 export type LibraryCategory = string;
 
@@ -18,6 +20,8 @@ export interface LibrarySubtask {
   id: string;
   title: string;
   completed: boolean;
+  /** Scheduled first-step task id while this checklist step is currently on the timeline. */
+  scheduledTaskId?: string;
 }
 
 export interface LibraryAttachment {
@@ -36,6 +40,8 @@ export interface LibraryTask {
   isUrgent: boolean;
   isImportant: boolean;
   dueDate: string | null;
+  /** Stable logical work identity preserved across Library <-> Schedule transfers. */
+  logicalTaskId?: string;
   subtasks: LibrarySubtask[];
   attachments?: LibraryAttachment[];
   /** Optional Lucide icon name from src/lib/iconLibrary.ts. Overrides the
@@ -48,21 +54,70 @@ export interface LibraryTask {
   urgency?: TaskUrgency;
 }
 
-type LibraryScheduleSource =
-  | string
-  | {
-      title: string;
-      duration?: number;
-      category?: LibraryCategory;
-      note?: string;
-      isUrgent?: boolean;
-      isImportant?: boolean;
-      dueDate?: string | null;
-      subtasks?: LibrarySubtask[];
-    };
+export type LibraryDraft = Pick<LibraryTask, 'title'> & Partial<Pick<LibraryTask,
+  'category' | 'note' | 'isUrgent' | 'isImportant' | 'dueDate' | 'logicalTaskId' | 'subtasks' | 'attachments' | 'icon'
+>> & { duration?: number };
+
+export function libraryFieldsFromTask(task: Task): LibraryDraft {
+  return {
+    title: task.title,
+    duration: task.duration ?? 30,
+    category: task.category,
+    note: task.description,
+    dueDate: task.dueDate ?? null,
+    logicalTaskId: task.logicalTaskId || task.id,
+    subtasks: task.subtasks,
+    attachments: task.attachments,
+    icon: task.icon,
+  };
+}
+
+export function taskFieldsFromLibrary(item: LibraryTask) {
+  return {
+    title: item.title,
+    description: item.note || undefined,
+    category: item.category || undefined,
+    dueDate: item.dueDate ?? undefined,
+    logicalTaskId: item.logicalTaskId || item.id,
+    subtasks: item.subtasks,
+    attachments: item.attachments,
+    icon: item.icon,
+  };
+}
 
 type SortMode = 'recent' | 'alpha' | 'category' | 'due';
 type FilterCategory = string | 'all';
+export type LibraryDueHorizon = 'all' | '10d' | '30d';
+
+const DUE_HORIZON_DAYS: Record<Exclude<LibraryDueHorizon, 'all'>, number> = {
+  '10d': 10,
+  '30d': 30,
+};
+
+export function normalizeLibraryDueHorizon(
+  dueHorizon: unknown,
+  legacyHideFutureTasks?: unknown,
+): LibraryDueHorizon {
+  if (dueHorizon === 'all' || dueHorizon === '10d' || dueHorizon === '30d') {
+    return dueHorizon;
+  }
+  return legacyHideFutureTasks === true ? '10d' : 'all';
+}
+
+export function nextLibraryDueHorizon(current: LibraryDueHorizon): LibraryDueHorizon {
+  if (current === 'all') return '10d';
+  if (current === '10d') return '30d';
+  return 'all';
+}
+
+export function isWithinLibraryDueHorizon(
+  dueDate: string | null | undefined,
+  horizon: LibraryDueHorizon,
+  baseDate: Date,
+): boolean {
+  if (horizon === 'all' || !dueDate) return true;
+  return getLocalDayDiff(dueDate, baseDate) <= DUE_HORIZON_DAYS[horizon];
+}
 
 interface FilterState {
   category: FilterCategory;
@@ -76,7 +131,7 @@ interface LibraryState {
   panelOpen: boolean;
   sidebarMode: boolean;
   showDetails: boolean;
-  hideFutureTasks: boolean;
+  dueHorizon: LibraryDueHorizon;
   reopenAfterCarryDrop: boolean;
   sortMode: SortMode;
   filters: FilterState;
@@ -93,19 +148,19 @@ interface LibraryState {
   setPanelOpen: (open: boolean) => void;
   setSidebarMode: (mode: boolean) => void;
   setShowDetails: (show: boolean) => void;
-  setHideFutureTasks: (hide: boolean) => void;
+  setDueHorizon: (horizon: LibraryDueHorizon) => void;
   setReopenAfterCarryDrop: (v: boolean) => void;
   setSortMode: (mode: SortMode) => void;
   setFilterCategory: (cat: FilterCategory) => void;
   setFilter: (patch: Partial<FilterState>) => void;
   addItem: (title: string, category?: LibraryCategory, dueDate?: string | null) => string;
-  updateItem: (id: string, updates: Partial<Pick<LibraryTask, 'title' | 'note' | 'category' | 'defaultDuration' | 'isUrgent' | 'isImportant' | 'dueDate' | 'subtasks' | 'attachments' | 'icon'>>) => void;
+  updateItem: (id: string, updates: Partial<Pick<LibraryTask, 'title' | 'note' | 'category' | 'defaultDuration' | 'isUrgent' | 'isImportant' | 'dueDate' | 'logicalTaskId' | 'subtasks' | 'attachments' | 'icon'>>) => void;
   deleteItem: (id: string) => void;
   completeItem: (id: string) => void;
   uncompleteItem: (id: string) => void;
   setItemCompletedAt: (id: string, iso: string) => void;
   removeItem: (id: string) => void;
-  addFromSchedule: (source: LibraryScheduleSource, duration?: number) => void;
+  addFromSchedule: (source: LibraryDraft | string, duration?: number) => string;
   getFilteredItems: () => LibraryTask[];
   addCategory: (name: string, customValue?: string) => void;
   removeCategory: (value: string) => void;
@@ -120,6 +175,11 @@ interface LibraryState {
 }
 
 const generateId = () => crypto.randomUUID();
+
+/** The Library's Work filter: every tag in the virtual Work folder, subtags included. */
+export const WORK_FILTER = '__work';
+let workTagSource: (() => Set<string>) | null = null;
+export function setWorkTagSource(source: () => Set<string>) { workTagSource = source; }
 
 const normalizeCategoryValue = (value: string) => value.trim().toLowerCase().replace(/\s+/g, '-');
 
@@ -164,7 +224,7 @@ export const useLibraryStore = create<LibraryState>()(
       panelOpen: false,
       sidebarMode: false,
       showDetails: false,
-      hideFutureTasks: false,
+      dueHorizon: 'all',
       reopenAfterCarryDrop: false,
       sortMode: 'due',
       filterCategory: 'all',
@@ -177,7 +237,7 @@ export const useLibraryStore = create<LibraryState>()(
       setPanelOpen: (open) => set({ panelOpen: open }),
       setSidebarMode: (mode) => set({ sidebarMode: mode }),
       setShowDetails: (show) => set({ showDetails: show }),
-      setHideFutureTasks: (hide) => set({ hideFutureTasks: hide }),
+      setDueHorizon: (dueHorizon) => set({ dueHorizon }),
       setReopenAfterCarryDrop: (v) => set({ reopenAfterCarryDrop: v }),
       setSortMode: (mode) => set({ sortMode: mode }),
       editingItemId: null,
@@ -274,63 +334,28 @@ export const useLibraryStore = create<LibraryState>()(
         })),
 
       addFromSchedule: (source, duration = 30) => {
-        const payload = typeof source === 'string'
-          ? {
-              title: source,
-              duration,
-              category: '',
-              note: '',
-              isUrgent: false,
-              isImportant: false,
-              dueDate: null,
-              subtasks: [],
-            }
-          : {
-              title: source.title,
-              duration: source.duration ?? duration,
-              category: normalizeCategoryValue(source.category || ''),
-              note: source.note || '',
-              isUrgent: source.isUrgent ?? false,
-              isImportant: source.isImportant ?? false,
-              dueDate: source.dueDate ?? null,
-              subtasks: source.subtasks ?? [],
-            };
-
-        set((s) => ({
-          items: [
-            {
-              id: generateId(),
-              title: payload.title,
-              note: payload.note,
-              category: payload.category,
-              defaultDuration: payload.duration,
-              createdAt: new Date().toISOString(),
-              isUrgent: payload.isUrgent,
-              isImportant: payload.isImportant,
-              dueDate: payload.dueDate,
-              subtasks: payload.subtasks,
-            },
-            ...s.items,
-          ],
-          categories: mergeCategories(
-            [
-              {
-                id: 'new',
-                title: payload.title,
-                note: payload.note,
-                category: payload.category,
-                defaultDuration: payload.duration,
-                createdAt: new Date().toISOString(),
-                isUrgent: payload.isUrgent,
-                isImportant: payload.isImportant,
-                dueDate: payload.dueDate,
-                subtasks: payload.subtasks,
-              },
-              ...s.items,
-            ],
-            s.categories
-          ),
-        }));
+        const draft = typeof source === 'string' ? { title: source } : source;
+        // Whitelist persisted fields so prompt anchors and callbacks stay out of storage.
+        const item: LibraryTask = {
+          id: generateId(),
+          title: draft.title,
+          note: draft.note ?? '',
+          category: normalizeCategoryValue(draft.category || ''),
+          defaultDuration: draft.duration ?? duration,
+          createdAt: new Date().toISOString(),
+          isUrgent: draft.isUrgent ?? false,
+          isImportant: draft.isImportant ?? false,
+          dueDate: draft.dueDate ?? null,
+          logicalTaskId: draft.logicalTaskId,
+          subtasks: draft.subtasks ?? [],
+          attachments: draft.attachments,
+          icon: draft.icon,
+        };
+        set((s) => {
+          const items = [item, ...s.items];
+          return { items, categories: mergeCategories(items, s.categories) };
+        });
+        return item.id;
       },
 
       getFilteredItems: () => {
@@ -340,6 +365,9 @@ export const useLibraryStore = create<LibraryState>()(
         // Category filter
         if (filters.category === 'none') {
           filtered = filtered.filter((i) => !i.category);
+        } else if (filters.category === WORK_FILTER) {
+          const work = workTagSource?.() ?? new Set<string>();
+          filtered = filtered.filter((i) => !!i.category && work.has(i.category));
         } else if (filters.category !== 'all') {
           // Include subtags: if filtering by "work", also show "work/design"
           filtered = filtered.filter((i) => 
@@ -645,10 +673,12 @@ export const useLibraryStore = create<LibraryState>()(
     {
       name: 'do-library-store', storage: createJSONStorage(() => accountCacheStorage),
       partialize: (state) => ({ items: state.items, categories: state.categories,
-        sidebarMode: state.sidebarMode, showDetails: state.showDetails, hideFutureTasks: state.hideFutureTasks, sortMode: state.sortMode, filters: state.filters,
+        sidebarMode: state.sidebarMode, showDetails: state.showDetails, dueHorizon: state.dueHorizon, sortMode: state.sortMode, filters: state.filters,
         filterCategory: state.filterCategory }),
       merge: (persisted: any, current: any) => {
-        const merged = { ...current, ...persisted, hideFutureTasks: persisted?.hideFutureTasks === true, panelOpen: false, editingItemId: null, reopenAfterCarryDrop: false };
+        const dueHorizon = normalizeLibraryDueHorizon(persisted?.dueHorizon, persisted?.hideFutureTasks);
+        const merged = { ...current, ...persisted, dueHorizon, panelOpen: false, editingItemId: null, reopenAfterCarryDrop: false };
+        delete merged.hideFutureTasks;
         // Ensure new fields exist on old items
         if (merged.items) {
           merged.items = merged.items.map((i: any) => ({

@@ -9,16 +9,17 @@ const emptyDraft = () => ({ note: '', duration: 30, isUrgent: false, isImportant
 export function useInlineLibraryDraft() {
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState(emptyDraft);
+  const [durationTouched, setDurationTouched] = useState(false);
   const subtaskRef = useRef<SubtaskListHandle>(null);
   const regionId = useId();
   const fields = () => ({ ...draft, subtasks: subtaskRef.current?.flushPendingInput() ?? draft.subtasks });
   return {
-    expanded, draft, setDraft, subtaskRef, regionId, fields,
+    expanded, draft, setDraft, durationTouched, setDurationTouched, subtaskRef, regionId, fields,
     toggle: () => {
       if (expanded) setDraft(fields());
       setExpanded(!expanded);
     },
-    reset: () => { setDraft(emptyDraft()); setExpanded(false); },
+    reset: () => { setDraft(emptyDraft()); setDurationTouched(false); setExpanded(false); },
   };
 }
 
@@ -35,11 +36,16 @@ export function LibraryExpandButton({ details }: { details: DraftController }) {
   </button>;
 }
 
-export function InlineLibraryDetails({ details, canAdd, onAdd }: {
-  details: DraftController; canAdd: boolean; onAdd: () => void;
+export function InlineLibraryDetails({ details, canAdd, onAdd, detectedDuration }: {
+  details: DraftController; canAdd: boolean; onAdd: () => void; detectedDuration?: number;
 }) {
   if (!details.expanded) return null;
-  const { draft, setDraft } = details;
+  const { draft, setDraft, durationTouched, setDurationTouched } = details;
+  const durationOptions = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240];
+  const displayDuration = !durationTouched && detectedDuration ? detectedDuration : draft.duration;
+  const options = durationOptions.includes(displayDuration)
+    ? durationOptions
+    : [...durationOptions, displayDuration].sort((a, b) => a - b);
   return <div id={details.regionId} role="region" aria-label="New library item details"
     className="mt-2 space-y-3 max-h-[min(50dvh,24rem)] overflow-y-auto overscroll-contain pr-1">
     <textarea aria-label="Details" placeholder="Details…" rows={3} value={draft.note}
@@ -47,13 +53,13 @@ export function InlineLibraryDetails({ details, canAdd, onAdd }: {
       className="block w-full resize-y min-h-20 max-h-48 bg-transparent py-2 font-mono text-sm text-foreground placeholder:text-muted-foreground focus:outline-none rounded-sm" />
     <SubtaskList ref={details.subtaskRef} subtasks={draft.subtasks} inputPlaceholder="Add subtask…"
       onChange={subtasks => setDraft(previous => ({ ...previous, subtasks }))} />
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/30 pt-2 font-mono text-xs text-muted-foreground">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border/30 pt-2 text-[14px] text-muted-foreground">
       <label className="flex min-h-11 items-center gap-1.5">
         <Clock size={14} strokeWidth={1.5} />
-        <select aria-label="Duration" value={draft.duration}
-          onChange={event => setDraft(previous => ({ ...previous, duration: Number(event.target.value) }))}
+        <select aria-label="Duration" value={displayDuration}
+          onChange={event => { setDurationTouched(true); setDraft(previous => ({ ...previous, duration: Number(event.target.value) })); }}
           className="min-h-11 bg-transparent text-foreground focus-visible:outline-primary">
-          {[5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240].map(minutes => <option key={minutes} value={minutes}>{minutes}m</option>)}
+          {options.map(minutes => <option key={minutes} value={minutes}>{minutes}m</option>)}
         </select>
       </label>
       <button type="button" aria-pressed={draft.isUrgent} onClick={() => setDraft(previous => ({ ...previous, isUrgent: !previous.isUrgent }))}
@@ -61,7 +67,7 @@ export function InlineLibraryDetails({ details, canAdd, onAdd }: {
       <button type="button" aria-pressed={draft.isImportant} onClick={() => setDraft(previous => ({ ...previous, isImportant: !previous.isImportant }))}
         className={`flex min-h-11 items-center gap-1.5 ${draft.isImportant ? 'text-primary' : 'hover:text-foreground'}`}><AlertTriangle size={14} strokeWidth={1.5} />Important</button>
       <button type="button" disabled={!canAdd} onClick={onAdd}
-        className="ml-auto inline-flex min-h-11 items-center gap-1.5 px-2 text-primary hover:bg-primary/5 disabled:opacity-40 disabled:cursor-default rounded-sm"><Plus size={15} />Add</button>
+        className="paper-sheet-add ml-auto inline-flex min-h-11 items-center gap-1.5 px-2 text-primary hover:bg-primary/5 disabled:opacity-40 disabled:cursor-default rounded-sm"><Plus size={15} />Add</button>
     </div>
   </div>;
 }

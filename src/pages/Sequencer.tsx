@@ -2,6 +2,7 @@ import { useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { AppNav } from '@/components/AppNav';
 import { useTaskStore, type Task } from '@/store/taskStore';
 import { useLibraryStore } from '@/store/libraryStore';
+import { scheduleLibraryItem } from '@/lib/scheduleLibraryItem';
 import { resolveTaskIcon } from '@/lib/resolveTaskIcon';
 import { useCurrentTime, timeToMinutes, minutesToTime, snapTo15 } from '@/hooks/useCurrentTime';
 import {
@@ -161,6 +162,8 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
   const setEditingTask = useTaskStore((s) => s.setEditingTask);
   const addTask = useTaskStore((s) => s.addTask);
   const updateTask = useTaskStore((s) => s.updateTask);
+  const moveTask = useTaskStore((s) => s.moveTask);
+  const reorderTask = useTaskStore((s) => s.reorderTask);
   const resizeTask = useTaskStore((s) => s.resizeTask);
   const routinesEnabled = useTaskStore((s) => s.routinesEnabled);
   const categories = useLibraryStore((s) => s.categories);
@@ -215,6 +218,7 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
       if (!t.time) continue;
       const start = timeToMinutes(t.time);
       const dur = t.duration ?? 30;
+      if (dur <= 0) continue;
       const end = start + dur;
       const fromSlot = Math.floor((start - dayStartMin) / SLOT_MIN);
       const toSlot = Math.ceil((end - dayStartMin) / SLOT_MIN) - 1;
@@ -677,7 +681,12 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
             });
           }
         } else {
-          updateTask(g.taskId, { time: newTime, date: dateStr });
+          const orig = useTaskStore.getState().tasks.find((t) => t.id === g.taskId);
+          if (orig && orig.date !== dateStr) {
+            moveTask(g.taskId, dateStr, newTime, undefined, { source: 'sequencer-drag' });
+          } else {
+            reorderTask(g.taskId, newTime);
+          }
         }
       }
       endGesture();
@@ -691,7 +700,7 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
       endGesture();
       return;
     }
-  }, [tasks, dateStr, routinesEnabled, addTask, updateTask, resizeTask, setEditingTask, endGesture, handleTaskDoubleComplete]);
+  }, [tasks, dateStr, routinesEnabled, addTask, moveTask, reorderTask, resizeTask, setEditingTask, endGesture, handleTaskDoubleComplete]);
 
   // Attach window listeners while a gesture is active.
   useEffect(() => {
@@ -747,33 +756,22 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
       const dropped = useCarryStore.getState().drop();
       if (!dropped) return;
       if (dropped.fromLibrary && dropped.libraryItemId) {
-        const libItem = useLibraryStore.getState().items.find((i) => i.id === dropped.libraryItemId);
-        addTask({
-          title: dropped.title,
-          date: dateStr,
-          time: newTime,
-          duration: dropDuration,
-          priority: 0,
-          type: 'one-time',
-          ...(libItem
-            ? {
-                dueDate: libItem.dueDate ?? undefined,
-                description: libItem.note || undefined,
-                category: libItem.category || undefined,
-                subtasks: libItem.subtasks,
-                attachments: libItem.attachments,
-                icon: libItem.icon || undefined,
-              }
-            : {}),
-        });
-        useLibraryStore.getState().removeItem(dropped.libraryItemId);
+        scheduleLibraryItem(dropped.libraryItemId, dateStr, newTime, dropDuration);
       } else {
-        updateTask(dropped.taskId, {
-          date: dateStr,
-          time: newTime,
-          duration: dropDuration,
-          inWaitingRoom: false,
-        });
+        const orig = useTaskStore.getState().tasks.find((t) => t.id === dropped.taskId);
+        if (orig && orig.date !== dateStr) {
+          moveTask(dropped.taskId, dateStr, newTime, dropDuration, {
+            source: 'sequencer-drag',
+            isPlacementFromInventory: Boolean(orig.inWaitingRoom),
+          });
+        } else {
+          updateTask(dropped.taskId, {
+            date: dateStr,
+            time: newTime,
+            duration: dropDuration,
+            inWaitingRoom: false,
+          });
+        }
       }
       e.preventDefault();
       return;
@@ -924,7 +922,7 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
         holdTimer,
       };
     }
-  }, [hitTestSlot, cells, tasks, activateTaskDrag, dateStr, routinesEnabled, addTask, updateTask]);
+  }, [hitTestSlot, cells, tasks, activateTaskDrag, dateStr, routinesEnabled, addTask, moveTask, updateTask]);
 
   const dateObj = new Date(dateStr + 'T12:00:00');
   const dateLabel = dateObj.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
@@ -934,20 +932,19 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
       {!embedded && <AppNav />}
       {!embedded && <TaskEditPanel />}
 
-      <div className="mx-auto max-w-md sm:max-w-5xl px-5 pt-4">
+      <div className="paper-sequencer mx-auto max-w-md sm:max-w-5xl px-5 pt-4">
         {/* Sticky top section: header + column/row labels */}
-        <div className="sticky top-[env(safe-area-inset-top)] sm:top-12 z-20 bg-background pb-2">
-          {/* Header — matches month view styling */}
+        <div className="paper-list-head paper-sequencer sticky top-[env(safe-area-inset-top)] sm:top-12 z-20 bg-background pb-2">
+          {/* Header — matches the list and month views */}
           <div className="py-3 flex items-center justify-between gap-2">
-            <h1 className="text-base sm:text-lg font-display font-bold text-foreground tracking-tight truncate">
+            <h1 className="paper-list-range truncate">
               {dateLabel}
             </h1>
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="paper-list-nav flex items-center shrink-0">
               <button
                 type="button"
                 onClick={() => shiftDay(-1)}
                 aria-label="Previous day"
-                className="p-2 rounded-sm border border-border text-muted-foreground hover:text-foreground transition-colors"
               >
                 <ChevronLeft size={14} strokeWidth={1.5} />
               </button>
@@ -955,19 +952,14 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
                 type="button"
                 onClick={() => setDateStr(today)}
                 disabled={dateStr === today}
-                className={`px-2.5 py-1.5 rounded-sm border border-border text-[10px] font-mono tracking-widest transition-colors ${
-                  dateStr === today
-                    ? 'text-primary'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
+                aria-current={dateStr === today ? 'date' : undefined}
               >
-                TODAY
+                Today
               </button>
               <button
                 type="button"
                 onClick={() => shiftDay(1)}
                 aria-label="Next day"
-                className="p-2 rounded-sm border border-border text-muted-foreground hover:text-foreground transition-colors"
               >
                 <ChevronRight size={14} strokeWidth={1.5} />
               </button>
@@ -1225,42 +1217,36 @@ function Cell({
   const previewBg = inPreview
     ? previewBlocked
       ? 'hsl(var(--destructive) / 0.18)'
-      : 'hsl(var(--primary) / 0.18)'
+      : 'color-mix(in srgb, var(--paper-ink) 10%, transparent)'
     : null;
   const previewBorder = inPreview
     ? previewBlocked
       ? '1px dashed hsl(var(--destructive) / 0.7)'
-      : '1px dashed hsl(var(--primary) / 0.7)'
+      : '1px dashed color-mix(in srgb, var(--paper-ink) 55%, transparent)'
     : null;
 
+  // Paper blocks like the grid: warm white, completed work receding, the current
+  // quarter-hour outlined in orange. Overdue keeps a faint warning tint.
   const cellBg = completed
-    ? 'hsl(var(--surface-inset))'
+    ? 'color-mix(in srgb, var(--paper-fill) 32%, hsl(var(--background)))'
     : isOverdue
-      ? 'hsl(var(--destructive) / 0.08)'
+      ? 'color-mix(in srgb, var(--paper-now) 8%, var(--paper-fill))'
       : occupied
-        ? 'hsl(var(--muted))'
+        ? 'var(--paper-fill)'
         : 'transparent';
 
-  const cellBorder = completed
-    ? '1px solid hsl(0 0% 0% / 0.12)'
-    : isOverdue
-      ? '1px solid hsl(var(--destructive) / 0.35)'
-      : occupied
-        ? '1px solid hsl(var(--border) / 0.5)'
-        : '1px solid transparent';
+  const cellBorder = '1px solid transparent';
 
   const cellShadow = !inPreview && isCurrent && occupied
-    ? 'inset 0 0 0 1px hsl(var(--primary) / 0.45), 0 2px 8px -4px hsl(var(--primary) / 0.25)'
-    : !inPreview && occupied
-      ? completed
-        ? 'inset 0 1px 2px hsl(0 0% 0% / 0.14), inset 0 3px 8px hsl(0 0% 0% / 0.10)'
-        : 'inset 0 1px 0 rgba(255,255,255,0.5), 0 1px 0 rgba(0,0,0,0.03)'
-      : 'none';
+    ? 'inset 0 0 0 1.5px var(--paper-now)'
+    : 'none';
 
   return (
     <div className="p-[3px]" data-slot-idx={slotIdx}>
       <div
         data-tooltip={occupied && !inPreview ? cell?.task.title : undefined}
+        role={occupied && !inPreview ? 'img' : undefined}
+        aria-label={occupied && !inPreview && cell ? `${cell.task.title}${completed ? ', done' : ''}${isCurrent ? ', now' : ''}` : undefined}
         className={`cell-tooltip relative w-full h-full rounded-sm flex items-center justify-center transition-all duration-150 ${occupied && !inPreview ? 'cell-tooltip' : ''} ${tipVisible ? 'show-tip' : ''}`}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
@@ -1281,12 +1267,20 @@ function Cell({
             style={{ opacity: previewBlocked ? 0.28 : 0.42 }}
           />
         ) : cell && !hidden ? (
-          <cell.Icon
-            size={22}
-            strokeWidth={1.4}
-            className={`pointer-events-none ${isOverdue ? 'text-destructive' : 'text-foreground'}`}
-            style={{ opacity: completed ? 0.35 : isPast ? 0.55 : 1 }}
-          />
+          // One label per continuous task: the icon marks where it starts and
+          // the remaining quarter-hours show only a faint subdivision mark.
+          cell.isStart ? (
+            <cell.Icon
+              size={20}
+              strokeWidth={1.4}
+              aria-hidden="true"
+              className="pointer-events-none"
+              style={{ color: isOverdue ? 'var(--paper-now)' : 'var(--paper-ink)', opacity: completed ? 0.35 : isPast ? 0.55 : 1 }}
+            />
+          ) : (
+            <span aria-hidden="true" className="block rounded-full pointer-events-none"
+              style={{ width: 4, height: 4, background: 'var(--paper-dim)', opacity: completed ? 0.25 : 0.4 }} />
+          )
         ) : (
           <span
             className="block rounded-full bg-foreground/[0.12] pointer-events-none"
@@ -1297,7 +1291,7 @@ function Cell({
           <div className="absolute inset-0 flex items-center justify-center z-30 pointer-events-none">
             <div className="bg-background/70 backdrop-blur-sm rounded-[2px] absolute inset-0" />
             <div className="relative z-10">
-              <HoldToConfirmRing progress={pickupProgress} size={32} strokeWidth={2.5} label="HOLD TO PICK UP" />
+              <HoldToConfirmRing progress={pickupProgress} size={32} strokeWidth={2.5} label="Hold to pick up" />
             </div>
           </div>
         )}
@@ -1377,7 +1371,7 @@ function Playhead({
           top: y,
           width: segW,
           height: segH,
-          background: 'hsl(var(--primary))',
+          background: 'var(--paper-now, hsl(var(--primary)))',
           opacity: 0.45,
         }}
       />
@@ -1390,9 +1384,9 @@ function Playhead({
           width: 7,
           height: 7,
           borderRadius: 9999,
-          background: 'hsl(var(--primary))',
+          background: 'var(--paper-now, hsl(var(--primary)))',
           transform: 'translate(-50%, -50%)',
-          boxShadow: '0 0 0 2px hsl(var(--primary) / 0.25), 0 0 10px hsl(var(--primary) / 0.4)',
+          boxShadow: 'none',
           transition: 'left 800ms cubic-bezier(0.22, 1, 0.36, 1), top 800ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
       />

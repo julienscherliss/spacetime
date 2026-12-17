@@ -1,6 +1,8 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useTitlePreference } from '@/lib/taskTitle';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useTimezoneStore, getTzAbbr, TIMEZONES } from '@/store/timezoneStore';
 import type { MobilityMode } from '@/store/timezoneStore';
+import type { CheckInThreshold } from '@/lib/checkIns/types';
 import { useCalendarStore } from '@/store/calendarStore';
 import { supabase } from '@/integrations/supabase/client';
 import { X, Search, Globe, Repeat, MapPin, Calendar as CalIcon, RefreshCw, Unplug, HelpCircle, Moon, Shield, Lock, Bell, Type, Volume2, MessageSquarePlus, Sliders, Sunrise } from 'lucide-react';
@@ -28,14 +30,18 @@ import { useTaskStore, type DayToggleTarget } from '@/store/taskStore';
 import { useBillingStore } from '@/store/billingStore';
 import { useInvoiceStyleStore } from '@/store/invoiceStyleStore';
 import { currencySymbol } from '@/lib/billingFormat';
+import { OutArrow } from '@/components/OutArrow';
 
 interface SettingsPanelProps {
   open: boolean;
   onClose: () => void;
+  focusSection?: 'day-window' | null;
+  onFocusHandled?: () => void;
 }
 
-export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
-  const { timezone, setTimezone, routinesFixedTime, setRoutinesFixedTime, autoDetect, setAutoDetect, darkMode, setDarkMode, mobilityMode, setMobilityMode, notificationLevel, setNotificationLevel, persistentOverdue, setPersistentOverdue, showCompletedTasks, setShowCompletedTasks, comfortMode, setComfortMode, soundEnabled, setSoundEnabled, showBilling, setShowBilling } = useTimezoneStore();
+export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: SettingsPanelProps) {
+  const { timezone, setTimezone, routinesFixedTime, setRoutinesFixedTime, autoDetect, setAutoDetect, darkMode, setDarkMode, mobilityMode, setMobilityMode, checkInsRollout, checkInsEnabled, setCheckInsEnabled, checkInThreshold, setCheckInThreshold, notificationLevel, setNotificationLevel, persistentOverdue, setPersistentOverdue, showCompletedTasks, setShowCompletedTasks, comfortMode, setComfortMode, soundEnabled, setSoundEnabled, showBilling, setShowBilling } = useTimezoneStore();
+  const { enabled: shortenTitles, setEnabled: setShortenTitles } = useTitlePreference();
   const billingSettings = useBillingStore(s => s.settings);
   const loadBilling = useBillingStore(s => s.load);
   const billingLoaded = useBillingStore(s => s.loaded);
@@ -82,6 +88,25 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
     if (typeof window === 'undefined') return false;
     return localStorage.getItem('settings.showAdvanced') === '1';
   });
+  const dayWindowRef = useRef<HTMLDivElement>(null);
+  const [highlightDayWindow, setHighlightDayWindow] = useState(false);
+
+  useEffect(() => {
+    if (!open || focusSection !== 'day-window') return;
+    setShowAdvanced(true);
+    setHighlightDayWindow(true);
+    const scrollTimer = window.setTimeout(() => {
+      dayWindowRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      onFocusHandled?.();
+    }, 40);
+    const fadeTimer = window.setTimeout(() => {
+      setHighlightDayWindow(false);
+    }, 2200);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(fadeTimer);
+    };
+  }, [open, focusSection, onFocusHandled]);
   useEffect(() => {
     if (typeof window !== 'undefined') {
       localStorage.setItem('settings.showAdvanced', showAdvanced ? '1' : '0');
@@ -128,12 +153,12 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
 
   return (
     <>
-    <div className="fixed inset-0 z-50 bg-background flex flex-col">
+    <div className="paper-library fixed inset-0 z-50 bg-background flex flex-col">
       <div className="relative bg-background w-full h-full flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-4 sm:px-6 py-3 border-b border-border/50 shrink-0">
           <div className="flex items-center gap-3">
-            <h2 className="font-display font-bold text-foreground tracking-tight" style={{ fontSize: 'var(--ui-text-xl)' }}>SETTINGS</h2>
+            <h2 className="font-display font-bold text-foreground tracking-tight" style={{ fontSize: 'var(--ui-text-xl)' }}>Settings</h2>
             <button
               onClick={() => setShowAdvanced(v => !v)}
               title={showAdvanced ? 'Hide advanced settings' : 'Show advanced settings'}
@@ -144,7 +169,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
               }`}
             >
               <Sliders size={11} strokeWidth={1.5} />
-              <span>ADVANCED</span>
+              <span>Advanced</span>
               <div className={`ml-0.5 w-6 h-3 rounded-full transition-colors flex items-center px-0.5 ${
                 showAdvanced ? 'bg-primary justify-end' : 'bg-border justify-start'
               }`}>
@@ -158,118 +183,12 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-8 w-full max-w-2xl mx-auto space-y-4">
-          {/* Help & Tips — top of settings */}
-          <div className="space-y-2">
-            <button
-              onClick={() => setHelpOpen(true)}
-              className="hidden sm:flex w-full items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
-            >
-              <HelpCircle size={14} strokeWidth={1.5} />
-              <span>HELP & TIPS</span>
-            </button>
-            <button
-              onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('toggle-feedback')); }}
-              className="w-full flex items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/5 transition-colors"
-            >
-              <MessageSquarePlus size={14} strokeWidth={1.5} />
-              <span>SEND FEEDBACK</span>
-            </button>
-          </div>
-
-          {/* Auto-detect toggle */}
-          <div>
-            <div className="flex items-center gap-1.5 mb-2">
-              <MapPin size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">LOCATION</span>
-            </div>
-            <button
-              onClick={() => {
-                const newVal = !autoDetect;
-                setAutoDetect(newVal);
-                if (newVal) {
-                  setTimezone(detectedTz);
-                }
-              }}
-              className="w-full flex items-center justify-between bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px]"
-            >
-              <div className="text-left">
-                <div className="text-[12px] font-mono text-foreground">Use current time zone</div>
-                <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">
-                  Auto-detect from device location
-                </div>
-              </div>
-              <div className={`w-9 h-5 rounded-full transition-colors flex items-center px-0.5 ${
-                autoDetect ? 'bg-primary justify-end' : 'bg-border justify-start'
-              }`}>
-                <div className="w-4 h-4 rounded-full bg-white shadow-sm" />
-              </div>
-            </button>
-          </div>
-
-          {/* Timezone section */}
-          <div>
-            <div className="flex items-center gap-1.5 mb-2">
-              <Globe size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">TIMEZONE</span>
-            </div>
-
-            <div className="bg-muted/30 border border-border/50 rounded-sm p-3 mb-2 min-h-[48px] flex items-center justify-between">
-              <div>
-                <div className="text-[12px] font-mono text-foreground">{timezone.replace(/_/g, ' ')}</div>
-                <div className="text-[10px] font-mono text-muted-foreground/60 mt-0.5">{getTzAbbr(timezone)}</div>
-              </div>
-              {autoDetect && (
-                <span className="text-[9px] font-mono text-primary/60 tracking-wider">AUTO</span>
-              )}
-            </div>
-
-            {!autoDetect && showAdvanced && (
-              <>
-                <div className="relative mb-2">
-                  <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground/40" />
-                  <input
-                    type="text"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search timezones..."
-                    className="w-full bg-background border border-border/50 rounded-sm pl-8 pr-3 py-2.5 text-[12px] font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:border-primary/30 min-h-[44px]"
-                  />
-                </div>
-
-                <div className="max-h-48 overflow-y-auto border border-border/30 rounded-sm">
-                  {filtered.map((tz) => (
-                    <button
-                      key={tz}
-                      onClick={() => {
-                        setTimezone(tz);
-                        setSearch('');
-                      }}
-                      className={`w-full text-left px-3 py-2.5 text-[12px] font-mono transition-colors flex items-center justify-between min-h-[44px] ${
-                        tz === timezone
-                          ? 'bg-primary/8 text-primary'
-                          : 'text-foreground/60 hover:bg-muted/40 hover:text-foreground'
-                      }`}
-                    >
-                      <span className="truncate">{tz.replace(/_/g, ' ')}</span>
-                      <span className="text-[10px] text-muted-foreground/40 ml-2 shrink-0">{getTzAbbr(tz)}</span>
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-            {!autoDetect && !showAdvanced && (
-              <div className="text-[10px] font-mono text-muted-foreground/40 mt-1">
-                Enable Advanced (top of settings) to pick a timezone manually.
-              </div>
-            )}
-          </div>
-
           {/* Routines timezone behavior — advanced */}
           {showAdvanced && (
           <div className="border-t border-border/30 pt-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Repeat size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">ROUTINES</span>
+              <span className="paper-settings-heading">Routines</span>
             </div>
             <button
               onClick={() => setRoutinesFixedTime(!routinesFixedTime)}
@@ -295,7 +214,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="border-t border-border/30 pt-4">
             <div className="flex items-center gap-1.5 mb-2">
               <CalIcon size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">GOOGLE CALENDAR</span>
+              <span className="paper-settings-heading">Google Calendar</span>
             </div>
 
             {!connected ? (
@@ -311,7 +230,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                 disabled={loading}
                 className="w-full flex items-center justify-center bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/5 transition-colors disabled:opacity-50"
               >
-                {loading ? 'CONNECTING...' : 'CONNECT GOOGLE CALENDAR'}
+                {loading ? 'CONNECTING...' : 'Connect Google Calendar'}
               </button>
               )
             ) : (
@@ -381,7 +300,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="mb-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Sliders size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">DAY TAB TOGGLE</span>
+              <span className="paper-settings-heading">Day tab toggle</span>
             </div>
             <div className="text-[10px] font-mono text-muted-foreground/50 mb-2">
               Tap the Day tab while on Day view to swap between Timeline and this view
@@ -409,7 +328,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                         : 'text-muted-foreground/50 hover:text-foreground hover:bg-muted/40 border border-transparent'
                     }`}
                   >
-                    {opt.label.toUpperCase()}
+                    {opt.label}
                   </button>
                 );
               })}
@@ -419,17 +338,23 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
 
           {/* Day window (start/end hours) — advanced */}
           {showAdvanced && (
-          <div className="mb-4">
+          <div
+            ref={dayWindowRef}
+            data-settings-section="day-window"
+            className={`mb-4 rounded-sm transition-colors duration-300 ${
+              highlightDayWindow ? 'bg-muted/50 ring-1 ring-foreground/25 p-2.5 -mx-2.5' : ''
+            }`}
+          >
             <div className="flex items-center gap-1.5 mb-2">
               <Sunrise size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">DAY WINDOW</span>
+              <span className="paper-settings-heading">Day window</span>
             </div>
             <div className="text-[10px] font-mono text-muted-foreground/50 mb-2">
               Hours shown on Timeline (day &amp; week) and Sequencer. Default 6 AM – 9 PM.
             </div>
             <div className="grid grid-cols-2 gap-2">
               <label className="flex flex-col gap-1">
-                <span className="text-[10px] font-mono tracking-wider text-muted-foreground/60">START</span>
+                <span className="text-[10px] font-mono tracking-wider text-muted-foreground/60">Start</span>
                 <select
                   value={dayStartHour}
                   onChange={(e) => {
@@ -446,7 +371,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                 </select>
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-[10px] font-mono tracking-wider text-muted-foreground/60">END</span>
+                <span className="text-[10px] font-mono tracking-wider text-muted-foreground/60">End</span>
                 <select
                   value={dayEndHour}
                   onChange={(e) => {
@@ -468,18 +393,80 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                 onClick={() => setDayHours(6, 21)}
                 className="mt-2 text-[10px] font-mono tracking-wider text-muted-foreground/60 hover:text-foreground"
               >
-                RESET TO DEFAULT (6 AM – 9 PM)
+                Reset to 6 am – 9 pm
               </button>
             )}
           </div>
           )}
 
-          {/* Task Mobility — advanced */}
-          {showAdvanced && (
+          <button type="button" role="switch" aria-checked={shortenTitles}
+            aria-label="Shorten long task titles"
+            onClick={() => setShortenTitles(!shortenTitles)}
+            className="w-full flex items-center justify-between gap-3 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] mb-3"
+          >
+            <span className="text-left font-mono">
+              <span className="block text-[12px] text-foreground">Shorten long task titles</span>
+              <span className="block text-[11px] text-muted-foreground mt-1">
+                Keep the full wording in details. Titles are shortened on this device{iosNative || window.CapacitorCustomPlatform?.name === 'electron' ? ', using Apple Intelligence when available' : ''}.
+              </span>
+            </span>
+            <span className={`shrink-0 w-9 h-5 rounded-full transition-colors flex items-center px-0.5 ${
+              shortenTitles ? 'bg-primary justify-end' : 'bg-border justify-start'
+            }`}>
+              <span className="w-4 h-4 rounded-full bg-white shadow-sm" />
+            </span>
+          </button>
+
+          {/* Task check-ins (or legacy Task mobility behind rollout switch) */}
+          {checkInsRollout ? (
+            <div className="mb-4">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={checkInsEnabled}
+                onClick={() => setCheckInsEnabled(!checkInsEnabled)}
+                className="w-full flex items-center justify-between gap-4 py-2 text-left"
+              >
+                <span className="min-w-0">
+                  <span className="block text-[12px] text-foreground">Task check-ins</span>
+                  <span className="block text-[11px] text-muted-foreground mt-1">
+                    Get suggestions when you keep moving a task to a later day.
+                  </span>
+                </span>
+                <span className={`shrink-0 w-9 h-5 rounded-full transition-colors flex items-center px-0.5 ${
+                  checkInsEnabled ? 'bg-primary justify-end' : 'bg-border justify-start'
+                }`}>
+                  <span className="w-4 h-4 rounded-full bg-white shadow-sm" />
+                </span>
+              </button>
+
+              {checkInsEnabled && (
+                <div className="mt-2 pt-2 border-t border-border/30 flex items-center justify-between gap-3">
+                  <span className="text-[11px] text-muted-foreground">First check-in after</span>
+                  <div className="flex gap-1 bg-muted/30 border border-border/50 rounded-sm p-0.5">
+                    {([2, 3, 5] as CheckInThreshold[]).map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setCheckInThreshold(n)}
+                        className={`px-2.5 py-1 rounded-[2px] text-[11px] font-mono tabular-nums transition-colors ${
+                          checkInThreshold === n
+                            ? 'bg-primary/10 text-primary border border-primary/20'
+                            : 'text-muted-foreground/60 hover:text-foreground border border-transparent'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : showAdvanced && (
           <div className="mb-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Shield size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">TASK MOBILITY</span>
+              <span className="paper-settings-heading">Task mobility</span>
             </div>
             <div className="text-[10px] font-mono text-muted-foreground/50 mb-2">
               Controls how tasks resist being moved
@@ -499,7 +486,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                       : 'text-muted-foreground/50 hover:text-foreground hover:bg-muted/40 border border-transparent'
                   }`}
                 >
-                  {opt.label.toUpperCase()}
+                  {opt.label}
                 </button>
               ))}
             </div>
@@ -515,7 +502,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="mb-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Bell size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">NOTIFICATIONS</span>
+              <span className="paper-settings-heading">Notifications</span>
             </div>
             <div className="text-[10px] font-mono text-muted-foreground/50 mb-2">
               5 min warning before task end + alarm at completion time
@@ -622,7 +609,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                       : 'text-muted-foreground/50 hover:text-foreground hover:bg-muted/40 border border-transparent'
                   }`}
                 >
-                  {notificationLoading && opt.value !== 'off' && opt.value === notificationLevel ? '…' : opt.label.toUpperCase()}
+                  {notificationLoading && opt.value !== 'off' && opt.value === notificationLevel ? '…' : opt.label}
                 </button>
               ))}
             </div>
@@ -665,7 +652,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="border-t border-border/30 pt-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Volume2 size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">SOUND</span>
+              <span className="paper-settings-heading">Sound</span>
             </div>
             <button
               onClick={() => {
@@ -695,7 +682,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
 
             <div className="flex items-center gap-1.5 mb-2">
               <Moon size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">APPEARANCE</span>
+              <span className="paper-settings-heading">Appearance</span>
             </div>
             <button
               onClick={() => setDarkMode(!darkMode)}
@@ -722,7 +709,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
               <div className="text-left">
                 <div className="text-[12px] font-mono text-foreground">Show completed tasks</div>
                 <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">
-                  Keep completed tasks visible on timeline with strikethrough
+                  Keep completed tasks on the timeline, dimmed with a checkmark
                 </div>
               </div>
               <div className={`w-9 h-5 rounded-full transition-colors flex items-center px-0.5 ${
@@ -802,11 +789,95 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
             {showAdvanced && <ColorSchemePanel />}
           </div>
 
+          {/* Time zone */}
+          <div className="border-t border-border/30 pt-4">
+            <div className="flex items-center gap-1.5 mb-2">
+              <MapPin size={12} strokeWidth={1.5} className="text-muted-foreground" />
+              <span className="paper-settings-heading">Time zone</span>
+            </div>
+            <button
+              onClick={() => {
+                const newVal = !autoDetect;
+                setAutoDetect(newVal);
+                if (newVal) {
+                  setTimezone(detectedTz);
+                }
+              }}
+              className="w-full flex items-center justify-between bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px]"
+            >
+              <div className="text-left">
+                <div className="text-[12px] font-mono text-foreground">Use current time zone</div>
+                <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">
+                  Auto-detect from device location
+                </div>
+              </div>
+              <div className={`w-9 h-5 rounded-full transition-colors flex items-center px-0.5 ${
+                autoDetect ? 'bg-primary justify-end' : 'bg-border justify-start'
+              }`}>
+                <div className="w-4 h-4 rounded-full bg-white shadow-sm" />
+              </div>
+            </button>
+          </div>
+
+          {/* Timezone — same section as automatic detection */}
+          <div className="-mt-2">
+
+            <div className="bg-muted/30 border border-border/50 rounded-sm p-3 mb-2 min-h-[48px] flex items-center justify-between">
+              <div>
+                <div className="text-[12px] font-mono text-foreground">{timezone.replace(/_/g, ' ')}</div>
+                <div className="text-[10px] font-mono text-muted-foreground/60 mt-0.5">{getTzAbbr(timezone)}</div>
+              </div>
+              {autoDetect && (
+                <span className="text-[9px] font-mono text-primary/60 tracking-wider">Auto</span>
+              )}
+            </div>
+
+            {!autoDetect && showAdvanced && (
+              <>
+                <div className="relative mb-2">
+                  <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground/40" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search timezones..."
+                    className="w-full bg-background border border-border/50 rounded-sm pl-8 pr-3 py-2.5 text-[12px] font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:border-primary/30 min-h-[44px]"
+                  />
+                </div>
+
+                <div className="max-h-48 overflow-y-auto border border-border/30 rounded-sm">
+                  {filtered.map((tz) => (
+                    <button
+                      key={tz}
+                      onClick={() => {
+                        setTimezone(tz);
+                        setSearch('');
+                      }}
+                      className={`w-full text-left px-3 py-2.5 text-[12px] font-mono transition-colors flex items-center justify-between min-h-[44px] ${
+                        tz === timezone
+                          ? 'bg-primary/8 text-primary'
+                          : 'text-foreground/60 hover:bg-muted/40 hover:text-foreground'
+                      }`}
+                    >
+                      <span className="truncate">{tz.replace(/_/g, ' ')}</span>
+                      <span className="text-[10px] text-muted-foreground/40 ml-2 shrink-0">{getTzAbbr(tz)}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            {!autoDetect && !showAdvanced && (
+              <div className="text-[10px] font-mono text-muted-foreground/40 mt-1">
+                Enable Advanced (top of settings) to pick a timezone manually.
+              </div>
+            )}
+          </div>
+
           {/* Change Password */}
           <div className="border-t border-border/30 pt-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Lock size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">ACCOUNT</span>
+              <span className="paper-settings-heading">Account</span>
             </div>
 
             {pwMode === 'closed' && (
@@ -833,7 +904,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                       disabled={verifySending}
                       className="w-full py-2 rounded-sm border border-primary/30 text-[10px] font-mono tracking-wider text-primary hover:bg-primary/5 transition-colors disabled:opacity-50"
                     >
-                      {verifySending ? 'SENDING...' : 'SEND VERIFICATION EMAIL'}
+                      {verifySending ? 'SENDING...' : 'Send verification email'}
                     </button>
                   </div>
                 )}
@@ -841,14 +912,14 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                   onClick={() => setPwMode('change')}
                   className="w-full flex items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
                 >
-                  CHANGE PASSWORD
+                  Change password
                 </button>
                 <button
                   onClick={async () => {
                     setPwLoading(true);
                     try {
                       await supabase.auth.signOut();
-                      toast.success('Signed out. Use "EMAIL ME A CODE" on the sign-in screen to reset.');
+                      toast.success('Signed out. Use "Email me a code" on the sign-in screen to reset.');
                     } catch (err: any) {
                       toast.error(err.message || 'Failed to sign out');
                     } finally {
@@ -858,7 +929,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                   disabled={pwLoading}
                   className="w-full flex items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground/60 hover:text-foreground hover:bg-muted/50 transition-colors disabled:opacity-50"
                 >
-                  {pwLoading ? 'SIGNING OUT...' : "FORGOT PASSWORD? SIGN OUT & USE CODE"}
+                  {pwLoading ? 'Signing out…' : 'Forgot your password? Sign out and use a code'}
                 </button>
               </div>
             )}
@@ -937,14 +1008,14 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                     onClick={() => { setPwMode('closed'); setCurrentPw(''); setNewPw(''); setConfirmPw(''); }}
                     className="flex-1 py-2.5 rounded-sm border border-border/50 text-[11px] font-mono tracking-wider text-muted-foreground hover:text-foreground transition-colors"
                   >
-                    CANCEL
+                    Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={pwLoading}
                     className="flex-1 py-2.5 rounded-sm bg-primary text-primary-foreground text-[11px] font-mono tracking-wider hover:bg-primary/90 disabled:opacity-50 transition-colors"
                   >
-                    {pwLoading ? 'SAVING...' : 'UPDATE'}
+                    {pwLoading ? 'Saving…' : 'Update'}
                   </button>
                 </div>
               </form>
@@ -955,14 +1026,14 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           <div className="border-t border-border/30 pt-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Lock size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="text-[11px] font-mono tracking-[0.12em] text-muted-foreground">SUBSCRIPTION</span>
+              <span className="paper-settings-heading">Subscription</span>
             </div>
             {(() => {
               const sub = subscription;
               if (!sub) return null;
               if (sub.lifetime_access) return (
                 <div className="bg-primary/5 border border-primary/20 rounded-sm p-3">
-                  <div className="text-[12px] font-mono text-primary font-medium">LIFETIME ACCESS</div>
+                  <div className="text-[12px] font-mono text-primary font-medium">Lifetime access</div>
                   <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">No expiration</div>
                 </div>
               );
@@ -971,8 +1042,8 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                   <div className="bg-muted/30 border border-border/50 rounded-sm p-3">
                     <div className="text-[12px] font-mono text-foreground font-medium">
                       {sub.payment_source === 'apple_iap'
-                        ? 'MONTHLY PLAN · APPLE'
-                        : (sub.plan === 'yearly' ? 'YEARLY' : 'MONTHLY') + ' PLAN'}
+                        ? 'Monthly plan · Apple'
+                        : (sub.plan === 'yearly' ? 'Yearly' : 'Monthly') + ' plan'}
                     </div>
                     <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">Active subscription</div>
                   </div>
@@ -991,7 +1062,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
               if (sub.status === 'cancelling') return (
                 <div className="space-y-2">
                   <div className="bg-destructive/5 border border-destructive/20 rounded-sm p-3">
-                    <div className="text-[12px] font-mono text-destructive font-medium">CANCELLING</div>
+                    <div className="text-[12px] font-mono text-destructive font-medium">Cancelling</div>
                     <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">
                       {cancellingDaysLeft} day{cancellingDaysLeft !== 1 ? 's' : ''} remaining
                     </div>
@@ -1000,14 +1071,14 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                     onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
                     className="w-full flex items-center justify-center gap-2 bg-primary/10 border border-primary/20 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/15 transition-colors"
                   >
-                    RESUBSCRIBE
+                    Resubscribe
                   </button>
                 </div>
               );
               if (sub.status === 'trialing') return (
                 <div className="space-y-2">
                   <div className="bg-muted/30 border border-border/50 rounded-sm p-3">
-                    <div className="text-[12px] font-mono text-foreground font-medium">FREE TRIAL</div>
+                    <div className="text-[12px] font-mono text-foreground font-medium">Free trial</div>
                     <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">
                       {trialDaysLeft} day{trialDaysLeft !== 1 ? 's' : ''} remaining
                     </div>
@@ -1016,21 +1087,21 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                     onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
                     className="w-full flex items-center justify-center gap-2 bg-primary/10 border border-primary/20 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/15 transition-colors"
                   >
-                    SUBSCRIBE NOW
+                    Subscribe now
                   </button>
                 </div>
               );
               return (
                 <div className="space-y-2">
                   <div className="bg-destructive/5 border border-destructive/20 rounded-sm p-3">
-                    <div className="text-[12px] font-mono text-destructive font-medium">EXPIRED</div>
+                    <div className="text-[12px] font-mono text-destructive font-medium">Expired</div>
                     <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">Subscribe to continue</div>
                   </div>
                   <button
                     onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
                     className="w-full flex items-center justify-center gap-2 bg-primary/10 border border-primary/20 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/15 transition-colors"
                   >
-                    SUBSCRIBE NOW
+                    Subscribe now
                   </button>
                 </div>
               );
@@ -1045,15 +1116,37 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                 className="w-full flex items-center justify-center gap-2 bg-primary/5 border border-primary/20 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-primary hover:text-primary hover:bg-primary/10 transition-colors"
               >
                 <Shield size={14} strokeWidth={1.5} />
-                <span>ADMIN</span>
+                <span>Admin</span>
               </button>
             </div>
           )}
 
+          {/* Support */}
+          <div className="border-t border-border/30 pt-4 space-y-2">
+            <div className="flex items-center gap-1.5 mb-2">
+              <HelpCircle size={12} strokeWidth={1.5} className="text-muted-foreground" />
+              <span className="paper-settings-heading">Support</span>
+            </div>
+            <button
+              onClick={() => setHelpOpen(true)}
+              className="hidden sm:flex w-full items-center justify-start gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
+            >
+              <HelpCircle size={14} strokeWidth={1.5} />
+              <span>Help & tips</span>
+            </button>
+            <button
+              onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('toggle-feedback')); }}
+              className="w-full flex items-center justify-start gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
+            >
+              <MessageSquarePlus size={14} strokeWidth={1.5} />
+              <span>Send feedback</span>
+            </button>
+          </div>
+
           {/* Account — Privacy / Terms / Recently Deleted / Delete Account */}
           <div className="border-t border-border/30 pt-4 space-y-2">
             <div className="text-[10px] font-mono text-muted-foreground/50 tracking-[0.18em] mb-1">
-              ACCOUNT
+              Privacy and data
             </div>
             <a
               href="/privacy"
@@ -1062,7 +1155,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
               className="w-full flex items-center justify-between bg-muted/20 border border-border/40 rounded-sm p-3 min-h-[44px] text-[12px] font-mono text-foreground hover:bg-muted/40 transition-colors"
             >
               <span>Privacy Policy</span>
-              <span className="text-[10px] text-muted-foreground/50">↗</span>
+              <span className="text-[10px] text-muted-foreground/50"><OutArrow /></span>
             </a>
             <a
               href="/terms"
@@ -1071,7 +1164,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
               className="w-full flex items-center justify-between bg-muted/20 border border-border/40 rounded-sm p-3 min-h-[44px] text-[12px] font-mono text-foreground hover:bg-muted/40 transition-colors"
             >
               <span>Terms of Service</span>
-              <span className="text-[10px] text-muted-foreground/50">↗</span>
+              <span className="text-[10px] text-muted-foreground/50"><OutArrow /></span>
             </a>
             <button
               onClick={() => {
@@ -1088,7 +1181,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                 onClick={() => setDeleteAccountOpen(true)}
                 className="w-full flex items-center justify-center gap-2 bg-destructive/5 border border-destructive/30 rounded-sm p-3 min-h-[44px] text-[12px] font-mono tracking-wider text-destructive hover:bg-destructive/10 transition-colors"
               >
-                DELETE ACCOUNT
+                Delete account
               </button>
             )}
             {showAdvanced && (
@@ -1096,7 +1189,7 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
                 onClick={() => setDebugOpen(true)}
                 className="w-full flex items-center justify-center gap-2 bg-muted/20 border border-border/40 rounded-sm p-3 min-h-[44px] text-[11px] font-mono tracking-[0.15em] text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
               >
-                DEBUG · PRODUCTION READINESS
+                Debug · production readiness
               </button>
             )}
           </div>
@@ -1152,7 +1245,7 @@ function ManageSubscriptionButton() {
       disabled={loading}
       className="w-full flex items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors disabled:opacity-50"
     >
-      {loading ? 'LOADING...' : 'MANAGE SUBSCRIPTION'}
+      {loading ? 'LOADING...' : 'Manage subscription'}
     </button>
   );
 }
@@ -1168,7 +1261,7 @@ function ManageAppleButton() {
       onClick={handleClick}
       className="w-full flex items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
     >
-      MANAGE IN APPLE SUBSCRIPTIONS
+      Manage in Apple Subscriptions
     </button>
   );
 }

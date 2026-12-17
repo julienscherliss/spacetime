@@ -1,6 +1,6 @@
 import React from 'react';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), invoke: vi.fn(), getSession: vi.fn(async () => ({ data: { session: null as { user: { id: string }; access_token?: string } | null } })) }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {
   auth: { getSession: mocks.getSession, onAuthStateChange: vi.fn() },
@@ -8,9 +8,14 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: {
   rpc: mocks.rpc,
 } }));
 import { convertCalendarEventToTask, calendarEventKey, convertedCalendarEventKeys } from '@/lib/calendarConversion';
+import { useLibraryStore } from '@/store/libraryStore';
+import { useBillingStore } from '@/store/billingStore';
+import { useClientStore } from '@/store/clientStore';
 import { useTaskStore, type Task } from '@/store/taskStore';
 import { useCalendarStore, type CalendarEvent } from '@/store/calendarStore';
 import { CalendarEventBlocks, TimelineColumn } from '@/components/TimelineColumn';
+import { CalendarEventEditPanel } from '@/components/CalendarEventEditPanel';
+import { calendarEventCategory } from '@/lib/calendarEventTags';
 import { AllDayEventStrip } from '@/components/AllDayEventStrip';
 import { rowToTask } from '@/lib/taskRow';
 import { taskToRow, taskSnapshotFields, TASK_KEY_TO_COLUMN } from '@/hooks/useDataSync';
@@ -81,6 +86,24 @@ it('loading the synced converted row removes the original event on another clien
   expect(screen.queryByText(event.title)).not.toBeInTheDocument();
 });
 
+it('keeps precise off-grid times identifiable, with the full event label accessible', () => {
+  const offGrid = { ...event, id: 'off-grid', title: 'Flight to Seattle', time: '08:14', duration: 120 };
+  const shortEvent = { ...event, id: 'short', title: 'Quick check', time: '10:07', duration: 15 };
+  useCalendarStore.setState({ events: [event, offGrid, shortEvent], eventCategories: { [event.id]: 'work' } });
+  render(<CalendarEventBlocks date={event.date} hourHeight={60} showTimeLabels />);
+  const regular = screen.getByRole('button', { name: 'Calendar appointment · 1:00 PM · work' });
+  const flight = screen.getByRole('button', { name: 'Flight to Seattle · 8:14 AM' });
+  const short = screen.getByRole('button', { name: 'Quick check · 10:07 AM' });
+  expect(regular).toHaveAttribute('data-off-grid', 'false');
+  expect(flight).toHaveAttribute('data-off-grid', 'true');
+  expect(short).toHaveAttribute('data-compact', 'true');
+  expect(flight.querySelector('.paper-event-time')).toHaveTextContent('8:14 AM');
+  expect(regular.querySelector('svg')).toBeNull();
+  expect(regular).toHaveAttribute('title', 'Calendar appointment · 1:00 PM · work');
+  fireEvent.keyDown(flight, { key: 'Enter' });
+  expect(useCalendarStore.getState().editingEventId).toBe(offGrid.id);
+});
+
 it('all-day rendering also respects a synced source link', () => {
   useCalendarStore.setState({ events: [{ ...event, isAllDay: true, time: null }] });
   const view = render(<AllDayEventStrip dates={[event.date]} />);
@@ -88,6 +111,47 @@ it('all-day rendering also respects a synced source link', () => {
   act(() => useTaskStore.setState({ tasks: [rowToTask(row)] }));
   view.rerender(<AllDayEventStrip dates={[event.date]} />);
   expect(screen.queryByText(event.title)).not.toBeInTheDocument();
+});
+
+const allDay = (title: string, date = event.date, endDate: string | null = null): CalendarEvent => ({
+  ...event, id: title, title, isAllDay: true, time: null, date, endDate,
+});
+
+it('limits Day to three visible events, opens hidden events and collapses on a date change', () => {
+  const next = '2026-10-11';
+  const events = ['A', 'B', 'C', 'D', 'E'].map(title => allDay(title, event.date, next));
+  useCalendarStore.setState({ events: [event, ...events, allDay('Deleted'), { ...allDay('Hidden'), calendarId: 'other' }],
+    deletedEventIds: ['Deleted'], completedEventIds: ['B'] });
+  const view = render(<AllDayEventStrip dates={[event.date]} />);
+  const more = screen.getByRole('button', { name: '+2 more' });
+  expect(screen.getAllByRole('button')).toHaveLength(4);
+  expect(screen.getByRole('button', { name: 'B' })).toHaveAttribute('data-completed', 'true');
+  expect(screen.queryByText('E')).toBeNull();
+  fireEvent.click(more);
+  expect(more).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'E' }));
+  expect(useCalendarStore.getState().editingEventId).toBe('E');
+  fireEvent.click(screen.getByText('Show less'));
+  expect(screen.queryByText('E')).toBeNull();
+  fireEvent.click(more);
+  view.rerender(<AllDayEventStrip dates={[next]} />);
+  expect(screen.getByText('+2 more')).toHaveAttribute('aria-expanded', 'false');
+});
+
+it('clips continuous Week spans, reuses rows on free days and counts each hidden event once', () => {
+  const dates = [event.date, '2026-10-11', '2026-10-12'];
+  useCalendarStore.setState({ events: [
+    allDay('Trip', '2026-10-09', dates[1]), allDay('Wrap', dates[2]), allDay('Prep'),
+    allDay('Shoot'), allDay('Extra'), allDay('Delivery', dates[1], '2026-10-14'),
+  ] });
+  render(<AllDayEventStrip dates={dates} compact />);
+  const button = (name: string) => screen.getByRole('button', { name });
+  expect(button('Trip')).toHaveStyle({ gridColumn: '1 / 3', gridRow: '1' });
+  expect(button('Wrap')).toHaveStyle({ gridColumn: '3 / 4', gridRow: '1' });
+  expect(button('Delivery')).toHaveStyle({ gridColumn: '2 / 4', gridRow: '2' });
+  fireEvent.click(button('+1 more'));
+  expect(button('Extra')).toHaveStyle({ gridRow: '4' });
+  expect(screen.getAllByText('Trip')).toHaveLength(1);
 });
 
 it('generated recurring occurrences do not claim the original calendar source again', () => {
@@ -129,4 +193,54 @@ it('deleting the converted task keeps its source hidden after a server reload', 
   expect(view.container.querySelector('[data-calendar-event]')).toBeNull();
   act(() => useTaskStore.setState({ tasks: [rowToTask(taskToRow(deleted, 'owner'))] }));
   expect(view.container.querySelector('[data-calendar-event]')).toBeNull();
+});
+
+it('toggles completion in both directions by double-clicking a timed calendar event', () => {
+  render(<CalendarEventBlocks date={event.date} hourHeight={60} showTimeLabels />);
+  const block = screen.getByRole('button', { name: /Calendar appointment/ });
+  fireEvent.click(block);
+  fireEvent.click(block);
+  expect(block).toHaveAttribute('data-completed', 'true');
+  fireEvent.click(block);
+  fireEvent.click(block);
+  expect(block).toHaveAttribute('data-completed', 'false');
+});
+
+it('marks an all-day event incomplete and hides it locally from the editor', () => {
+  const allDay = { ...event, isAllDay: true, time: null };
+  useCalendarStore.setState({ events: [allDay], completedEventIds: [allDay.id], editingEventId: allDay.id });
+  render(<CalendarEventEditPanel />);
+  fireEvent.click(screen.getByRole('button', { name: 'Mark incomplete' }));
+  expect(useCalendarStore.getState().isEventCompleted(allDay.id)).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Mark complete' }));
+  expect(useCalendarStore.getState().isEventCompleted(allDay.id)).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Hide from Spacetime' }));
+  expect(useCalendarStore.getState().deletedEventIds).toContain(allDay.id);
+  expect(mocks.invoke).not.toHaveBeenCalled();
+});
+
+it('asks which recurring instances should get the tag before changing anything', () => {
+  const first = { ...event, recurringEventId: 'series' };
+  const next = { ...first, id: 'later' };
+  const initialCategories = useLibraryStore.getState().categories;
+  const initialLoaded = useBillingStore.getState().loaded;
+  const initialClientLoaded = useClientStore.getState().loaded;
+  try {
+    useLibraryStore.setState({ categories: [{ value: 'studio', label: 'Studio' }] });
+    useBillingStore.setState({ loaded: true });
+    useClientStore.setState({ loaded: true });
+    useCalendarStore.setState({ events: [first], editingEventId: first.id });
+    render(<CalendarEventEditPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Tag' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find a tag' }), { target: { value: 'Studio' } });
+    fireEvent.click(screen.getByText('Studio', { exact: true }));
+    expect(screen.getByText('Tag all recurring events?')).toBeInTheDocument();
+    expect(useCalendarStore.getState().eventCategories).toEqual({});
+    fireEvent.click(screen.getByRole('button', { name: 'All instances' }));
+    expect(calendarEventCategory(next, useCalendarStore.getState().eventCategories)).toBe('studio');
+  } finally {
+    useLibraryStore.setState({ categories: initialCategories });
+    useBillingStore.setState({ loaded: initialLoaded });
+    useClientStore.setState({ loaded: initialClientLoaded });
+  }
 });

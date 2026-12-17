@@ -1,3 +1,4 @@
+import { useWeekPosition } from '@/hooks/useWeekPosition';
 /**
  * WeekListView — read/scan list view for the week.
  * Stacks 7 day sections, each a sticky header + task rows. Tap row to edit;
@@ -14,7 +15,7 @@ import { useDragHandoffStore } from '@/store/dragHandoffStore';
 import { useCalendarStore } from '@/store/calendarStore';
 import { useCurrentTime, formatTime12h, getWeekBounds } from '@/hooks/useCurrentTime';
 import { ChevronLeft, ChevronRight, ChevronsRight } from 'lucide-react';
-import { DurationGlyph } from '@/components/DurationGlyph';
+import { formatMinutes } from '@/lib/analytics';
 import { useTimezoneStore } from '@/store/timezoneStore';
 import { shouldShowScheduledTask } from '@/utils/taskVisibility';
 
@@ -57,15 +58,8 @@ export function WeekListView() {
   const showCompletedTasks = useTimezoneStore((s) => s.showCompletedTasks);
 
   // Week navigation: anchor on a date, derive the Mon→Sun bounds.
-  const [anchor, setAnchor] = useState(today);
-  const { start: weekStart, end: weekEnd } = getWeekBounds(anchor);
-  // Shift the list by 3 days (Thu→Wed slice) when toggled. Defaults on
-  // for Thu/Fri/Sat/Sun so the user opens onto the relevant half of the week.
-  const [dayShift, setDayShift] = useState(() => {
-    const d = new Date();
-    const dow = d.getDay();
-    return dow === 0 || dow >= 4 ? 3 : 0;
-  });
+  const {weekOffset, setWeekOffset, dayShift, setDayShift} = useWeekPosition();
+  const { start: weekStart } = getWeekBounds(addDaysToDate(today, weekOffset * 7));
 
   // Build the array of 7 ISO date strings for this week, offset by dayShift.
   const weekDays: string[] = [];
@@ -175,32 +169,16 @@ export function WeekListView() {
       nowMinutes >= timeStrToMinutes(task.time!) &&
       nowMinutes < timeStrToMinutes(task.time!) + task.duration!;
 
-    // Status label
-    let statusLabel: string;
-    if (task.completed) statusLabel = 'DONE';
-    else if (task.time) statusLabel = formatTime12h(task.time).replace(/\s?(AM|PM)/i, (m) => ` ${m.trim().charAt(0)}`);
-    else statusLabel = 'TODO';
-
-    // Time stays a uniform dark grey regardless of state (except current/completed cues)
-    const statusColor = task.completed
-      ? 'text-muted-foreground/40'
-      : isCurrentTask
-        ? 'text-primary'
-        : 'text-foreground/70';
-
-    // Title color reflects the task's mobility (priority) tag.
-    // Use the fill variant so colors are saturated/visible (stroke can be very pale).
-    const priorityVar = `hsl(var(--priority-${task.priority ?? 0}-fill))`;
-    const titleClass = task.completed
-      ? 'text-muted-foreground/50 line-through'
-      : isPast
-        ? 'opacity-60'
-        : '';
+    // "10 am", "3:30 pm"; untimed tasks leave the column empty.
+    const timeLabel = task.time ? formatTime12h(task.time).replace(':00', '').toLowerCase() : '';
 
     return (
       <div
         key={task.id}
-        className="w-full flex items-baseline gap-4 px-1 py-1.5 hover:bg-muted/20 rounded-sm transition-colors select-none"
+        className="paper-list-row select-none"
+        data-completed={!!task.completed}
+        data-current={isCurrentTask || undefined}
+        data-past={isPast || undefined}
         onPointerDown={(e) => {
           if (e.pointerType === 'mouse' && e.button !== 0) return;
           if (useCarryStore.getState().carried) return;
@@ -262,72 +240,60 @@ export function WeekListView() {
           window.addEventListener('pointercancel', onUp);
         }}
       >
-        {/* Priority dot — colored by task mobility */}
-        <span
-          aria-hidden
-          className="flex-shrink-0 self-center w-2 h-2 rounded-full"
-          style={{ backgroundColor: priorityVar }}
-        />
-        {/* Time / status chip — tappable to portal into week schedule */}
+        {/* Time — tap to see it on the week grid */}
         <button
           onClick={(e) => {
             e.stopPropagation();
             if (task.time) enterWeekScheduleForTask(task);
           }}
-          className={`w-16 flex-shrink-0 text-left text-[10px] font-mono font-medium tracking-[0.15em] tabular-nums whitespace-nowrap active:bg-muted/40 rounded-sm -mx-1 px-1 py-0.5 transition-colors ${statusColor}`}
+          className="paper-list-time"
+          tabIndex={task.time ? 0 : -1}
+          aria-label={task.time ? `Show ${task.title} at ${timeLabel} on the week grid` : undefined}
         >
-          {statusLabel}
+          {timeLabel}
         </button>
         {/* Title — tap to edit, double-tap to complete */}
-        <button
-          onClick={() => handleTaskTap(task.id)}
-          className={`flex-1 min-w-0 text-left text-[15px] font-display leading-snug truncate active:bg-muted/40 rounded-sm -mx-1 px-1 py-0.5 transition-colors ${task.completed ? 'text-muted-foreground/50 line-through' : isPast ? 'text-foreground/50' : 'text-foreground'}`}
-        >
+        <button onClick={() => handleTaskTap(task.id)} className="paper-list-title">
           {task.title}
-          {task.duration ? <DurationGlyph minutes={task.duration} size={14} className="ml-2" /> : null}
+          {task.completed && <span className="paper-list-check" aria-label="Completed" />}
         </button>
+        <span className="paper-list-duration">{task.duration ? formatMinutes(task.duration) : ''}</span>
       </div>
     );
   };
 
   return (
-    <div className="max-w-3xl mx-auto px-3 sm:px-4">
+    <div className="max-w-3xl mx-auto px-6 sm:px-4">
       {/* Sticky week header */}
-      <div className="sticky top-[env(safe-area-inset-top)] sm:top-12 z-30 bg-background border-b border-border/30">
+      <div className="paper-list-head sticky top-[env(safe-area-inset-top)] sm:top-12 z-30 bg-background">
         <div className="py-3 flex items-center justify-between gap-2">
-          <h2 className="text-base sm:text-lg font-display font-bold text-foreground tracking-tight truncate">
+          <h2 className="paper-list-range truncate">
             {weekLabel}
           </h2>
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="paper-list-nav flex items-center shrink-0">
             <button
-              onClick={() => setAnchor((a) => addDaysToDate(a, -7))}
-              className="p-2 rounded-sm border border-border text-muted-foreground hover:text-foreground transition-colors"
+              onClick={() => setWeekOffset(o => o - 1)}
+              aria-label="Previous week"
             >
               <ChevronLeft size={14} strokeWidth={1.5} />
             </button>
             <button
-              onClick={() => setAnchor(today)}
-              className={`px-2.5 py-1.5 rounded-sm border border-border text-[10px] font-mono tracking-widest transition-colors ${
-                today >= rangeStart && today <= rangeEnd
-                  ? 'text-primary'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
+              onClick={() => { setWeekOffset(0); setDayShift(0); }}
+              aria-current={today >= rangeStart && today <= rangeEnd ? 'date' : undefined}
             >
-              TODAY
+              Today
             </button>
             <button
               onClick={() => setDayShift((s) => (s === 0 ? 3 : 0))}
               title={dayShift === 0 ? 'Shift forward 3 days' : 'Shift back 3 days'}
               aria-label={dayShift === 0 ? 'Shift forward 3 days' : 'Shift back 3 days'}
-              className={`p-2 rounded-sm border border-border transition-colors ${
-                dayShift !== 0 ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
-              }`}
+              aria-pressed={dayShift !== 0}
             >
               <ChevronsRight size={14} strokeWidth={1.5} />
             </button>
             <button
-              onClick={() => setAnchor((a) => addDaysToDate(a, 7))}
-              className="p-2 rounded-sm border border-border text-muted-foreground hover:text-foreground transition-colors"
+              onClick={() => setWeekOffset(o => o + 1)}
+              aria-label="Next week"
             >
               <ChevronRight size={14} strokeWidth={1.5} />
             </button>
@@ -339,25 +305,13 @@ export function WeekListView() {
           right-aligned at the top of the section. Tasks indent under the number
           column so the date stays visually dominant. Empty days still appear
           (faded) so the week's rhythm is preserved. */}
-      <div className="pt-6 pb-12 space-y-10">
+      <div className="paper-list pt-6 pb-12">
         {weekDays.map((date, dayIdx) => {
           const dayTasks = tasksFor(date);
           const isToday = date === today;
           const isPast = date < today;
           const dayDate = new Date(date + 'T12:00:00');
           const isEmpty = dayTasks.length === 0;
-
-          const weekdayColor = isToday
-            ? 'text-primary'
-            : isPast
-              ? 'text-muted-foreground/30'
-              : 'text-foreground';
-
-          const dateNumColor = isToday
-            ? 'text-primary'
-            : isPast
-              ? 'text-muted-foreground/40'
-              : 'text-foreground';
 
           return (
             <motion.section
@@ -366,31 +320,19 @@ export function WeekListView() {
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: dayIdx * 0.02 }}
             >
-              {/* Large weekday header — weekday name left, small date/month right */}
+              {/* "Wed 9", with Week's orange dot for today. */}
               <button
                 onClick={() => jumpToDay(date)}
-                className="w-full flex items-start justify-between gap-4 px-1 mb-3 group"
+                className="paper-list-day"
+                aria-current={isToday ? 'date' : undefined}
+                data-past={isPast || undefined}
               >
-                <span
-                  className={`text-4xl sm:text-5xl font-display font-bold uppercase leading-none tracking-tight ${weekdayColor} group-hover:opacity-80 transition-opacity`}
-                >
-                  {dayDate.toLocaleDateString('en-US', { weekday: 'long' })}
-                </span>
-                <div className="flex flex-col items-end leading-tight pt-1">
-                  <span className={`text-lg sm:text-xl font-display font-bold tabular-nums ${dateNumColor}`}>
-                    {dayDate.getDate()}
-                  </span>
-                  <span className={`text-xs font-display ${
-                    isPast ? 'text-muted-foreground/40' : 'text-muted-foreground'
-                  }`}>
-                    {dayDate.toLocaleDateString('en-US', { month: 'long' })}
-                  </span>
-                </div>
+                <span>{dayDate.toLocaleDateString('en-US', { weekday: 'short' })} {dayDate.getDate()}</span>
               </button>
 
               {/* Task rows — indented under the date number, kept compact */}
               {!isEmpty && (
-                <div className="flex flex-col gap-0.5 pl-1">
+                <div className="paper-list-rows">
                   {dayTasks.map((task) => renderRow(task, date))}
                 </div>
               )}
