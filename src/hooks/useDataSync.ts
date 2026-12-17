@@ -111,11 +111,17 @@ function setLibraryHideColumn(available: boolean) {
   libraryHideColumn = available;
   if (useLibraryStore.getState().hideAvailable !== available) useLibraryStore.setState({ hideAvailable: available });
 }
-async function detectLibraryHideColumn(rows: Array<Record<string, unknown>> | null) {
-  if (rows && rows.length > 0) return setLibraryHideColumn('hidden_until' in rows[0]);
-  // No rows to look at: ask for the column alone (a read; an unknown column is an error).
-  const { error } = await supabase.from('library_items').select('hidden_until').limit(1);
-  setLibraryHideColumn(!error);
+async function detectLibraryHideColumn(rows: Array<Record<string, unknown>> | null, userId: string): Promise<boolean> {
+  if (rows && rows.length > 0) return 'hidden_until' in rows[0];
+  // An empty library still needs a capability check. It is optional: failure
+  // must never prevent the user's tasks and categories from loading.
+  try {
+    const { error } = await supabase.from('library_items').select('hidden_until')
+      .eq('user_id', userId).limit(1);
+    return !error;
+  } catch {
+    return false;
+  }
 }
 
 function libraryItemToRow(item: LibraryTask, userId: string) {
@@ -429,6 +435,7 @@ let hadActiveSyncUser = false;
 function clearAllUserState(resetPreferences = true): boolean {
   syncStatus = 'idle';
   syncEpoch += 1;
+  setLibraryHideColumn(false);
   if (taskSaveTimeout) { clearTimeout(taskSaveTimeout); taskSaveTimeout = null; }
   if (libSaveTimeout) { clearTimeout(libSaveTimeout); libSaveTimeout = null; }
   if (catSaveTimeout) { clearTimeout(catSaveTimeout); catSaveTimeout = null; }
@@ -834,8 +841,9 @@ export async function loadFromDB(
     }
 
     const remoteTasks = (taskRes.data || []).map(rowToTask);
-    if (!options.skipLibrary) await detectLibraryHideColumn(libRes.data);
+    const hideColumnAvailable = options.skipLibrary ? libraryHideColumn : await detectLibraryHideColumn(libRes.data, userId);
     if (epoch !== syncEpoch || hasUnsavedChanges() || sessionIsSigningOut() || !ownsActiveCache(userId)) return false;
+    if (!options.skipLibrary) setLibraryHideColumn(hideColumnAvailable);
     const remoteItems = (libRes.data || []).map(rowToLibraryItem);
     const remoteCategories = (catRes.data || []).map(rowToCategory);
     const cachedTaskState = options.restart?.entries['task-storage'] ? JSON.parse(options.restart.entries['task-storage']).state : null;

@@ -259,3 +259,27 @@ it('parses and saves natural-language due dates, durations, and tags appended to
     vi.useRealTimers();
   }
 });
+
+it('hides a Library task and returns it from the collapsed Hidden section', async () => {
+  const cache = await import('@/lib/ownedDeviceCache'); cache.openVerifiedOwnedCache(owner);
+  const { useLibraryStore: store } = await import('@/store/libraryStore');
+  const { useTaskStore } = await import('@/store/taskStore'); useTaskStore.setState({ viewMode: 'day' });
+  const id = store.getState().addFromSchedule({ title: 'Order lumber' });
+  store.setState({ panelOpen: true, sidebarMode: true, hideAvailable: true });
+  const { LibraryPanel } = await import('@/components/LibraryPanel');
+  const { LibraryDetailPane } = await import('@/components/LibraryDetailPane');
+  const editor = render(<LibraryDetailPane item={store.getState().items.find(item => item.id === id)!} onClose={() => {}} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Hide until', exact: true }));
+  fireEvent.click(screen.getByRole('menuitem', { name: /Tomorrow/ }));
+  expect(store.getState().items.find(item => item.id === id)?.hiddenUntil).toBeTruthy();
+  // Close the editor before examining the collapsed section.
+  editor.unmount();
+  render(<LibraryPanel />);
+  const hidden = screen.getByRole('button', { name: 'Hidden tasks (1)' });
+  expect(hidden).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(hidden);
+  expect(screen.getByRole('button', { name: 'Show now' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Show now' }));
+  expect(store.getState().items.find(item => item.id === id)?.hiddenUntil).toBeUndefined();
+  expect(screen.queryByRole('button', { name: 'Hidden tasks (1)' })).not.toBeInTheDocument();
+});

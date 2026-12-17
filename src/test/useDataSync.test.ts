@@ -143,6 +143,29 @@ describe('useDataSync regression guard', () => {
     expect(deleteIn).not.toHaveBeenCalled();
   });
 
+  it.each(['supported', 'missing', 'offline'] as const)('loads normally with an empty Library when Hide until is %s', async (capability) => {
+    const probe = vi.fn(async () => {
+      if (capability === 'offline') throw new Error('Network unavailable');
+      return { data: [], error: capability === 'missing' ? { code: '42703' } : null };
+    });
+    const task = { id: crypto.randomUUID(), title: 'Original task', type: 'one-time', date: '2026-12-17', created_at: '2026-12-17T00:00:00Z' };
+    const from = vi.fn((table: string) => ({
+      select: (columns: string) => ({
+        eq: () => columns === 'hidden_until'
+          ? { limit: probe }
+          : { order: () => ({ range: async () => ({ data: table === 'tasks' ? [task] : [], error: null }) }) },
+      }),
+    }));
+    vi.doMock('@/integrations/supabase/client', () => ({ supabase: { from, auth: { getSession: async () => ({ data: { session: null } }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }) } } }));
+    const { loadFromDB } = await import('@/hooks/useDataSync');
+    const { useTaskStore } = await import('@/store/taskStore');
+    const { useLibraryStore } = await import('@/store/libraryStore');
+    expect(await loadFromDB('user-1')).toBe(true);
+    expect(useTaskStore.getState().tasks[0].title).toBe('Original task');
+    expect(useLibraryStore.getState().hideAvailable).toBe(capability === 'supported');
+    expect(probe).toHaveBeenCalledWith(1);
+  });
+
   it('loads task data across multiple backend pages instead of stopping at 1000 rows', async () => {
     const pageA = Array.from({ length: 1000 }, (_, i) => ({
       id: crypto.randomUUID(),

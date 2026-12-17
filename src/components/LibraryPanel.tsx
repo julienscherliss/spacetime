@@ -1494,7 +1494,7 @@ function HiddenSection({ onEdit }: { onEdit: (item: LibraryTask) => void }) {
   return (
     <section className="paper-library-hidden mt-6 px-1" aria-label="Hidden tasks">
       <button type="button" className="flex w-full items-center gap-1.5 py-2 text-[12px] text-muted-foreground hover:text-foreground transition-colors"
-        aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        aria-label={`Hidden tasks (${hidden.length})`} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <ChevronRight size={13} strokeWidth={1.5} className={`transition-transform ${open ? 'rotate-90' : ''}`} />
         <span>Hidden</span>
         <span className="ml-auto font-mono text-[11px] tabular-nums">{hidden.length}</span>
