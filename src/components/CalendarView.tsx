@@ -1,3 +1,4 @@
+import { useTaskRowPress } from '@/hooks/useTaskRowPress';
 import { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTaskStore, Task } from '@/store/taskStore';
@@ -214,9 +215,9 @@ export function CalendarView() {
     : [];
 
   // ─── Interactions matching DayListView ───────────────────
-  // Single tap → edit, double tap → toggle complete, long-press → carry,
-  // drag → portal into the day timeline with a drag handoff.
+  // Tap to edit; intentional hold → move or persistent carry.
   const lastTapRef = useRef<{ id: string; time: number } | null>(null);
+  const taskRowPress = useTaskRowPress(selectedDate);
   const handleTaskTap = useCallback((taskId: string) => {
     const now = Date.now();
     if (lastTapRef.current && lastTapRef.current.id === taskId && now - lastTapRef.current.time < 400) {
@@ -390,55 +391,15 @@ export function CalendarView() {
                   {selectedTasks.map((task) => (
                     <div
                       key={task.id}
-                      onPointerDown={(e) => {
-                        if (e.pointerType === 'mouse' && e.button !== 0) return;
-                        if (useCarryStore.getState().carried) return;
-                        const startX = e.clientX;
-                        const startY = e.clientY;
-                        const pointerId = e.pointerId;
-                        let holdTimer: number | null = window.setTimeout(() => {
-                          holdTimer = null;
-                          cleanup();
-                          carryPickup(task);
-                        }, 500);
-                        const canPortal = !!task.time && task.type !== 'group';
-                        const onMove = (ev: PointerEvent) => {
-                          const dx = Math.abs(ev.clientX - startX);
-                          const dy = Math.abs(ev.clientY - startY);
-                          if (dx <= 8 && dy <= 8) return;
-                          if (holdTimer != null) {
-                            window.clearTimeout(holdTimer);
-                            holdTimer = null;
-                          }
-                          cleanup();
-                          if (!canPortal) return;
-                          useDragHandoffStore.getState().setHandoff({
-                            taskId: task.id,
-                            pointerId,
-                            clientX: ev.clientX,
-                            clientY: ev.clientY,
-                            startedAt: Date.now(),
-                          });
+                      onPointerDown={(event) => taskRowPress.begin(event, () => carryPickup(task),
+                        task.time && task.type !== 'group' ? (ev) => {
+                          useDragHandoffStore.getState().setHandoff({ taskId: task.id, pointerId: ev.pointerId,
+                            pointerType: ev.pointerType, clientX: ev.clientX, clientY: ev.clientY, startedAt: Date.now() });
                           enterScheduleForDrag(task);
-                        };
-                        const onUp = () => {
-                          if (holdTimer != null) {
-                            window.clearTimeout(holdTimer);
-                            holdTimer = null;
-                          }
-                          cleanup();
-                        };
-                        const cleanup = () => {
-                          window.removeEventListener('pointermove', onMove);
-                          window.removeEventListener('pointerup', onUp);
-                          window.removeEventListener('pointercancel', onUp);
-                        };
-                        window.addEventListener('pointermove', onMove);
-                        window.addEventListener('pointerup', onUp);
-                        window.addEventListener('pointercancel', onUp);
-                      }}
+                        } : undefined)}
+                      onClickCapture={taskRowPress.captureClick}
                       onClick={() => handleTaskTap(task.id)}
-                      className="paper-list-row cursor-pointer select-none touch-none"
+                      className="paper-list-row cursor-pointer select-none touch-pan-y"
                       data-completed={!!task.completed}
                     >
                       <span className="paper-list-time">{task.time ? formatTime12h(task.time).replace(':00', '').toLowerCase() : ''}</span>

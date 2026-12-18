@@ -1,0 +1,55 @@
+.split-day { border-top: 1px solid var(--paper-line); margin-top: 6px; }
+.split-day-head, .split-day-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 10px;
+  align-items: start;
+}
+.split-day-head button {
+  min-height: 60px;
+  font: 500 19px/1.1 var(--paper-font);
+  letter-spacing: -.035em;
+  color: var(--paper-ink);
+}
+.split-day-grid section { position: relative; overflow: clip; isolation: isolate; }
+.split-day-track { position: absolute; left: -12px; right: 0; }
+.split-day-track [data-hour] > .font-mono {
+  font-size: 11px !important;
+  margin-top: 0 !important;
+  padding-right: 6px;
+  color: var(--paper-dim);
+  letter-spacing: -.04em;
+}
+.split-day-track .paper-subline { display: none; }
+.split-day-track [data-paper-task] { --ui-space-md: 6px; }
+
+@media (min-width: 768px) {
+  .split-day { margin-top: 0; border-top: 0; }
+  .split-day-head, .split-day-grid { column-gap: clamp(20px, 2.4vw, 40px); }
+  .split-day-head button { min-height: 48px; font-weight: 400; }
+  .split-day-head button:hover { text-decoration: underline; text-underline-offset: 5px; }
+  .split-day-track { left: 0; }
+  .split-day-track [data-hour] > .font-mono { font-size: 12px !important; padding-right: 12px; }
+  .split-day-track [data-paper-task] { --ui-space-md: 10px; }
+}
+
+/* Independent visible fragments keep the title and current-task fill visible
+   on both sides of noon throughout a drag, not just after committing it. */
+.split-day .paper-drag-target.paper-split-drag-target {
+  color: var(--paper-ink);
+  background: var(--paper-fill);
+  border-width: 1px;
+}
+.split-day .paper-split-drag-title {
+  font: 400 var(--ui-task-title, 15px)/1.15 var(--paper-font);
+  letter-spacing: -.025em;
+}
+.split-day [data-scheduled-drag-fragment][data-current=true] .paper-split-drag-target {
+  background: var(--paper-ink);
+  color: var(--paper-fill);
+  border-color: var(--paper-ink);
+}
+.split-day [data-scheduled-drag-fragment][data-current=true] :is(.paper-create-meta, svg) {
+  color: var(--paper-fill);
+  opacity: .65;
+}

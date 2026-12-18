@@ -1,10 +1,11 @@
+import { useTaskRowPress } from '@/hooks/useTaskRowPress';
 import { useWeekPosition } from '@/hooks/useWeekPosition';
 /**
  * WeekListView — read/scan list view for the week.
  * Stacks 7 day sections, each a sticky header + task rows. Tap row to edit;
  * tap a day header to jump into the day's timeline view. Keeps the same row
  * visual language as DayListView (dot · time · title · duration) but trimmed:
- * no drag-into-timeline portal, no inline gap/insert buttons. Optimised for
+ * intentional drag-into-timeline portal, no inline gap/insert buttons. Optimised for
  * weekly review at a glance.
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
@@ -84,6 +85,7 @@ export function WeekListView() {
 
   // Double-tap to complete (per-row)
   const lastTapRef = useRef<{ id: string; time: number } | null>(null);
+  const taskRowPress = useTaskRowPress(rangeStart, 250);
   const handleTaskTap = useCallback((taskId: string) => {
     const now = Date.now();
     if (lastTapRef.current && lastTapRef.current.id === taskId && now - lastTapRef.current.time < 400) {
@@ -175,70 +177,17 @@ export function WeekListView() {
     return (
       <div
         key={task.id}
-        className="paper-list-row select-none"
+        className="paper-list-row select-none touch-pan-y"
         data-completed={!!task.completed}
         data-current={isCurrentTask || undefined}
         data-past={isPast || undefined}
-        onPointerDown={(e) => {
-          if (e.pointerType === 'mouse' && e.button !== 0) return;
-          if (useCarryStore.getState().carried) return;
-          const startX = e.clientX;
-          const startY = e.clientY;
-          const pointerId = e.pointerId;
-          const startedAt = Date.now();
-          // Mirror timeline drag gating: 250ms lock window during which any
-          // movement is treated as a scroll and aborts the gesture.
-          const LOCK_MS = 250;
-          const MOVE_THRESHOLD = 10;
-          let holdTimer: number | null = window.setTimeout(() => {
-            holdTimer = null;
-            cleanup();
-            carryPickup(task);
-          }, 500);
-          const canPortal = !!task.time && task.type !== 'group';
-          const onMove = (ev: PointerEvent) => {
-            const dx = Math.abs(ev.clientX - startX);
-            const dy = Math.abs(ev.clientY - startY);
-            if (dx <= MOVE_THRESHOLD && dy <= MOVE_THRESHOLD) return;
-            if (Date.now() - startedAt < LOCK_MS) {
-              if (holdTimer != null) {
-                window.clearTimeout(holdTimer);
-                holdTimer = null;
-              }
-              cleanup();
-              return;
-            }
-            if (holdTimer != null) {
-              window.clearTimeout(holdTimer);
-              holdTimer = null;
-            }
-            cleanup();
-            if (!canPortal) return;
-            useDragHandoffStore.getState().setHandoff({
-              taskId: task.id,
-              pointerId,
-              clientX: ev.clientX,
-              clientY: ev.clientY,
-              startedAt: Date.now(),
-            });
+        onPointerDown={(event) => taskRowPress.begin(event, () => carryPickup(task),
+          task.time && task.type !== 'group' ? (ev) => {
+            useDragHandoffStore.getState().setHandoff({ taskId: task.id, pointerId: ev.pointerId,
+              pointerType: ev.pointerType, clientX: ev.clientX, clientY: ev.clientY, startedAt: Date.now() });
             enterWeekScheduleForTask(task);
-          };
-          const onUp = () => {
-            if (holdTimer != null) {
-              window.clearTimeout(holdTimer);
-              holdTimer = null;
-            }
-            cleanup();
-          };
-          const cleanup = () => {
-            window.removeEventListener('pointermove', onMove);
-            window.removeEventListener('pointerup', onUp);
-            window.removeEventListener('pointercancel', onUp);
-          };
-          window.addEventListener('pointermove', onMove);
-          window.addEventListener('pointerup', onUp);
-          window.addEventListener('pointercancel', onUp);
-        }}
+          } : undefined)}
+        onClickCapture={taskRowPress.captureClick}
       >
         {/* Time — tap to see it on the week grid */}
         <button

@@ -14,7 +14,7 @@ const slides = [
   { key: 'LINKED RECURRENCE', src: featureRecurrence },
   { key: 'FOCUS MODE', src: featureFocus },
   { key: 'ANALYTICS', src: featureAnalytics },
-  { key: 'LIBRARY', src: featureLibrary },
+  { key: 'SPACE', src: featureLibrary },
 ];
 
 interface FeatureCarouselProps {
@@ -76,7 +76,7 @@ export function FeatureCarousel({ activeIndex = null, onSlideChange }: FeatureCa
                 aria-label={slide.key}
                 onEnded={() => emblaApi?.scrollNext()}
                 style={
-                  slide.key === 'LIBRARY'
+                  slide.key === 'SPACE'
                     ? { objectPosition: 'center top' }
                     : slide.key === 'FOCUS MODE'
                     ? { width: 'calc(100% + 10px)', marginLeft: '-5px', maxWidth: 'none' }

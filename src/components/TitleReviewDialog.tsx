@@ -47,7 +47,7 @@ export function TitleReviewDialog({ open, onOpenChange }: { open: boolean; onOpe
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent className="paper-pop paper-title-review max-w-[600px] max-h-[86dvh] flex flex-col gap-3 overflow-hidden">
       <DialogTitle>Review upcoming titles</DialogTitle>
-      <DialogDescription>Shorten outstanding tasks in your schedule, Limbo and Library. The original wording stays in Details. Calendar events, recurring tasks and completed work are left alone.</DialogDescription>
+      <DialogDescription>Shorten outstanding tasks in your schedule, Limbo and Space. The original wording stays in Details. Calendar events, recurring tasks and completed work are left alone.</DialogDescription>
       {pending && <div className="paper-title-review-status flex justify-between items-center gap-3"><span role="status">Checking titles on this device…</span><button className="underline" onClick={() => { scan.current++; setPending(false); }}>Stop checking</button></div>}
       {!rows.length && !pending && <p>No long upcoming titles to review.</p>}
       <div className="paper-title-review-rows">

@@ -6,7 +6,7 @@ import { libraryFieldsFromTask } from '@/store/libraryStore';
 import { useLibraryDuePrompt } from '@/components/LibraryDueDatePrompt';
 import { HoldToConfirmRing } from '@/components/HoldToConfirmRing';
 import { playUISound } from '@/utils/soundEngine';
-import { Archive } from 'lucide-react';
+import { CircleDashed } from 'lucide-react';
 
 const HOLD_DURATION_MS = 400;
 const ZONE_HEIGHT = 64;
@@ -138,14 +138,14 @@ export function InventoryDropZones() {
             {hoveredZone === 'library' ? (
               <HoldToConfirmRing progress={holdProgress} size={36} strokeWidth={2.5} />
             ) : (
-              <Archive size={16} className="text-muted-foreground/40" />
+              <CircleDashed size={16} className="text-muted-foreground/40" />
             )}
             <span className={`text-[10px] font-mono tracking-wider uppercase ${
               hoveredZone === 'library' ? 'text-primary/70' : 'text-muted-foreground/40'
             }`}>
               {hoveredZone === 'library' 
-                ? (holdProgress >= 1 ? 'LIBRARY' : 'HOLD TO SEND TO LIBRARY')
-                : 'LIBRARY'}
+                ? (holdProgress >= 1 ? 'SPACE' : 'HOLD TO SEND TO SPACE')
+                : 'SPACE'}
             </span>
           </motion.div>
         )}

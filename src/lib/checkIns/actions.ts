@@ -87,7 +87,7 @@ export function executeCheckInAction(
 
     const stepDuration = params?.firstStep?.stepDuration ?? CHECK_IN_POLICY.minStepDurationMinutes;
     if (!isValidStepSplit(originalDuration, stepDuration)) {
-      return { ok: false, error: 'Choose a shorter step so at least 15 minutes remain in Library.' };
+      return { ok: false, error: 'Choose a shorter step so at least 15 minutes remain in Space.' };
     }
     if (task.time) {
       const slots = getOccupiedSlots(taskStore.tasks, task.date, task.id, taskStore.routinesEnabled);
@@ -185,7 +185,7 @@ export function executeCheckInAction(
       checkIns.completePromptWithOutcome(taskId, actionId, 'acted');
 
       if (actionId === 'start_15m') {
-        toast(`${stepDuration}m scheduled · ${remainder}m returned to Library`, {
+        toast(`${stepDuration}m scheduled · ${remainder}m returned to Space`, {
           action: { label: 'Undo', onClick: () => undo() },
           duration: 5000,
         });
@@ -240,7 +240,7 @@ export function executeCheckInAction(
 
   if (actionId === 'revisit_next_week' || actionId === 'revisit_next_month') {
     if (task.dueDate) {
-      const msg = 'Existing deadlines are preserved; use Change due date or Return to Library.';
+      const msg = 'Existing deadlines are preserved; use Change due date or Return to Space.';
       checkIns.setPromptError(msg);
       return { ok: false, error: msg };
     }

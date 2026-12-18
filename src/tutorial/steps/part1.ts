@@ -29,16 +29,16 @@ export const part1Steps: TutorialStep[] = [
     anchor: null,
     title: 'Welcome to Spacetime',
     body:
-      'Spacetime helps you organize your life across time. Add tasks to your Library, give them a due date, and let the system quietly surface what matters.',
+      'Spacetime helps you organize your life across time. Add tasks to Space, give them a due date, and let the system quietly surface what matters.',
     cta: 'Continue',
   },
   {
     id: 'library-intro',
     anchor: 'library-button',
-    body: 'Your Library is where tasks live before they need attention.',
+    body: 'Your Space is where tasks live before they need attention.',
     body2:
-      'Every task gets a due date so Spacetime can understand where it exists in time.',
-    cta: 'Open Library',
+      'Give tasks a due date when they have a deadline, or leave them unscheduled until you are ready.',
+    cta: 'Open Space',
     awaitEvent: 'tutorial:library-opened',
   },
   {
@@ -75,7 +75,7 @@ export const part1Steps: TutorialStep[] = [
     noDim: true,
     dockBottom: true,
     body:
-      'Tasks can be moved to your schedule too. Press and hold a Library task, then click onto your schedule to place it.',
+      'Tasks can be moved to your schedule too. Press and hold a Space task, then click onto your schedule to place it.',
     cta: null,
     awaitEvent: 'tutorial:task-scheduled',
   },

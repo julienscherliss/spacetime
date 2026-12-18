@@ -39,7 +39,7 @@ function useEscape(onDone: () => void) {
   ref.current = onDone;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[data-attachment-preview]')) return;
       event.preventDefault();
       event.stopPropagation();
       ref.current();

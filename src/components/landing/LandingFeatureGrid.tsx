@@ -38,7 +38,7 @@ const features = [
   },
   {
     icon: Zap,
-    label: 'LIBRARY',
+    label: 'SPACE',
     desc: 'Tasks without a day. A staging area for things that matter but don\'t have a slot yet.',
   },
 ];

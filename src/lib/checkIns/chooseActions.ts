@@ -127,7 +127,7 @@ export function chooseCheckInActions(
       {
         id: 'return_and_clear_due',
         family: 'library',
-        label: 'Library · Remove due date',
+        label: 'Space · Remove due date',
         requiresConfirm: true,
         reason: 'Repeatedly past deadline with later schedule',
       },
@@ -189,9 +189,9 @@ export function chooseCheckInActions(
       {
         id: 'revisit_next_week',
         family: 'revisit',
-        label: 'Library · Due in a week',
+        label: 'Space · Due in a week',
         targetDate: weekDueDate,
-        reason: 'Undated repeated deferrals benefit from Library due in a week',
+        reason: 'Undated repeated deferrals benefit from Space due in a week',
       },
       history.checkInIndex === 1 ? 85 : history.checkInIndex >= 2 ? 64 : 62,
     );
@@ -202,9 +202,9 @@ export function chooseCheckInActions(
       {
         id: 'revisit_next_month',
         family: 'revisit',
-        label: 'Library · Due in a month',
+        label: 'Space · Due in a month',
         targetDate: monthDueDate,
-        reason: 'Longer-term Library deferral for undated repeated slippage',
+        reason: 'Longer-term Space deferral for undated repeated slippage',
       },
       history.checkInIndex >= 2 ? 84 : 50,
     );
@@ -216,9 +216,9 @@ export function chooseCheckInActions(
       {
         id: 'return_to_library',
         family: 'library',
-        label: 'Return to Library',
+        label: 'Return to Space',
         reason: context.durationMinutes <= 15
-          ? 'Short task fits cleanly in Library without splitting'
+          ? 'Short task fits cleanly in Space without splitting'
           : 'Unschedule without losing task or deadline',
       },
       !repeatedlyOverdue ? (history.checkInIndex === 0 ? 74 : 58) : 40,

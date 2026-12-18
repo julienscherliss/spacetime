@@ -65,7 +65,7 @@ function WaitingRoomItem({ task, onClosePanel }: { task: Task; onClosePanel: () 
             Mark done
           </DropdownMenuItem>
           <DropdownMenuItem className="paper-pop-option" onSelect={moveToLibrary}>
-            Move to Library
+            Move to Space
           </DropdownMenuItem>
           <DropdownMenuItem className="paper-pop-option paper-limbo-delete" onSelect={() => useTaskStore.getState().deleteTask(task.id)}>
             Delete

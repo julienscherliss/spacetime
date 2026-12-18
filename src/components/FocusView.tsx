@@ -428,6 +428,43 @@ export function FocusView() {
     setEditingTask(taskId);
   }, [focusedTask, navigatePanel, setEditingTask]);
 
+  // A single pointer click opens after the same 400ms window as Day/Week.
+  // Keep the pending tap at the panel level so switching views cannot open a
+  // stale editor, and read the live task when toggling completion.
+  const pendingTodayTap = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const openTodayTaskRef = useRef(handleDayListTap);
+  openTodayTaskRef.current = handleDayListTap;
+  const cancelTodayTap = useCallback(() => {
+    if (pendingTodayTap.current) clearTimeout(pendingTodayTap.current.timer);
+    pendingTodayTap.current = null;
+  }, []);
+  useEffect(() => cancelTodayTap, [activePanel, cancelTodayTap]);
+
+  const handleDayListPress = useCallback((id: string, keyboard: boolean) => {
+    const previous = pendingTodayTap.current;
+    cancelTodayTap();
+    if (keyboard) {
+      openTodayTaskRef.current(id);
+      return;
+    }
+    if (previous?.id === id) {
+      const store = useTaskStore.getState();
+      const live = store.tasks.find(t => t.id === id && t.archiveReason !== 'deleted' && t.archiveReason !== 'archived');
+      if (!live) return;
+      if (live.completed) store.uncompleteTask(id);
+      else store.completeTask(id);
+      navigator.vibrate?.(20);
+      return;
+    }
+    pendingTodayTap.current = {
+      id,
+      timer: setTimeout(() => {
+        pendingTodayTap.current = null;
+        openTodayTaskRef.current(id);
+      }, 400),
+    };
+  }, [cancelTodayTap]);
+
   return (
     <div
       ref={focusContainerRef}
@@ -484,7 +521,8 @@ export function FocusView() {
               nowMinutes={nowMinutes}
               focusedTask={focusedTask}
               focusedRemaining={remaining}
-              onTaskTap={handleDayListTap}
+              onTaskTap={id => { cancelTodayTap(); handleDayListTap(id); }}
+              onTaskPress={handleDayListPress}
               onBack={() => navigatePanel('main')}
             />
           </motion.div>
@@ -582,6 +620,7 @@ interface FocusDayListPanelProps {
   focusedTask: Task | undefined;
   focusedRemaining: number;
   onTaskTap: (id: string) => void;
+  onTaskPress: (id: string, keyboard: boolean) => void;
   onBack: () => void;
 }
 
@@ -593,6 +632,7 @@ function FocusDayListPanel({
   focusedTask,
   focusedRemaining,
   onTaskTap,
+  onTaskPress,
   onBack,
 }: FocusDayListPanelProps) {
   const activeRowRef = useRef<HTMLButtonElement>(null);
@@ -682,7 +722,7 @@ function FocusDayListPanel({
         key={task.id}
         ref={isCurrent && !isChild ? activeRowRef : undefined}
         type="button"
-        onClick={() => onTaskTap(task.id)}
+        onClick={(event) => onTaskPress(task.id, event.detail === 0)}
         aria-current={isCurrent && !task.completed ? 'time' : undefined}
         data-current={isCurrent && !task.completed ? 'true' : undefined}
         data-completed={task.completed ? 'true' : undefined}
@@ -1311,7 +1351,7 @@ function FocusActions({ task, remaining, onContinued, align = 'center' }: {
     const error = continueLater(task, split.remaining);
     setOpen(false);
     if (error) return toast.error(error);
-    toast.success(split.remaining > 0 ? `${formatDurationCompact(split.remaining)} saved to Library` : 'Marked complete');
+    toast.success(split.remaining > 0 ? `${formatDurationCompact(split.remaining)} saved to Space` : 'Marked complete');
     onContinued?.();
   }
 
@@ -1336,7 +1376,7 @@ function FocusActions({ task, remaining, onContinued, align = 'center' }: {
               </div>
               {split.remaining > 0 && (
                 <div className="paper-focus-popover-row">
-                  <span>Return to Library</span>
+                  <span>Return to Space</span>
                   <span>{formatDurationCompact(split.remaining)}</span>
                 </div>
               )}
@@ -1433,7 +1473,7 @@ function MainFocusPanel({
             </>
           )}
           <button type="button" onClick={onOpenChooser} className="paper-focus-free-cta">
-            Choose from Library <span aria-hidden="true">→</span>
+            Choose from Space <span aria-hidden="true">→</span>
           </button>
 
           {lastCompleted && (
@@ -1672,7 +1712,7 @@ function FreeTimeTaskChooser({
     const startTime = minutesToTime(nowMinutes);
     if (candidate.kind === 'library') {
       if (!scheduleLibraryItem(candidate.id, today, startTime, candidate.duration)) {
-        toast.error('This task is no longer in the Library.');
+        toast.error('This task is no longer in Space.');
         return;
       }
     } else {

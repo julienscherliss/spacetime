@@ -330,7 +330,7 @@ export function LibraryDetailPane({ item, onClose }: LibraryDetailPaneProps) {
         <span className="text-[10px] font-mono tracking-[0.14em] text-muted-foreground/50">Details</span>
         <button
           onClick={handleClose}
-          aria-label="Close library details"
+          aria-label="Close Space details"
           className="p-1.5 text-muted-foreground/50 hover:text-foreground transition-colors"
         >
           <X size={16} strokeWidth={1.5} />

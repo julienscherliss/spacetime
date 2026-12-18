@@ -46,7 +46,7 @@ export function InlineLibraryDetails({ details, canAdd, onAdd, detectedDuration 
   const options = durationOptions.includes(displayDuration)
     ? durationOptions
     : [...durationOptions, displayDuration].sort((a, b) => a - b);
-  return <div id={details.regionId} role="region" aria-label="New library item details"
+  return <div id={details.regionId} role="region" aria-label="New Space task details"
     className="mt-2 space-y-3 max-h-[min(50dvh,24rem)] overflow-y-auto overscroll-contain pr-1">
     <textarea aria-label="Details" placeholder="Details…" rows={3} value={draft.note}
       onChange={event => setDraft(previous => ({ ...previous, note: event.target.value }))}

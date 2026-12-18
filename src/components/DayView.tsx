@@ -1,3 +1,4 @@
+import { SplitDay } from './SplitDay';
 import { ScheduleRail } from './ScheduleRail';
 import { LimboPreview } from './LimboPreview';
 import { getScheduleTopOffset, getScheduleViewportHeight, getTimelineMinScale, getTimelineContentTop, getTimelineScrollTop, getTimelineScrollContainer, scrollTimelineTo } from '@/lib/scheduleViewport';
@@ -11,7 +12,7 @@ import { useCalendarStore } from '@/store/calendarStore';
 import { useTouchDragStore } from '@/store/touchDragStore';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
 import { useCarryStore } from '@/store/carryStore';
-import { useCurrentTime } from '@/hooks/useCurrentTime';
+import { minutesToTime, useCurrentTime } from '@/hooks/useCurrentTime';
 import { TimelineColumn, START_HOUR, HOURS, setEffectiveTimelineHours } from '@/components/TimelineColumn';
 import { BlockedModal } from '@/components/BlockedModal';
 import { useTimeScale, useTimelineZoomActions, SCALE_MAX, animatePinchZoom, getEffectiveMax } from '@/hooks/useTimeScale';
@@ -31,6 +32,16 @@ function addDaysToDate(dateStr: string, days: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+export interface DayOverviewProps {
+  tasks: Task[];
+  date: string;
+  nowMinutes: number;
+  isToday: boolean;
+  startHour: number;
+  endHour: number;
+  expand: (minutes: number) => void;
+}
+
 export function DayView() {
   const { tasks, routinesEnabled, generateRecurringInstances, navigateToDate, setNavigateToDate,
     currentDate, setCurrentDate,
@@ -46,6 +57,12 @@ export function DayView() {
   const scheduledDragExpandedEnd = useScheduledDragStore((s) => s.expandedEndHour);
   const showCompletedSetting = useTimezoneStore((s) => s.showCompletedTasks);
   const isMobile = useIsMobile();
+  const [expanded, setExpanded] = useState(false);
+  const Overview = !expanded && !showListReturn ? SplitDay : undefined;
+  const expand = useCallback((minutes: number) => {
+    setExpanded(true);
+    setListReturnZoom({ taskTime: minutesToTime(minutes), taskDuration: 60 });
+  }, [setListReturnZoom]);
   const { minutes: nowMinutes, dateStr: today } = useCurrentTime(15000);
   const [selectedDate, _setSelectedDate] = useState(navigateToDate || currentDate || today);
   const completedLibraryTasks = useMemo(() => {
@@ -246,11 +263,12 @@ export function DayView() {
   
   // Bind zoom gestures to the timeline scrollport on desktop, page on mobile
   useEffect(() => {
+    if (Overview) return;
     const el = getTimelineScrollContainer(scrollRef.current) ?? document.documentElement;
     const cleanScroll = bindScrollZoom(el);
     const cleanPinch = bindPinchZoom(el);
     return () => { cleanScroll?.(); cleanPinch?.(); };
-  }, [bindScrollZoom, bindPinchZoom, isMobile]);
+  }, [bindScrollZoom, bindPinchZoom, isMobile, Overview]);
 
   // Trackpad horizontal swipe for day navigation
   const dayContainerRef = useRef<HTMLDivElement>(null);
@@ -270,7 +288,7 @@ export function DayView() {
 
   const isNavigationGestureBlocked = useCallback((target?: EventTarget | null) => {
     const el = target as HTMLElement | null;
-    if (el?.closest('[data-task-block], [data-cluster-block], button, input, textarea, select, [data-touch-ignore]')) {
+    if (el?.closest('button, input, textarea, select, [data-touch-ignore]')) {
       return true;
     }
 
@@ -278,7 +296,6 @@ export function DayView() {
     return Boolean(
       useTouchDragStore.getState().dragging ||
       useCarryStore.getState().carried ||
-      scheduledDrag.taskId ||
       scheduledDrag.active
     );
   }, []);
@@ -297,7 +314,7 @@ export function DayView() {
   }, [isNavigationGestureBlocked, resetSwipeGesture]);
 
   const handleTouchMove = useCallback((e: React.TouchEvent) => {
-    if (isNavigationGestureBlocked(e.target)) {
+    if (e.defaultPrevented || isNavigationGestureBlocked(e.target)) {
       resetSwipeGesture();
       return;
     }
@@ -311,7 +328,7 @@ export function DayView() {
   }, [isNavigationGestureBlocked, resetSwipeGesture]);
 
   const handleTouchEnd = useCallback((e: React.TouchEvent) => {
-    if (isNavigationGestureBlocked(e.target)) {
+    if (e.defaultPrevented || isNavigationGestureBlocked(e.target)) {
       resetSwipeGesture();
       return;
     }
@@ -346,6 +363,7 @@ export function DayView() {
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={resetSwipeGesture}
     >
       {!isMobile && <ScheduleRail start={selectedDate}
         previous={() => setSelectedDate(d => addDaysToDate(d, -1))}
@@ -407,7 +425,7 @@ export function DayView() {
               <span className="tracking-wider">EXIT ZOOM</span>
             </button>
           )}
-          <FitViewButton
+          {!Overview && <FitViewButton
             tasks={dayTasks}
             scrollRef={scrollRef as React.RefObject<HTMLElement>}
             hourHeight={hourHeight}
@@ -416,8 +434,18 @@ export function DayView() {
             resetZoom={resetZoom}
             nowMinutes={nowMinutes}
             hideButton={isMobile}
-          />
+          />}
         </div>
+        {expanded && !showListReturn && (
+          <button type="button" className="flex items-center gap-2 py-2 text-sm" onClick={() => {
+            setExpanded(false);
+            setClusterZoomed(false);
+            setListReturnZoom(null);
+            scrollTimelineTo(0);
+          }}>
+            <CornerUpLeft size={14} /> Split day
+          </button>
+        )}
         {isMobile && <LimboPreview compact />}
         {/* Keep all-day events with the pinned header so it cannot cover them on scroll. */}
         <div className="max-h-[28dvh] overflow-y-auto overscroll-contain">
@@ -442,18 +470,23 @@ export function DayView() {
           isolation: 'isolate',
         }}
       >
-        <TimelineColumn
-          date={selectedDate}
-          tasks={dayTasks}
-          nowMinutes={nowMinutes}
-          isToday={isToday}
-          showTimeLabels
-          hourHeight={hourHeight}
-          startHour={effectiveWindow.startHour}
-          endHour={effectiveWindow.endHour}
-          onZoomToCluster={handleZoomToCluster}
-          onZoomToSlot={handleZoomToSlot}
-        />
+        {Overview ? (
+          <Overview date={selectedDate} tasks={dayTasks} nowMinutes={nowMinutes} isToday={isToday}
+            startHour={effectiveWindow.startHour} endHour={effectiveWindow.endHour} expand={expand} />
+        ) : (
+          <TimelineColumn
+            date={selectedDate}
+            tasks={dayTasks}
+            nowMinutes={nowMinutes}
+            isToday={isToday}
+            showTimeLabels
+            hourHeight={hourHeight}
+            startHour={effectiveWindow.startHour}
+            endHour={effectiveWindow.endHour}
+            onZoomToCluster={handleZoomToCluster}
+            onZoomToSlot={handleZoomToSlot}
+          />
+        )}
         <EmptyCalendarHint visible={showEmptyHint} isMobile={isMobile} />
       </div>
       </div>

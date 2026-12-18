@@ -135,7 +135,7 @@ export function QuickAddBar() {
               className="paper-sheet w-full max-w-[560px]"
             >
               <div className="paper-sheet-head">
-                <span className="paper-sheet-destination">{parsed.time ? 'Schedule' : 'Add to Library'}</span>
+                <span className="paper-sheet-destination">{parsed.time ? 'Schedule' : 'Add to Space'}</span>
                 <button type="button" onClick={() => close()} aria-label="Close quick add" className="grid place-items-center w-11 h-11 -mr-3 text-muted-foreground hover:text-foreground transition-colors">
                   <X size={16} strokeWidth={1.5} />
                 </button>
@@ -151,8 +151,8 @@ export function QuickAddBar() {
                       if (e.key === 'Enter' && !input.match(/@\S*$/)) handleAdd();
                       if (e.key === 'Escape') close();
                     }}
-                    aria-label="Add to library"
-                    placeholder={hintPlaceholder(entryHint, 'Add to library…')}
+                    aria-label="Add to Space"
+                    placeholder={hintPlaceholder(entryHint, 'Add to Space…')}
                     className="paper-sheet-title-input w-full bg-transparent text-foreground placeholder:text-muted-foreground/50 focus:outline-none min-h-[44px]"
                   />
                   <TagAutocomplete
@@ -221,7 +221,7 @@ export function QuickAddBar() {
                   />
                   <LibraryExpandButton details={details} />
                   {!details.expanded && (
-                    <button type="button" onClick={() => handleAdd()} disabled={!parsed.title} aria-label="Add to Library"
+                    <button type="button" onClick={() => handleAdd()} disabled={!parsed.title} aria-label="Add to Space"
                       className="paper-sheet-add ml-auto shrink-0 min-h-11 px-2 disabled:opacity-40 disabled:cursor-default">
                       Add
                     </button>

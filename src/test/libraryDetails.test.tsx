@@ -29,8 +29,8 @@ it('expands descriptions with the view toggle, excludes subtasks, and remembers 
   const { LibraryPanel } = await import('@/components/LibraryPanel');
   const view = render(<LibraryPanel />);
   expect(view.container.querySelector('[data-library-description]')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Show library details' }));
-  expect(screen.getByRole('button', { name: 'Hide library details' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'Show Space details' }));
+  expect(screen.getByRole('button', { name: 'Hide Space details' })).toHaveAttribute('aria-pressed', 'true');
   expect(view.container.querySelectorAll('[data-library-description]')).toHaveLength(1);
   expect(view.container.querySelector('[data-library-description]')).toHaveTextContent('Read the background notes.');
   expect(screen.queryByText('Hidden checklist item')).not.toBeInTheDocument();
@@ -45,7 +45,7 @@ it('expands descriptions with the view toggle, excludes subtasks, and remembers 
   act(() => store.getState().setPanelOpen(true));
   const reopened = render(<LibraryPanel />);
   expect(reopened.container.querySelector('[data-library-description]')).not.toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Hide library details' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Hide Space details' }));
   expect(reopened.container.querySelector('[data-library-description]')).toBeNull();
 });
 
@@ -152,13 +152,13 @@ it('keeps full-screen Library typography aligned with sidebar mode and enlarges 
   });
   const { LibraryPanel } = await import('@/components/LibraryPanel');
   const view = render(<LibraryPanel />);
-  const sidebarInput = screen.getByRole('textbox', { name: 'Add to library' }) as HTMLInputElement;
+  const sidebarInput = screen.getByRole('textbox', { name: 'Add to Space' }) as HTMLInputElement;
   expect(view.container.querySelector('[data-library-panel]')).toHaveAttribute('data-library-mode', 'sidebar');
   expect(sidebarInput.className).not.toMatch(/text-\[14px\]|placeholder:text-\[12px\]/);
 
   act(() => store.getState().setSidebarMode(false));
   expect(view.container.querySelector('[data-library-panel]')).toHaveAttribute('data-library-mode', 'fullscreen');
-  const fullscreenInput = screen.getByRole('textbox', { name: 'Add to library' }) as HTMLInputElement;
+  const fullscreenInput = screen.getByRole('textbox', { name: 'Add to Space' }) as HTMLInputElement;
   expect(fullscreenInput.className).not.toMatch(/text-\[14px\]|placeholder:text-\[12px\]/);
   const rail = view.container.querySelector('.paper-library-rail');
   expect(rail).not.toBeNull();
@@ -185,7 +185,7 @@ it('opens Library in full-screen view instead of sidebar view when clicked from 
     </>,
   );
 
-  fireEvent.click(screen.getByRole('button', { name: /Library/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Space/ }));
   expect(store.getState().panelOpen).toBe(true);
   expect(store.getState().sidebarMode).toBe(false);
   expect(view.container.querySelector('[data-library-panel]')).toHaveAttribute('data-library-mode', 'fullscreen');

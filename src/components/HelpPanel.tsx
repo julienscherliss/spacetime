@@ -3,13 +3,13 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useTutorialStore } from '@/tutorial/tutorialStore';
 import {
   X, Search, Mouse, GripVertical, Focus, List,
-  CalendarDays, Grid3X3, Archive, Clock, BarChart3, Repeat,
+  CalendarDays, Grid3X3, CircleDashed, Clock, BarChart3, Repeat,
   Settings, Plus, ArrowUpDown, Tag, CheckCheck, Layers,
   HelpCircle, Hand, MoveHorizontal, ArchiveRestore,
   Link, Unlink, Copy, CalendarCheck, Paperclip, Shield,
   Moon, ListChecks, ExternalLink,
   DollarSign, FileText, Target, Users, Bell, Volume2,
-  Palette, MessageSquare, Inbox, BookOpen, Boxes, Inbox as InboxIcon,
+  Palette, MessageSquare, Inbox, BookOpen, Boxes,
 } from 'lucide-react';
 import { useTaskStore } from '@/store/taskStore';
 
@@ -44,7 +44,7 @@ const tips: HelpTip[] = [
   {
     id: 'views',
     title: 'Switch views',
-    description: 'Use the tab bar to switch between Focus, Day, Week, and Month views. Tap the Day tab twice to toggle between timeline and list layout.',
+    description: 'Use the tab bar to switch between Focus, Day, Week, and Month views. On mobile, Day opens with Morning and Afternoon side by side. Tap either heading or pinch outward to expand the timeline; tap Split day to return. Tap Day again to switch layouts.',
     icon: <List size={16} strokeWidth={1.5} />,
     category: 'navigation',
     keywords: ['view', 'focus', 'day', 'week', 'month', 'calendar', 'switch', 'tab', 'timeline', 'list'],
@@ -60,7 +60,7 @@ const tips: HelpTip[] = [
   {
     id: 'overflow-menu',
     title: 'More options menu',
-    description: 'On mobile, tap the ··· button (top right) to access Library, Waiting Room, Archive, Analytics, Tag Manager, and Settings.',
+    description: 'On mobile, tap Space in the bottom navigation for unscheduled tasks. Tap ··· for Archive, Insights, and Settings.',
     icon: <Layers size={16} strokeWidth={1.5} />,
     category: 'navigation',
     keywords: ['menu', 'more', 'overflow', 'mobile', 'dots', 'settings'],
@@ -102,10 +102,10 @@ const tips: HelpTip[] = [
   {
     id: 'task-check-ins',
     title: 'Task check-ins',
-    description: 'You can move any task freely. After 3 moves to a later day (configurable to 2, 3, or 5 in Settings → Task check-ins), a quiet check-in offers two practical alternatives alongside keeping your move — such as scheduling a 15-minute first step, returning to Library, setting a Library due date in a week or month, or updating a due date.\n\nTo stop check-ins on an individual task, open its menu (•••) and choose Skip check-ins for this task.',
+    description: 'You can move any task freely. After 3 moves to a later day (configurable to 2, 3, or 5 in Settings → Task check-ins), a quiet check-in offers two practical alternatives alongside keeping your move — such as scheduling a 15-minute first step, returning to Space, setting a Space due date in a week or month, or updating a due date.\n\nTo stop check-ins on an individual task, open its menu (•••) and choose Skip check-ins for this task.',
     icon: <Shield size={16} strokeWidth={1.5} />,
     category: 'tasks',
-    keywords: ['check-in', 'check-ins', 'move', 'postpone', 'first step', 'skip', 'library', 'revisit', 'settings'],
+    keywords: ['check-in', 'check-ins', 'move', 'postpone', 'first step', 'skip', 'space', 'library', 'revisit', 'settings'],
     openAction: 'toggle-settings',
     openLabel: 'Open Settings',
   },
@@ -164,7 +164,7 @@ const tips: HelpTip[] = [
   {
     id: 'drag-mobile',
     title: 'Press & hold to pick up (mobile)',
-    description: 'Press and hold a task for ~1 second until the ring fills, then drag to reposition. The hold prevents accidental moves while scrolling.',
+    description: 'Swipe normally to scroll. Hold a task still for about half a second and then drag to move it. Keep holding until the ring fills (about one second) to carry it across dates and tap to place.',
     icon: <Hand size={16} strokeWidth={1.5} />,
     category: 'gestures',
     keywords: ['hold', 'press', 'touch', 'mobile', 'pickup', 'ring', 'drag', 'long press'],
@@ -221,13 +221,13 @@ const tips: HelpTip[] = [
   // Features
   {
     id: 'library',
-    title: 'Task Library',
-    description: 'Store reusable task templates in the Library. Drag them onto the timeline to schedule. The source template stays in the Library — great for tasks you do regularly but aren\'t strict routines. Organize with categories.',
-    icon: <Archive size={16} strokeWidth={1.5} />,
+    title: 'Space',
+    description: 'Keep unscheduled tasks in Space. Add tags and due dates, hide tasks until a date, or drag them onto the timeline when you are ready to schedule them.',
+    icon: <CircleDashed size={16} strokeWidth={1.5} />,
     category: 'features',
-    keywords: ['library', 'template', 'reusable', 'store', 'drag', 'schedule'],
+    keywords: ['space', 'library', 'template', 'reusable', 'store', 'drag', 'schedule'],
     openAction: 'toggle-library',
-    openLabel: 'Open Library',
+    openLabel: 'Open Space',
   },
   {
     id: 'waiting-room',
@@ -351,11 +351,11 @@ const tips: HelpTip[] = [
   },
   {
     id: 'send-to-library',
-    title: 'Send tasks to the Library',
-    description: 'Drag a scheduled task off the timeline and onto the Library drop zone to turn it into a reusable template. You\'ll be prompted to set a due date — leave blank to keep it open-ended.',
-    icon: <InboxIcon size={16} strokeWidth={1.5} />,
+    title: 'Send tasks to Space',
+    description: 'Drag a scheduled task off the timeline and onto the Space drop zone to unschedule it. Choose a due date or leave it open-ended.',
+    icon: <CircleDashed size={16} strokeWidth={1.5} />,
     category: 'gestures',
-    keywords: ['send', 'library', 'template', 'drop', 'zone', 'unschedule', 'save', 'due date'],
+    keywords: ['send', 'space', 'library', 'template', 'drop', 'zone', 'unschedule', 'save', 'due date'],
   },
   {
     id: 'groups',

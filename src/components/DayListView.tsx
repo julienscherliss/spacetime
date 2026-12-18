@@ -1,3 +1,4 @@
+import { useTaskRowPress } from '@/hooks/useTaskRowPress';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { useTaskStore, Task } from '@/store/taskStore';
@@ -129,6 +130,7 @@ export function DayListView() {
   // Double-tap to complete
   const lastTapRef = useRef<{ id: string; time: number } | null>(null);
 
+  const taskRowPress = useTaskRowPress(selectedDate, 250);
   const handleTaskTap = (taskId: string) => {
     const now = Date.now();
     if (lastTapRef.current && lastTapRef.current.id === taskId && now - lastTapRef.current.time < 400) {
@@ -275,7 +277,7 @@ export function DayListView() {
   }, []);
 
   const handleTouchMove = useCallback((e: React.TouchEvent) => {
-    if (useTouchDragStore.getState().dragging) return;
+    if (useTouchDragStore.getState().dragging || e.defaultPrevented || useCarryStore.getState().carried) { touchStartRef.current = null; setSwiping(false); setSwipeOffset(0); return; }
     if (!touchStartRef.current || e.touches.length !== 1) return;
     const dx = e.touches[0].clientX - touchStartRef.current.x;
     const dy = e.touches[0].clientY - touchStartRef.current.y;
@@ -307,6 +309,7 @@ export function DayListView() {
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={() => { touchStartRef.current = null; setSwipeOffset(0); setSwiping(false); }}
     >
       {/* Sticky header: title + controls pinned together */}
       <div className="paper-list-head sticky top-[env(safe-area-inset-top)] sm:top-12 z-30 bg-background">
@@ -506,80 +509,17 @@ export function DayListView() {
       : 0;
     return (
       <div
-        className="paper-day-row relative w-full text-left"
+        className="paper-day-row relative w-full text-left touch-pan-y"
         data-completed={!!task.completed}
         data-current={isCurrentTask || undefined}
         data-child={isChild || undefined}
-        onPointerDown={(e) => {
-          if (e.pointerType === 'mouse' && e.button !== 0) return;
-          if (useCarryStore.getState().carried) return;
-
-          const startX = e.clientX;
-          const startY = e.clientY;
-          const pointerId = e.pointerId;
-          const startedAt = Date.now();
-          // Mirror timeline drag gating: for the first 250ms ANY movement is
-          // treated as a scroll — the gesture is abandoned without picking
-          // up or portaling the task. Only after the lock window can drag
-          // activation fire.
-          const LOCK_MS = 250;
-          const MOVE_THRESHOLD = 10;
-          // Long-press still = carry pickup (~500ms matches timeline behaviour).
-          let holdTimer: number | null = window.setTimeout(() => {
-            holdTimer = null;
-            cleanup();
-            carryPickup(task);
-          }, 500);
-          // Only scheduled tasks can be portaled into the timeline drag system.
-          const canPortal = !!task.time && task.type !== 'group';
-
-          const onMove = (ev: PointerEvent) => {
-            const dx = Math.abs(ev.clientX - startX);
-            const dy = Math.abs(ev.clientY - startY);
-            if (dx <= MOVE_THRESHOLD && dy <= MOVE_THRESHOLD) return;
-            // Within the lock window: any movement = user is scrolling.
-            // Bail out of the entire gesture so the page can scroll freely.
-            if (Date.now() - startedAt < LOCK_MS) {
-              if (holdTimer != null) {
-                window.clearTimeout(holdTimer);
-                holdTimer = null;
-              }
-              cleanup();
-              return;
-            }
-            // Movement before hold completes → portal into schedule view and
-            // hand off the in-flight drag to the matching TimelineTaskBlock.
-            if (holdTimer != null) {
-              window.clearTimeout(holdTimer);
-              holdTimer = null;
-            }
-            cleanup();
-            if (!canPortal) return;
-            useDragHandoffStore.getState().setHandoff({
-              taskId: task.id,
-              pointerId,
-              clientX: ev.clientX,
-              clientY: ev.clientY,
-              startedAt: Date.now(),
-            });
+        onPointerDown={(event) => taskRowPress.begin(event, () => carryPickup(task),
+          task.time && task.type !== 'group' ? (ev) => {
+            useDragHandoffStore.getState().setHandoff({ taskId: task.id, pointerId: ev.pointerId,
+              pointerType: ev.pointerType, clientX: ev.clientX, clientY: ev.clientY, startedAt: Date.now() });
             enterScheduleForDrag(task, { zoomToTask: true });
-          };
-          const onUp = () => {
-            if (holdTimer != null) {
-              window.clearTimeout(holdTimer);
-              holdTimer = null;
-            }
-            cleanup();
-          };
-          const cleanup = () => {
-            window.removeEventListener('pointermove', onMove);
-            window.removeEventListener('pointerup', onUp);
-            window.removeEventListener('pointercancel', onUp);
-          };
-          window.addEventListener('pointermove', onMove);
-          window.addEventListener('pointerup', onUp);
-          window.addEventListener('pointercancel', onUp);
-        }}
+          } : undefined)}
+        onClickCapture={taskRowPress.captureClick}
       >
         {/* Active-task playhead: thin accent left bar with vertical progress fill */}
         {isCurrentTask && (

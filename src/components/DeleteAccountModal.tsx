@@ -110,7 +110,7 @@ export function DeleteAccountModal({ open, onClose }: Props) {
                 </div>
                 <ul className="text-[11px] font-mono text-muted-foreground/80 leading-relaxed list-disc pl-4 mb-5 space-y-1">
                   <li>All tasks, routines, notes, and subtasks</li>
-                  <li>Library items, tags, and clients</li>
+                  <li>Space tasks, tags, and clients</li>
                   <li>Invoices and billing settings</li>
                   <li>Your profile and sign-in credentials</li>
                 </ul>

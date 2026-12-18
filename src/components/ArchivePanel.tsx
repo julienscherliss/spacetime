@@ -179,7 +179,7 @@ export function ArchivePanel({ open, onClose, focus }: ArchivePanelProps) {
   const entries: HistoryEntry[] = useMemo(() => filtered.map(r => {
     const when = new Date(r.archivedAt);
     const notes: string[] = [];
-    if (r.source === 'library') notes.push('from Library');
+    if (r.source === 'library') notes.push('from Space');
     if (view === 'all' && r.reason === 'deleted') notes.push('deleted');
     if (view === 'all' && r.reason === 'archived') notes.push('archived');
     if (billing?.ids.has(r.id)) notes.push('invoiced');
@@ -363,7 +363,7 @@ export function ArchivePanel({ open, onClose, focus }: ArchivePanelProps) {
                   onOpen={entry => { if (!entry.id.startsWith('lib:')) setEditingTask(entry.id); }}
                   actions={entry => (
                     <button type="button" onClick={() => restore(entry.id)}
-                      aria-label={`Restore ${entry.title}${entry.id.startsWith('lib:') ? ' to Library' : ''}`}>
+                      aria-label={`Restore ${entry.title}${entry.id.startsWith('lib:') ? ' to Space' : ''}`}>
                       Restore
                     </button>
                   )}

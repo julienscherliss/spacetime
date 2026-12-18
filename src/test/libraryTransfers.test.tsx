@@ -47,7 +47,7 @@ it('leaves a Limbo task active on Escape, then moves it with all shared fields w
   expect(screen.getByRole('region', { name: 'Limbo preview' })).toBeInTheDocument();
   const moveToLibrary = () => {
     fireEvent.keyDown(screen.getByRole('button', { name: 'Actions for Outline' }), { key: 'Enter' });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Library' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Space' }));
   };
   moveToLibrary();
   fireEvent.keyDown(window, { key: 'Escape' });
@@ -130,7 +130,7 @@ it('retains an unsaved editor draft and legacy attachments after cancelling', ()
   useTaskStore.setState({ editingTaskId: task.id });
   render(<><TaskEditPanel /><LibraryDueDatePrompt /></>);
   fireEvent.change(screen.getByPlaceholderText('Add details'), { target: { value: 'Editor draft' } });
-  fireEvent.click(screen.getByLabelText('Send to Library'));
+  fireEvent.click(screen.getByLabelText('Send to Space'));
   expect(useLibraryDuePrompt.getState().pending?.sourceTaskId).toBe(task.id);
   fireEvent.keyDown(window, { key: 'Escape' });
   const saved = useTaskStore.getState().tasks[0];

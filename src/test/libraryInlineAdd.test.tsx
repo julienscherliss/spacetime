@@ -34,17 +34,17 @@ it.each(['quick', 'sidebar', 'fullscreen'] as const)('keeps %s drafts inline and
   if (surface === 'fullscreen') useLibraryStore.setState({ sidebarMode: false });
   render(surface === 'quick' ? <QuickAddBar /> : <LibraryPanel />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand details' }));
-  const region = screen.getByRole('region', { name: 'New library item details' });
+  const region = screen.getByRole('region', { name: 'New Space task details' });
   expect(useLibraryStore.getState().items).toHaveLength(0);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: /^Add$/ })).toBeDisabled();
-  fireEvent.change(screen.getByRole('textbox', { name: 'Add to library' }), { target: { value: 'Prepare outline' } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Add to Space' }), { target: { value: 'Prepare outline' } });
   fireEvent.change(screen.getByLabelText('Details', { exact: true }), { target: { value: 'Read the brief first.' } });
   fireEvent.change(screen.getByLabelText('Duration'), { target: { value: '45' } });
   fireEvent.click(screen.getByRole('button', { name: /^Important$/ }));
   fireEvent.change(within(region).getAllByRole('textbox')[1], { target: { value: 'Uncommitted checklist line' } });
   fireEvent.click(screen.getByRole('button', { name: 'Collapse details' }));
-  expect(screen.queryByRole('region', { name: 'New library item details' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'New Space task details' })).not.toBeInTheDocument();
   expect(useLibraryStore.getState().items).toHaveLength(0);
   fireEvent.click(screen.getByRole('button', { name: 'Expand details' }));
   expect(screen.getByLabelText('Details', { exact: true })).toHaveValue('Read the brief first.');
@@ -56,7 +56,7 @@ it.each(['quick', 'sidebar', 'fullscreen'] as const)('keeps %s drafts inline and
     subtasks: [{ title: 'Uncommitted checklist line', completed: false }, { title: 'Typed just before saving', completed: false }] });
   expect(useLibraryDuePrompt.getState().pending).toBeNull();
   if (surface === 'quick') expect(useQuickAddStore.getState().open).toBe(false);
-  else expect(screen.getByRole('textbox', { name: 'Add to library' })).toHaveValue('');
+  else expect(screen.getByRole('textbox', { name: 'Add to Space' })).toHaveValue('');
 });
 
 it('discards an unsubmitted Quick Add draft on close and starts clean on reopening', () => {
@@ -73,7 +73,7 @@ it('discards an unsubmitted Quick Add draft on close and starts clean on reopeni
 
 it('retains the compact Enter-to-date-prompt flow', async () => {
   render(<QuickAddBar />);
-  const title = screen.getByRole('textbox', { name: 'Add to library' });
+  const title = screen.getByRole('textbox', { name: 'Add to Space' });
   fireEvent.change(title, { target: { value: 'Quick capture' } });
   await act(async () => { fireEvent.keyDown(title, { key: 'Enter' }); });
   expect(useLibraryStore.getState().items).toHaveLength(0);
@@ -94,7 +94,7 @@ it.each(['quick', 'sidebar', 'fullscreen'] as const)('keeps the selected tag whe
   useLibraryStore.setState({ categories: tags });
   if (surface === 'fullscreen') useTaskStore.setState({ viewMode: 'focus' });
   render(<>{surface === 'quick' ? <QuickAddBar /> : <LibraryPanel />}<LibraryDueDatePrompt /></>);
-  const title = screen.getByRole('textbox', { name: 'Add to library' });
+  const title = screen.getByRole('textbox', { name: 'Add to Space' });
   fireEvent.change(title, { target: { value: 'Buy groceries #personal' } });
   await act(async () => {
     fireEvent.keyDown(title, { key: 'Enter' });
@@ -112,7 +112,7 @@ it.each(['quick', 'sidebar', 'fullscreen'] as const)('persists the most recently
   useLibraryStore.setState({ categories: tags });
   if (surface === 'fullscreen') useTaskStore.setState({ viewMode: 'focus' });
   render(surface === 'quick' ? <QuickAddBar /> : <LibraryPanel />);
-  const title = screen.getByRole('textbox', { name: 'Add to library' });
+  const title = screen.getByRole('textbox', { name: 'Add to Space' });
   fireEvent.click(screen.getByRole('button', { name: 'Expand details' }));
   fireEvent.change(screen.getByLabelText('Details', { exact: true }), { target: { value: 'Keep this note' } });
   fireEvent.change(title, { target: { value: 'Buy groceries #work' } });
@@ -135,7 +135,7 @@ it.each(['quick', 'sidebar', 'fullscreen'] as const)('keeps a clicked tag when u
   if (surface === 'fullscreen') useTaskStore.setState({ viewMode: 'focus' });
   render(surface === 'quick' ? <QuickAddBar /> : <LibraryPanel />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand details' }));
-  const title = screen.getByRole('textbox', { name: 'Add to library' });
+  const title = screen.getByRole('textbox', { name: 'Add to Space' });
   fireEvent.change(title, { target: { value: 'Buy groceries #pers' } });
   const dropdown = document.querySelector('[data-tag-autocomplete]') as HTMLElement;
   fireEvent.click(within(dropdown).getByRole('button', { name: 'Personal' }));
@@ -148,7 +148,7 @@ it.each(['quick', 'sidebar', 'fullscreen'] as const)('preserves the selected tag
   useLibraryStore.setState({ categories: tags });
   if (surface === 'fullscreen') useTaskStore.setState({ viewMode: 'focus' });
   render(surface === 'quick' ? <QuickAddBar /> : <LibraryPanel />);
-  const title = screen.getByRole('textbox', { name: 'Add to library' });
+  const title = screen.getByRole('textbox', { name: 'Add to Space' });
   fireEvent.change(title, { target: { value: 'Buy groceries #pers' } });
   fireEvent.keyDown(title, { key: 'Tab' });
   fireEvent.change(title, { target: { value: 'Buy groceries @tomorrow' } });
@@ -168,7 +168,7 @@ it('does not resurrect a cleared shortcut due date when saving a tagged task', (
   useLibraryStore.setState({ categories: tags });
   render(<QuickAddBar />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand details' }));
-  const title = screen.getByRole('textbox', { name: 'Add to library' });
+  const title = screen.getByRole('textbox', { name: 'Add to Space' });
   fireEvent.change(title, { target: { value: 'Buy groceries @tomorrow' } });
   fireEvent.keyDown(title, { key: 'Tab' });
   fireEvent.click(screen.getByRole('button', { name: 'Tomorrow' }));
@@ -188,14 +188,14 @@ it('saves a tag selected in the library detail pane even when immediately closed
   fireEvent.change(title, { target: { value: 'Buy groceries #pers' } });
   fireEvent.keyDown(title, { key: 'Enter' });
   expect(title).toHaveValue('Buy groceries');
-  fireEvent.click(screen.getByRole('button', { name: 'Close library details' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Close Space details' }));
   expect(useLibraryStore.getState().items[0]).toMatchObject({ title: 'Buy groceries', category: 'personal' });
 });
 
 it.each(['quick', 'sidebar'])('preserves the full task when shortening a %s title with a tag', async surface => {
   useLibraryStore.setState({ categories: tags });
   render(<>{surface === 'quick' ? <QuickAddBar /> : <LibraryPanel />}<LibraryDueDatePrompt /></>);
-  const title = screen.getByRole('textbox', { name: 'Add to library' });
+  const title = screen.getByRole('textbox', { name: 'Add to Space' });
   const text = 'send an email to dave about new video project';
   fireEvent.change(title, { target: { value: text + ' #personal' } });
   await act(async () => { fireEvent.keyDown(title, { key: 'Enter' }); });
@@ -206,7 +206,7 @@ it.each(['quick', 'sidebar'])('preserves the full task when shortening a %s titl
 it('does not clip the tag shortcut dropdown inside Quick Add', () => {
   useLibraryStore.setState({ categories: tags });
   const { container } = render(<QuickAddBar />);
-  const title = screen.getByRole('textbox', { name: 'Add to library' });
+  const title = screen.getByRole('textbox', { name: 'Add to Space' });
   fireEvent.change(title, { target: { value: 'Pick up sketches //err' } });
   // The suggestions float above the page, outside the sheet.
   const dropdown = document.querySelector('[data-tag-autocomplete]');
@@ -233,7 +233,7 @@ it('shows most-used tags immediately on // and filters as letters are typed', ()
     ],
   });
   const { container } = render(<QuickAddBar />);
-  const title = screen.getByRole('textbox', { name: 'Add to library' });
+  const title = screen.getByRole('textbox', { name: 'Add to Space' });
   fireEvent.change(title, { target: { value: 'Plan weekend //' } });
   const options = () => Array.from(document.querySelectorAll('[data-tag-autocomplete] [data-tag-option]')).map(b => b.getAttribute('aria-label'));
   expect(options()).toEqual(['Personal / Errands', 'Personal', 'Work']);
@@ -244,7 +244,7 @@ it('shows most-used tags immediately on // and filters as letters are typed', ()
 it('shows live plain-English chips in Quick Add and keeps text when a detected chip is discarded', () => {
   useLibraryStore.setState({ categories: tags });
   render(<QuickAddBar />);
-  const title = screen.getByRole('textbox', { name: 'Add to library' });
+  const title = screen.getByRole('textbox', { name: 'Add to Space' });
   fireEvent.change(title, { target: { value: 'Deck for Work tomorrow for 15 minutes' } });
   expect(screen.getByRole('button', { name: 'Discard Work' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Discard Due tomorrow' })).toBeInTheDocument();
@@ -268,7 +268,7 @@ it('schedules a task onto the timeline when a scheduled start time is typed in Q
   useLibraryStore.setState({ categories: tags });
   useTaskStore.setState({ tasks: [] });
   render(<QuickAddBar />);
-  const title = screen.getByRole('textbox', { name: 'Add to library' });
+  const title = screen.getByRole('textbox', { name: 'Add to Space' });
   fireEvent.change(title, { target: { value: 'Call Dave tomorrow at 3pm for 15 minutes' } });
   expect(screen.getByRole('button', { name: 'Discard 3 pm' })).toBeInTheDocument();
   fireEvent.keyDown(title, { key: 'Enter' });
@@ -286,7 +286,7 @@ it('parses a time range ("from 3 to 5pm") into start time and duration and allow
   useLibraryStore.setState({ categories: tags });
   useTaskStore.setState({ tasks: [] });
   render(<QuickAddBar />);
-  const title = screen.getByRole('textbox', { name: 'Add to library' });
+  const title = screen.getByRole('textbox', { name: 'Add to Space' });
   fireEvent.change(title, { target: { value: 'Some work in the barn today from 3 to 5pm' } });
   expect(screen.getByRole('button', { name: 'Discard Due today' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Discard 3–5 pm · 2h' })).toBeInTheDocument();
@@ -307,7 +307,7 @@ it('shows early-user plain-English starter and discard whisper in Quick Add and 
   expect(screen.getByText(/Dates, times, and tags work in plain English/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Try an example' }));
 
-  const title = screen.getByRole('textbox', { name: 'Add to library' });
+  const title = screen.getByRole('textbox', { name: 'Add to Space' });
   expect(title).toHaveValue('Call Dave tomorrow at 3pm for 15 minutes');
   expect(screen.getByText('Tap any chip to keep those words in the title')).toBeInTheDocument();
 
@@ -320,7 +320,7 @@ it.each(['quick', 'sidebar', 'fullscreen'] as const)('keeps multi-word slash tag
   useLibraryStore.setState({ categories: [...tags, { value: 'winter-campaign', label: 'Winter Campaign' }] });
   if (surface === 'fullscreen') useTaskStore.setState({ viewMode: 'focus' });
   render(surface === 'quick' ? <QuickAddBar /> : <LibraryPanel />);
-  const title = screen.getByRole('textbox', { name: 'Add to library' });
+  const title = screen.getByRole('textbox', { name: 'Add to Space' });
   fireEvent.change(title, { target: { value: 'Scout //Winter ' } });
   expect(document.querySelector('[data-tag-autocomplete]')).toHaveTextContent('Winter Campaign');
   fireEvent.change(title, { target: { value: 'Scout //Winter Campaign  tomorrow for 15m' } });

@@ -113,3 +113,14 @@
 @media (max-width: 767px) {
   .task-editor-popover input { font-size: 16px; }
 }
+
+/* A textarea measured while its sheet body is hidden can momentarily report a
+   zero/partial scroll height on WebKit. Never clip even a single text line. */
+.task-editor-subtasks textarea { min-height: calc(1.55em + 16px); }
+.task-editor-extra-settings { display: contents; }
+.task-editor-more-settings {
+  min-height: 44px; display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; padding: 9px 0; font-size: var(--paper-small, 13px); color: var(--paper-dim);
+  text-align: left;
+}
+.task-editor-more-settings[aria-expanded="true"] svg { transform: rotate(180deg); }

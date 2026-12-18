@@ -703,7 +703,7 @@ async function saveLibraryNow(userId: string): Promise<boolean> {
         const { error } = await supabase.from('library_items').upsert(rows as any);
         if (error) {
           console.error('[Sync] Failed to save library:', error);
-          toast.error('Failed to save library items.');
+          toast.error('Failed to save Space tasks.');
           return false;
         }
       }
