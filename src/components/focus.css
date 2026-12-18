@@ -413,6 +413,7 @@
   background: transparent;
   border-radius: 4px;
   transition: background-color 140ms ease;
+  touch-action: manipulation;
 }
 .paper-focus-today-row.is-child {
   min-height: 40px;
@@ -455,7 +456,7 @@
 }
 .paper-focus-today-row[data-completed=true] .paper-focus-today-title {
   color: var(--focus-dim);
-  opacity: 0.65;
+  opacity: 0.6;
 }
 .paper-focus-today-row[data-completed=true] :is(.paper-focus-today-time, .paper-focus-today-duration) {
   opacity: 0.55;

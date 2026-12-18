@@ -135,7 +135,7 @@ describe('Task check-ins cadence, movement & policy', () => {
     expect(prompt3!.recommendation.actions.map((a) => a.label)).toEqual([
       'Keep Thursday at 10 am',
       'Choose a first step',
-      'Return to Library',
+      'Return to Space',
     ]);
     expect(useTaskStore.getState().tasks[0].priority).toBe(0);
 
@@ -213,7 +213,7 @@ describe('chooseCheckInActions ranking acceptance table & guardrails', () => {
     expect(ex1.actions.map((a) => a.label)).toEqual([
       'Keep Thursday at 10 am',
       'Choose a first step',
-      'Return to Library',
+      'Return to Space',
     ]);
 
     // 2. Fifth, both prior suggestions skipped, no deadline
@@ -236,7 +236,7 @@ describe('chooseCheckInActions ranking acceptance table & guardrails', () => {
     expect(ex2.quietNote).toBe('Moved 5 times');
     expect(ex2.actions.map((a) => a.label)).toEqual([
       'Keep Friday at 2 pm',
-      'Library · Due in a week',
+      'Space · Due in a week',
       'Start with 15 minutes',
     ]);
 
@@ -259,7 +259,7 @@ describe('chooseCheckInActions ranking acceptance table & guardrails', () => {
     expect(ex3.quietNote).toBe('Moved 8 times');
     expect(ex3.actions.map((a) => a.label)).toEqual([
       'Keep Monday at 9 am',
-      'Library · Due in a month',
+      'Space · Due in a month',
       'Archive task',
     ]);
 
@@ -296,7 +296,7 @@ describe('chooseCheckInActions ranking acceptance table & guardrails', () => {
     expect(ex5.actions.map((a) => a.label)).toEqual([
       'Keep Friday at 2 pm',
       'Change due date',
-      'Library · Remove due date',
+      'Space · Remove due date',
     ]);
   });
 
@@ -482,7 +482,7 @@ describe('Action contracts, First Step 60->15+45, Later, Archive & UI', () => {
     // Open Choose a first step inline editor & Cancel keeps the move
     fireEvent.click(screen.getByRole('button', { name: 'Choose a first step' }));
     expect(screen.getByText("What's the first step?")).toBeInTheDocument();
-    expect(screen.getByText('45m in Library')).toBeInTheDocument();
+    expect(screen.getByText('45m in Space')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.getByRole('button', { name: 'Keep Thursday at 10 am' })).toBeInTheDocument();
 

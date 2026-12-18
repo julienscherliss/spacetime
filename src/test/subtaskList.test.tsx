@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 import { SubtaskList, type Subtask, type SubtaskListHandle } from '@/components/SubtaskList';
 import { parseSubtaskText } from '@/lib/parseSubtaskText';
+import { autosizeTextarea } from '@/lib/autosizeTextarea';
 
 function Harness() {
   const [subtasks, setSubtasks] = useState<Subtask[]>([]);
@@ -205,4 +206,19 @@ describe('SubtaskList backward deletion', () => {
     expect(composer).toHaveFocus();
     expectTitles(['one', 'two']);
   });
+});
+
+
+it('does not zero the textarea height when its parent sheet is hidden', () => {
+  const input = document.createElement('textarea');
+  input.style.height = '37px';
+  Object.defineProperty(input, 'scrollHeight', { configurable: true, value: 0 });
+  autosizeTextarea(input);
+  expect(input.style.height).toBe('37px');
+  Object.defineProperty(input, 'scrollHeight', { configurable: true, value: 62 });
+  autosizeTextarea(input);
+  expect(input.style.height).toBe('62px');
+  Object.defineProperty(input, 'scrollHeight', { configurable: true, value: 37 });
+  autosizeTextarea(input);
+  expect(input.style.height).toBe('37px');
 });

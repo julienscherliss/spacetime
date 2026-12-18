@@ -27,22 +27,38 @@ export function scrollTimelineBy(top: number, container = getTimelineScrollConta
   else window.scrollBy({ top, behavior: 'auto' });
 }
 
+/** Continue projecting the dragged time just inside the scrollport while the
+ * pointer briefly overshoots it. The actual pointer is still used for drop
+ * validation, so releasing over the sidebar/header never places a task. */
+export function clampTimelineDragPreviewY(x: number, y: number): number {
+  const port = getTimelineScrollContainer();
+  if (!port) return y;
+  const rect = port.getBoundingClientRect();
+  if (x < rect.left || x > rect.right) return y;
+  if (y >= rect.top - 56 && y < rect.top) return rect.top + 1;
+  if (y <= rect.bottom + 56 && y > rect.bottom) return rect.bottom - 1;
+  return y;
+}
+
 /** A column's full rect can extend behind the fixed header after scrolling. */
-export function isInsideTimelineViewport(element: HTMLElement, x: number, y: number): boolean {
+export function isInsideTimelineViewport(element: HTMLElement, x: number, y: number, allowOuterEdge = false): boolean {
+  const pane = element.closest<HTMLElement>('[data-timeline-pane]');
+  if (pane) {
+    const rect = pane.getBoundingClientRect();
+    const edge = allowOuterEdge ? 32 : 0;
+    const top = rect.top - (pane.dataset.timelinePane === 'start' ? edge : 0);
+    const bottom = rect.bottom + (pane.dataset.timelinePane === 'end' ? edge : 0);
+    if (x < rect.left || x > rect.right || y < top || y > bottom) return false;
+    const header = document.querySelector<HTMLElement>('[data-schedule-header]');
+    const nav = document.querySelector<HTMLElement>('.paper-bottom-nav');
+    if (header && y < header.getBoundingClientRect().bottom) return false;
+    const navRect = nav?.getBoundingClientRect();
+    if (navRect?.height && y > navRect.top) return false;
+  }
   const port = getTimelineScrollContainer(element);
   if (!port) return true;
   const rect = port.getBoundingClientRect();
   return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
-}
-
-/** Scroll toward earlier/later hours while dragging within the visible edge. */
-export function scrollTimelineAtDragEdge(element: HTMLElement, y: number) {
-  const port = getTimelineScrollContainer(element);
-  if (!port) return;
-  const rect = port.getBoundingClientRect();
-  const edge = Math.min(36, rect.height / 4);
-  if (y >= rect.top && y < rect.top + edge) scrollTimelineBy(-12, port);
-  else if (y <= rect.bottom && y > rect.bottom - edge) scrollTimelineBy(12, port);
 }
 
 /** The visible timeline starts below the pinned schedule header. */

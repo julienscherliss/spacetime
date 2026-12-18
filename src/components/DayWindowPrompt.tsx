@@ -1,12 +1,25 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Sunrise, X } from 'lucide-react';
 import { useDayWindowPromptStore } from '@/store/dayWindowPromptStore';
 import { formatDayWindowHour } from '@/lib/timelineWindow';
 
+const PROMPT_TIMEOUT_MS = 5_000;
+
 export function DayWindowPrompt() {
   const prompt = useDayWindowPromptStore((s) => s.prompt);
   const dismiss = useDayWindowPromptStore((s) => s.dismiss);
+  const [hasFocus, setHasFocus] = useState(false);
+
+  useEffect(() => {
+    if (!prompt) {
+      setHasFocus(false);
+      return;
+    }
+    if (hasFocus) return;
+    const timeout = window.setTimeout(dismiss, PROMPT_TIMEOUT_MS);
+    return () => window.clearTimeout(timeout);
+  }, [prompt, dismiss, hasFocus]);
 
   useEffect(() => {
     if (!prompt) return;
@@ -32,6 +45,10 @@ export function DayWindowPrompt() {
         <motion.div
           role="region"
           aria-label="Day window adjustment"
+          onFocusCapture={() => setHasFocus(true)}
+          onBlurCapture={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setHasFocus(false);
+          }}
           initial={{ opacity: 0, y: 12, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 8, scale: 0.98 }}

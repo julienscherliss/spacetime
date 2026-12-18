@@ -1,3 +1,4 @@
+import { bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, TOUCH_CARRY_HOLD_MS, TASK_PRESS_SLOP } from '@/lib/taskPress';
 import { useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { AppNav } from '@/components/AppNav';
 import { useTaskStore, type Task } from '@/store/taskStore';
@@ -33,10 +34,10 @@ const LABEL_COL_W = 46;
 //   LOCK_MS–PICKUP_START_MS:  movement starts in-place drag
 //   PICKUP_START_MS–onwards:  ring is visible and filling
 //   PICKUP_START_MS + FILL_MS: pickup commits → task goes into inventory
-const LOCK_MS = 250;
+const LOCK_MS = TOUCH_DRAG_HOLD_MS;
 const PICKUP_START_MS = 500;
-const PICKUP_FILL_MS = 500;
-const MOVE_THRESHOLD_PX = 8;
+const PICKUP_FILL_MS = TOUCH_CARRY_HOLD_MS - PICKUP_START_MS;
+const MOVE_THRESHOLD_PX = TASK_PRESS_SLOP;
 
 // Day window is configurable via Settings → Advanced. These mirror the store
 // and are kept in sync via a top-level subscription so all helpers in this
@@ -294,6 +295,7 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
   const handlePointerMoveRef = useRef<(e: PointerEvent) => void>(() => {});
   const handlePointerUpRef = useRef<(e: PointerEvent) => void>(() => {});
   const endGestureRef = useRef<() => void>(() => {});
+  const taskTouchGuardRef = useRef<(() => void) | null>(null);
 
   /** Convert client coordinates into a slot index, or null if outside the grid. */
   const hitTestSlot = useCallback((clientX: number, clientY: number): number | null => {
@@ -381,6 +383,7 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
   const activePointersRef = useRef<Set<number>>(new Set());
 
   const endGesture = useCallback(() => {
+    taskTouchGuardRef.current?.(); taskTouchGuardRef.current = null;
     const g = gestureRef.current;
     if (g) {
       if ('pickupTimer' in g && g.pickupTimer) clearTimeout(g.pickupTimer);
@@ -445,6 +448,7 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
       const moved = Math.hypot(e.clientX - g.x0, e.clientY - g.y0) > MOVE_THRESHOLD_PX;
       if (!moved) return;
       if (g.isTouch && Date.now() - g.t0 < LOCK_MS) {
+        endGesture();
         return;
       }
       // Movement after the short lock window starts an in-place task move;
@@ -720,6 +724,8 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', cancel);
+      taskTouchGuardRef.current?.(); taskTouchGuardRef.current = null;
+      if (pickupRafRef.current !== null) cancelAnimationFrame(pickupRafRef.current);
     };
   }, []);
 
@@ -792,7 +798,7 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
     const cx = e.clientX;
     const cy = e.clientY;
     const pointerId = e.pointerId;
-    const isTouch = e.pointerType === 'touch';
+    const isTouch = isDirectTouch(e.pointerType);
 
     // On mouse, capture so a fast drag past the edge still tracks.
     // On touch we deliberately skip capture so the browser can take over for
@@ -853,6 +859,12 @@ export default function Sequencer({ embedded = false }: { embedded?: boolean } =
       pickupStartRef.current = performance.now();
       pickupCommittedRef.current = false;
       setPickupRing({ slotIdx: slot, progress: 0 });
+      if (isTouch) taskTouchGuardRef.current = bindTaskTouchGuard(
+        () => {
+          const g = gestureRef.current;
+          return Boolean(g && (g.kind === 'task-drag' || (g.kind === 'task-pending' && Date.now() - g.t0 >= LOCK_MS)));
+        }, endGesture, { x: cx, y: cy },
+      );
       const heldTaskId = cell.task.id;
       const heldDuration = cell.task.duration || 30;
       const heldDate = cell.task.date;
@@ -1255,7 +1267,7 @@ function Cell({
           border: previewBorder ?? cellBorder,
           boxShadow: cellShadow,
           cursor: occupied ? 'grab' : 'default',
-          touchAction: occupied ? 'none' : 'auto',
+          touchAction: 'pan-y',
           opacity: hidden ? 0 : 1,
         }}
       >

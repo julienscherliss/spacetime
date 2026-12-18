@@ -499,7 +499,7 @@ export function CheckInPrompt() {
               className="font-mono text-[11px] truncate"
               style={{ color: 'var(--paper-dim, rgba(25, 25, 23, 0.52))' }}
             >
-              {canSplitNow ? `${originalDuration - stepDuration}m in Library` : 'Too short to split'}
+              {canSplitNow ? `${originalDuration - stepDuration}m in Space` : 'Too short to split'}
             </span>
           </div>
 
@@ -537,7 +537,7 @@ export function CheckInPrompt() {
           style={{ borderColor: 'var(--paper-line, rgba(25, 25, 23, 0.1))' }}
         >
           <p className="text-[13px] text-foreground/85 leading-snug">
-            Return to Library and remove the due date
+            Return to Space and remove the due date
             {context.dueDate ? ` (${formatDueNote(context.dueDate, context.todayDate)} · ${formatShortWeekdayDate(context.dueDate, context.timezone)})` : ''}?
           </p>
           <div className="flex items-center justify-between pt-1">
@@ -561,7 +561,7 @@ export function CheckInPrompt() {
                 isMobile ? 'min-h-[44px]' : ''
               }`}
             >
-              Library · Remove due date
+              Space · Remove due date
             </button>
           </div>
         </div>

@@ -130,10 +130,13 @@ interface TimelineColumnProps {
   tasks: Task[];
   nowMinutes: number;
   isToday: boolean;
+  /** Split Day shares one active task across its two visual panes. */
+  activeTaskIdOverride?: string | null;
   showTimeLabels?: boolean;
   hourHeight?: number;
   startHour?: number;
   endHour?: number;
+  visibleHours?: { from: number; until: number };
   onZoomToCluster?: (cluster: TaskCluster, targetHourHeight: number, scrollToMin: number) => void;
   onZoomToSlot?: (time: string, duration: number, targetScale?: number) => void;
 }
@@ -145,7 +148,9 @@ function formatDuration(mins: number): string {
   return m > 0 ? `${h}h ${m}m` : `${h}h`;
 }
 
-export function CalendarEventBlocks({ date, hourHeight, showTimeLabels }: { date: string; hourHeight: number; showTimeLabels: boolean }) {
+export function CalendarEventBlocks({ date, hourHeight, showTimeLabels, visibleHours }: {
+  date: string; hourHeight: number; showTimeLabels: boolean; visibleHours?: TimelineColumnProps['visibleHours'];
+}) {
   const allEvents = useCalendarStore((s) => s.events);
   const tasks = useTaskStore((s) => s.tasks);
   const converted = useMemo(() => convertedCalendarEventKeys(tasks), [tasks]);
@@ -193,8 +198,12 @@ export function CalendarEventBlocks({ date, hourHeight, showTimeLabels }: { date
     <>
       {events.filter(e => e.time && !e.isAllDay).map((event) => {
         const mins = timeToMinutes(event.time!);
-        const top = ((mins - START_HOUR * 60) / 60) * hourHeight;
-        const height = Math.max(((event.duration || 30) / 60) * hourHeight, 14);
+        const end = mins + (event.duration || 30);
+        const from = visibleHours ? Math.max(mins, visibleHours.from * 60) : mins;
+        const until = visibleHours ? Math.min(end, visibleHours.until * 60) : end;
+        if (until <= from) return null;
+        const top = (from / 60 - START_HOUR) * hourHeight;
+        const height = Math.max(((until - from) / 60) * hourHeight, 14);
         const isCompleted = completedEventIds.includes(event.id);
         const category = calendarEventCategory(event, eventCategories);
         const exactTime = formatTime12h(event.time!);
@@ -358,10 +367,12 @@ export function TimelineColumn({
   tasks,
   nowMinutes,
   isToday,
+  activeTaskIdOverride,
   showTimeLabels = true,
   hourHeight: hourHeightProp,
   startHour: startHourProp,
   endHour: endHourProp,
+  visibleHours,
   onZoomToCluster,
   onZoomToSlot,
 }: TimelineColumnProps) {
@@ -372,7 +383,14 @@ export function TimelineColumn({
   if (startHourProp !== undefined && endHourProp !== undefined) {
     setEffectiveTimelineHours(startHourProp, endHourProp);
   } else {
-    const win = computeEffectiveTimelineWindow(storeDayStart, storeDayEnd, tasks);
+    const drag = useScheduledDragStore.getState();
+    const win = computeEffectiveTimelineWindow(storeDayStart, storeDayEnd, tasks,
+      drag.active && drag.targetDate === date ? {
+        minutes: drag.currentMinutes,
+        duration: drag.duration,
+        expandedStartHour: drag.expandedStartHour,
+        expandedEndHour: drag.expandedEndHour,
+      } : null);
     setEffectiveTimelineHours(win.startHour, win.endHour);
   }
   const { setEditingTask, reorderTask, moveTask, resizeTask, completeTask, canMoveTask, addTask, routinesEnabled, createEmptyGroup, createGroupFromTasks, bundleTaskIntoGroup, removeTaskFromGroup, reorderGroupChild } = useTaskStore();
@@ -534,7 +552,16 @@ export function TimelineColumn({
 
   const activeTasks = tasks.filter((t) => !t.completed && t.time);
   const completedTasks = showCompletedTasks ? tasks.filter((t) => t.completed && getTaskScheduleTime(t)) : [];
+  // Keep original task times for editing and drag math. Only the displayed
+  // rectangle is trimmed when a task continues into another pane.
+  function taskRect(top: number, height: number) {
+    if (!visibleHours) return { top, height };
+    const start = Math.max(top, (visibleHours.from - START_HOUR) * HOUR_HEIGHT);
+    const end = Math.min(top + height, (visibleHours.until - START_HOUR) * HOUR_HEIGHT);
+    return { top: start, height: Math.max(0, end - start) };
+  }
   const nowTop = ((nowMinutes - START_HOUR * 60) / 60) * HOUR_HEIGHT;
+  const showNow = isToday && (!visibleHours || (nowMinutes >= visibleHours.from * 60 && nowMinutes < visibleHours.until * 60));
 
   // Count tasks in waiting room for past days (these are filtered out of `tasks` prop)
   const waitingRoomCount = isPastDay
@@ -560,7 +587,7 @@ export function TimelineColumn({
     return getCalendarConflicts(allStoreTasks, visibleEvents, date);
   }, [allStoreTasks, allCalendarEvents, visibleCalendars, deletedCalendarEventIds, date]);
 
-  const activeTaskId = isToday
+  const activeTaskId = activeTaskIdOverride !== undefined ? activeTaskIdOverride : isToday
     ? activeTasks.find((t) => {
         if (!t.time) return false;
         const start = timeToMinutes(t.time);
@@ -1355,6 +1382,10 @@ export function TimelineColumn({
       }
 
       if (colRef.current && !isInsideTimelineViewport(colRef.current, e.clientX, e.clientY)) {
+        // Split Day has two columns on the same date. A release in the
+        // other visible pane belongs to that pane, not to this listener.
+        if (visibleHours && Array.from(document.querySelectorAll<HTMLElement>('[data-timeline-pane] [data-timeline-column]'))
+          .some(col => col !== colRef.current && isInsideTimelineViewport(col, e.clientX, e.clientY))) return;
         useScheduledDragStore.getState().cancel();
         return;
       }
@@ -1575,9 +1606,10 @@ export function TimelineColumn({
       /* touch create handlers are native — see useEffect above */
     >
       {/* Hour grid lines + labels */}
-      {HOURS.map((hour, i) => (
+      {HOURS.map((hour, i) => visibleHours && (hour < visibleHours.from || hour >= visibleHours.until) ? null : (
         <div
           key={hour}
+          data-hour={visibleHours ? hour : undefined}
           className="absolute left-0 right-0 flex items-start"
           style={{ top: i * HOUR_HEIGHT }}
         >
@@ -1645,7 +1677,7 @@ export function TimelineColumn({
       })}
 
       {/* Now line */}
-      {isToday && nowTop > 0 && nowTop < HOURS.length * HOUR_HEIGHT && (
+      {showNow && nowTop > 0 && nowTop < HOURS.length * HOUR_HEIGHT && (
         <div
           className="paper-now absolute right-0 z-30 pointer-events-none"
           style={{ top: nowTop, left: timeLabelsWidth }}
@@ -1960,8 +1992,8 @@ export function TimelineColumn({
                 <GroupTimelineBlock
                   key={task.id}
                   task={task as Task}
-                  top={top}
-                  height={height}
+                  {...taskRect(top, height)}
+                  clippedStartPx={Math.max(0, taskRect(top, height).top - top)}
                   isActive={isActive}
                   showTimeLabels={showTimeLabels}
                   formatDuration={formatDuration}
@@ -1981,8 +2013,8 @@ export function TimelineColumn({
               <TimelineTaskBlock
                 key={task.id}
                 task={task as Task}
-                top={top}
-                height={height}
+                {...taskRect(top, height)}
+                clippedStartPx={Math.max(0, taskRect(top, height).top - top)}
                 isActive={isActive}
                 isLocked={isLocked}
                 showUnlinkedOutline={showUnlinkedOutline}
@@ -2051,8 +2083,7 @@ export function TimelineColumn({
             <TimelineTaskBlock
               key={`completed-${task.id}`}
               task={displayTask as Task}
-              top={top}
-              height={height}
+              {...taskRect(top, height)}
               isActive={false}
               isLocked={false}
               showUnlinkedOutline={false}
@@ -2098,10 +2129,10 @@ export function TimelineColumn({
       )}
 
       {/* Google Calendar events */}
-      <CalendarEventBlocks date={date} hourHeight={HOUR_HEIGHT} showTimeLabels={showTimeLabels} />
+      <CalendarEventBlocks visibleHours={visibleHours} date={date} hourHeight={HOUR_HEIGHT} showTimeLabels={showTimeLabels} />
 
       {/* Free time label */}
-      {isToday && !activeTaskId && nowTop > 0 && nowTop < HOURS.length * HOUR_HEIGHT && (
+      {showNow && !activeTaskId && nowTop > 0 && nowTop < HOURS.length * HOUR_HEIGHT && (
         <div
           className="absolute z-20 pointer-events-none"
           style={{ top: nowTop + 4, left: showTimeLabels ? '3.25rem' : '2px' }}
@@ -2243,6 +2274,17 @@ export function TimelineColumn({
         const draggedSourceTask = scheduledDragTaskId
           ? allStoreTasks.find((t) => t.id === scheduledDragTaskId)
           : undefined;
+        const previewDuration = dropGroup ? (dropGroup.duration || 30) : (scheduledDragDuration || 30);
+        const previewTop = ((scheduledDragMinutes - START_HOUR * 60) / 60) * HOUR_HEIGHT;
+        const previewHeight = (previewDuration / 60) * HOUR_HEIGHT;
+        // Unlike CSS clipping of the full rectangle, this gives each half a
+        // complete preview card with its own visible title and active state.
+        const fragment = visibleHours ? taskRect(previewTop, previewHeight) : { top: previewTop, height: Math.max(previewHeight, 22) };
+        if (fragment.height <= 0) return null;
+        const ordinaryMove = !scheduledDragBlocked && !scheduledDragBundleTargetId && !dropGroup && !scheduledDragRelinkMode;
+        const splitPreview = !!visibleHours && ordinaryMove;
+        const previewCurrent = splitPreview && isToday && !draggedSourceTask?.completed &&
+          nowMinutes >= scheduledDragMinutes && nowMinutes < scheduledDragMinutes + previewDuration;
         const scheduledOverBudget =
           !scheduledDragBlocked &&
           !scheduledDragBundleTargetId &&
@@ -2259,18 +2301,18 @@ export function TimelineColumn({
         return (
         <div
           data-timeline-preview
+          data-scheduled-drag-fragment
+          data-drag-task-id={scheduledDragTaskId ?? undefined}
+          data-current={previewCurrent ? true : undefined}
           className="absolute right-1 z-[25] pointer-events-none"
           style={{
-            top: ((scheduledDragMinutes - START_HOUR * 60) / 60) * HOUR_HEIGHT,
-            height: dropGroup
-              ? Math.max(((dropGroup.duration || 30) / 60) * HOUR_HEIGHT, 22)
-              : Math.max(((scheduledDragDuration || 30) / 60) * HOUR_HEIGHT, 22),
+            ...fragment,
             left: showTimeLabels ? '3.25rem' : '2px',
           }}
         >
           <div
             data-budget-block-pulse={scheduledOverBudget ? 'active' : undefined}
-            className={`paper-drag-target h-full rounded-[2px] border-2 border-dashed transition-colors duration-200 relative ${
+            className={`paper-drag-target h-full rounded-[2px] border-2 border-dashed transition-colors duration-200 relative ${splitPreview ? 'paper-split-drag-target overflow-hidden' : ''} ${
               scheduledDragBlocked
                 ? 'border-destructive/50 bg-destructive/[0.12]'
                 : scheduledDragBundleTargetId || dropGroup
@@ -2290,10 +2332,11 @@ export function TimelineColumn({
               backgroundColor: 'color-mix(in srgb, var(--paper-now) 9%, var(--paper-fill))',
             } : undefined}
           >
-            <div className={`flex flex-wrap content-center items-center gap-x-1.5 gap-y-0 h-full py-1 ${
+            <div className={`flex ${splitPreview ? 'flex-col items-start content-start overflow-hidden' : 'flex-wrap content-center items-center'} gap-x-1.5 gap-y-0 h-full py-1 ${
               scheduledDragBlocked ? 'justify-center flex-col' : scheduledDragRelinkMode || scheduledDragBundleTargetId || dropGroup ? 'justify-center flex-col' : ''
             }`} style={{ paddingLeft: 'var(--ui-space-md)', paddingRight: !scheduledDragBlocked && !scheduledDragRelinkMode && !scheduledDragBundleTargetId && !dropGroup ? '24px' : 'var(--ui-space-md)' }}>
-              <span className={`paper-create-meta text-[10px] leading-none whitespace-nowrap font-mono transition-colors duration-200 ${
+              {splitPreview && draggedSourceTask && <span className="paper-split-drag-title paper-label">{draggedSourceTask.title}</span>}
+              {(!splitPreview || fragment.height >= 42 || scheduledDragCopyMode) && <span className={`paper-create-meta text-[10px] leading-none whitespace-nowrap font-mono transition-colors duration-200 ${
                 scheduledDragBlocked
                   ? 'text-destructive/70'
                   : scheduledDragBundleTargetId || dropGroup
@@ -2308,8 +2351,8 @@ export function TimelineColumn({
                         ? 'text-primary/60'
                         : 'text-muted-foreground/50'
               }`}>
-                {scheduledDragBlocked || scheduledDragRelinkMode || scheduledDragBundleTargetId || dropGroup ? '' : scheduledDragCopyMode ? 'COPY HERE' : formatTime12h(minutesToTime(scheduledDragMinutes))}
-              </span>
+                {scheduledDragBlocked || scheduledDragRelinkMode || scheduledDragBundleTargetId || dropGroup ? '' : scheduledDragCopyMode ? 'COPY HERE' : formatTime12h(minutesToTime(Math.max(scheduledDragMinutes, (visibleHours?.from ?? 0) * 60)))}
+              </span>}
               {!scheduledDragBlocked && dropGroup && (
                 <span className="inline-flex items-center gap-1.5 text-[13px] tracking-[-0.01em]" style={{ color: 'var(--paper-now)', fontFamily: 'var(--paper-font)' }}>
                   <Layers size={14} />

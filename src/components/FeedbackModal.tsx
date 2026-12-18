@@ -309,7 +309,7 @@ export function FeedbackModal({ open, onClose }: FeedbackModalProps) {
                       type="text"
                       value={location}
                       onChange={(e) => setLocation(e.target.value)}
-                      placeholder="e.g. Week view, Library, Settings…"
+                      placeholder="e.g. Week view, Space, Settings…"
                       className="w-full bg-muted/30 border border-border/60 rounded-md px-3 py-2.5 text-[13px] font-mono text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-primary/50 -mt-2"
                     />
                   </>

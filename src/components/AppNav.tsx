@@ -10,7 +10,7 @@ import { useSubscription } from '@/hooks/useSubscription';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import {
   Focus, List, CalendarDays, Grid3X3, Repeat,
-  Archive, Clock, LogOut, Settings, MoreHorizontal, X, ArchiveRestore, BarChart3, Scan, Maximize, PauseCircle, MessageSquarePlus, Receipt, HelpCircle
+  CircleDashed, Clock, LogOut, Settings, MoreHorizontal, X, ArchiveRestore, BarChart3, Scan, Maximize, PauseCircle, MessageSquarePlus, Receipt, HelpCircle
 } from 'lucide-react';
 import { useQuickAddStore } from '@/store/quickAddStore';
 import { Plus, Check } from 'lucide-react';
@@ -269,11 +269,11 @@ export function AppNav() {
                 data-tutorial="library-button"
                 onClick={toggleLibraryFullScreen}
                 aria-current={libPanelOpen ? 'page' : undefined}
-                aria-label={libUrgentCount > 0 ? `Library, ${libUrgentCount} due soon` : 'Library'}
+                aria-label={libUrgentCount > 0 ? `Space, ${libUrgentCount} due soon` : 'Space'}
                 className="paper-tab"
               >
-                <Archive size={19} strokeWidth={1.5} />
-                <span>Library</span>
+                <CircleDashed size={19} strokeWidth={1.5} />
+                <span>Space</span>
                 {libUrgentCount > 0 && <span className="paper-count" aria-hidden="true">{libUrgentCount}</span>}
               </button>
             </div>
@@ -358,8 +358,8 @@ export function AppNav() {
           <button type="button" onClick={openLimbo} aria-label={`Open Limbo, ${waitingCount} overdue`}>Limbo</button>
         )}
         {viewMode !== 'focus' && (!hasTimelineLayout || libPanelOpen) && <button data-library-nav-btn data-tutorial="library-button"
-          aria-expanded={libPanelOpen} title={`Library · ${libCount} tasks · ${libUrgentCount} due soon`}
-          onClick={toggleLibraryFullScreen}>Library</button>}
+          aria-expanded={libPanelOpen} title={`Space · ${libCount} tasks · ${libUrgentCount} due soon`}
+          onClick={toggleLibraryFullScreen}>Space</button>}
         <button aria-label="Add task" title="Add task" onClick={() => useQuickAddStore.getState().openBar()}>
           <Plus size={23} strokeWidth={1.4} />
         </button>

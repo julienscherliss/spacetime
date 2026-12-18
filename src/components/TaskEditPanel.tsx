@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useTaskStore, Priority, RecurrencePattern, CustomUnit, NthWeekday, NthWeek } from '@/store/taskStore';
 import { useCheckInsStore } from '@/store/checkInsStore';
 import { SubtaskList, Subtask, SubtaskListHandle } from '@/components/SubtaskList';
-import { X, Trash2, Repeat, ChevronDown, Archive, Link, Unlink, Clock, Calendar, Inbox, CalendarCheck, XCircle, Paperclip, ExternalLink, Check, AlertTriangle, Tag, Upload, FileText, Bell, PauseCircle, Layers, Sparkles, ArrowLeft, Flag, ListChecks, Menu } from 'lucide-react';
+import { X, Trash2, Repeat, ChevronDown, CircleDashed, Link, Unlink, Clock, Calendar, Inbox, CalendarCheck, XCircle, Paperclip, ExternalLink, Check, AlertTriangle, Tag, Upload, FileText, Bell, PauseCircle, Layers, Sparkles, ArrowLeft, Flag, ListChecks, Menu } from 'lucide-react';
 import { GroupNamePrompt } from '@/components/GroupNamePrompt';
 import { AttachmentLightbox } from '@/components/AttachmentLightbox';
 import { AttachmentThumb } from '@/components/AttachmentThumb';
@@ -156,6 +156,7 @@ export function TaskEditPanel() {
   const task = tasks.find((t) => t.id === editingTaskId);
   const [showGroupPrompt, setShowGroupPrompt] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showAdvancedSettings, setShowAdvancedSettings] = useState(false);
   // One surface, one decision: a metadata control swaps the body for its panel.
   const [panel, setPanel] = useState<SheetPanelName | null>(null);
   const togglePanel = (next: SheetPanelName) => setPanel(current => current === next ? null : next);
@@ -299,6 +300,7 @@ export function TaskEditPanel() {
         setNthPositions([{ week, day: dt.getDay() }]);
       }
       setShowSettings(false);
+      setShowAdvancedSettings(false);
       setEditingDetails(false);
       setShowPriorityPicker(false);
       setShowAttrPriorityPicker(false);
@@ -315,6 +317,7 @@ export function TaskEditPanel() {
       setDurationEdited(false);
       setSaveStatus('idle');
       setAttachments(task.attachments || []);
+      setLightboxIndex(null);
       setIsUploading(false);
       setReminders(task.reminders || []);
       setShowReminderModal(false);
@@ -758,6 +761,76 @@ export function TaskEditPanel() {
                 </PopoverContent>
               </Popover>
 
+              {/* Repeat */}
+              <button data-setting="repeat" aria-label="Repeat" title="Repeat"
+                onClick={() => setShowRecurrence(!showRecurrence)}
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
+                  recurrenceType !== 'none'
+                    ? 'text-foreground/70 bg-muted/40'
+                    : 'text-muted-foreground/35 bg-muted/25 hover:bg-muted/40'
+                }`}
+              >
+                <Repeat size={10} strokeWidth={1.5} />
+                <span>{recurrenceType !== 'none' ? recurrenceLabel(buildRecurrence()) : 'No repeat'}</span>
+              </button>
+
+              {/* Routine chip — visible when task is recurring */}
+              {recurrenceType !== 'none' && (
+                <button data-setting="routine" aria-label="Routine" title="Routine" aria-pressed={isRoutine}
+                  onClick={() => setIsRoutine(!isRoutine)}
+                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
+                    isRoutine
+                      ? 'text-foreground/70 bg-muted/40'
+                      : 'text-muted-foreground/35 bg-muted/25 hover:bg-muted/40'
+                  }`}
+                >
+                  <ListChecks size={15}/><span>{isRoutine ? 'Routine' : 'Not routine'}</span>
+                </button>
+              )}
+
+              {/* Unlink chip — only shown for linked recurring tasks, fully detaches */}
+              {isRecurring && isLinked && (
+                <button data-setting="unlink" aria-label="Unlink repeating task" title="Unlink repeating task"
+                  onClick={() => {
+                    setIsLinked(false);
+                    setRecurrenceType('none');
+                    // Mark task as fully detached from its series
+                    if (task) {
+                      updateTask(task.id, {
+                        linked: false,
+                        linkedGroupId: undefined,
+                        recurrence: undefined,
+                        type: 'one-time',
+                        isRecurrenceInstance: false,
+                        recurrenceParentId: undefined,
+                        seriesId: undefined,
+                        detachedFromSeries: true,
+                        isRoutine: false,
+                      });
+                    }
+                    if (navigator.vibrate) navigator.vibrate(15);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors text-destructive/60 bg-destructive/10 hover:bg-destructive/15"
+                >
+                  <Unlink size={10} strokeWidth={1.5} />
+                  <span>Unlink</span>
+                </button>
+              )}
+
+              {/* On phones, keep everyday scheduling fields up front. The
+                  original quick controls and desktop settings remain available. */}
+              {showSettings && isMobile && (
+                <button type="button" className="task-editor-more-settings" aria-expanded={showAdvancedSettings}
+                  aria-controls="task-editor-extra-settings" onClick={() => {
+                    if (showAdvancedSettings) {
+                      setShowIconPicker(false); setShowPriorityPicker(false);
+                    }
+                    setShowAdvancedSettings(v => !v);
+                  }}>
+                  <span>More options</span><ChevronDown size={15} strokeWidth={1.5} />
+                </button>
+              )}
+              <div id="task-editor-extra-settings" className="task-editor-extra-settings" hidden={showSettings && isMobile && !showAdvancedSettings}>
               {/* Icon */}
               <Popover open={showIconPicker} onOpenChange={setShowIconPicker}>
                 <PopoverTrigger asChild>
@@ -818,62 +891,6 @@ export function TaskEditPanel() {
                 </button>
               )}
 
-              {/* Repeat */}
-              <button data-setting="repeat" aria-label="Repeat" title="Repeat"
-                onClick={() => setShowRecurrence(!showRecurrence)}
-                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
-                  recurrenceType !== 'none'
-                    ? 'text-foreground/70 bg-muted/40'
-                    : 'text-muted-foreground/35 bg-muted/25 hover:bg-muted/40'
-                }`}
-              >
-                <Repeat size={10} strokeWidth={1.5} />
-                <span>{recurrenceType !== 'none' ? recurrenceLabel(buildRecurrence()) : 'No repeat'}</span>
-              </button>
-
-              {/* Routine chip — visible when task is recurring */}
-              {recurrenceType !== 'none' && (
-                <button data-setting="routine" aria-label="Routine" title="Routine" aria-pressed={isRoutine}
-                  onClick={() => setIsRoutine(!isRoutine)}
-                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
-                    isRoutine
-                      ? 'text-foreground/70 bg-muted/40'
-                      : 'text-muted-foreground/35 bg-muted/25 hover:bg-muted/40'
-                  }`}
-                >
-                  <ListChecks size={15}/><span>{isRoutine ? 'Routine' : 'Not routine'}</span>
-                </button>
-              )}
-
-              {/* Unlink chip — only shown for linked recurring tasks, fully detaches */}
-              {isRecurring && isLinked && (
-                <button data-setting="unlink" aria-label="Unlink repeating task" title="Unlink repeating task"
-                  onClick={() => {
-                    setIsLinked(false);
-                    setRecurrenceType('none');
-                    // Mark task as fully detached from its series
-                    if (task) {
-                      updateTask(task.id, {
-                        linked: false,
-                        linkedGroupId: undefined,
-                        recurrence: undefined,
-                        type: 'one-time',
-                        isRecurrenceInstance: false,
-                        recurrenceParentId: undefined,
-                        seriesId: undefined,
-                        detachedFromSeries: true,
-                        isRoutine: false,
-                      });
-                    }
-                    if (navigator.vibrate) navigator.vibrate(15);
-                  }}
-                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors text-destructive/60 bg-destructive/10 hover:bg-destructive/15"
-                >
-                  <Unlink size={10} strokeWidth={1.5} />
-                  <span>Unlink</span>
-                </button>
-              )}
-
               {/* Reminder chip */}
               <button data-setting="reminder" aria-label="Reminders" title="Reminders"
                 onClick={() => setShowReminderModal(true)}
@@ -905,6 +922,7 @@ export function TaskEditPanel() {
                 )}
                 <span>{attachments.length > 0 ? `${attachments.length} attachments` : 'Attachments'}</span>
               </button>
+              </div>
             </div>);
 
   return (
@@ -917,7 +935,7 @@ export function TaskEditPanel() {
           exit={{ opacity: 0 }}
           transition={{ duration: 0.15 }}
           className="task-editor-overlay paper-sheet-overlay fixed inset-0 z-[9999] flex items-center justify-center"
-          style={viewport?{height:viewport.height,top:viewport.top,bottom:'auto'}:undefined}
+          style={isMobile && viewport ? {height:viewport.height,top:viewport.top,bottom:'auto'} : undefined}
           onClick={(e) => {
             if (e.target === e.currentTarget) handleClose();
           }}
@@ -930,7 +948,7 @@ export function TaskEditPanel() {
             className="task-editor-card paper-sheet"
             ref={dialogRef} tabIndex={-1}
             role="dialog" aria-modal="true" aria-label={showSettings?'Task settings':'Edit task'} data-settings={showSettings}
-            style={{maxHeight:viewport?Math.max(0,Math.min(viewport.height-24,isMobile?(window.innerHeight>600?window.innerHeight*.68:viewport.height-24):window.innerHeight*.84)):undefined}}
+            style={{maxHeight:isMobile && viewport ? Math.max(0,Math.min(viewport.height-24,window.innerHeight>600?window.innerHeight*.68:viewport.height-24)) : undefined}}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="task-editor-header">
@@ -958,7 +976,7 @@ export function TaskEditPanel() {
                     aria-label="Open task settings"
                     title="Task settings"
                     className="task-editor-menu task-editor-menu-right"
-                    onClick={()=>{closePanel();setShowSettings(true);setEditingDetails(false);setShowRecurrence(false);}}
+                    onClick={()=>{closePanel();setShowSettings(true);setShowAdvancedSettings(false);setEditingDetails(false);setShowRecurrence(false);}}
                   >
                     <Menu strokeWidth={1.5}/>
                   </button>
@@ -1468,14 +1486,14 @@ export function TaskEditPanel() {
                               void finishLibraryCapture(id);
                             }
                           }
-                          toast.success(`"${saved.title}" sent to library`);
+                          toast.success(`"${saved.title}" sent to Space`);
                         },
                       });
                     }}
                     className="flex items-center gap-1.5 px-3 py-2 rounded-sm text-[9px] font-mono tracking-wider text-muted-foreground/50 hover:text-foreground hover:bg-muted/30 transition-colors"
-                    aria-label="Send to Library" title="Send to Library">
-                    <Archive size={12} strokeWidth={1.5} />
-                    <span>Library</span>
+                    aria-label="Send to Space" title="Send to Space">
+                    <CircleDashed size={12} strokeWidth={1.5} />
+                    <span>Space</span>
                   </button>
                   {/* Convert to Group — allowed for normal scheduled tasks not already in a Group.
                       Recurring tasks are disallowed unless explicitly unlinked from their series. */}
@@ -1543,7 +1561,7 @@ export function TaskEditPanel() {
           </motion.div>
         </motion.div>
       )}
-      {lightboxIndex !== null && (
+      {task && !isGroup && lightboxIndex !== null && (
         <AttachmentLightbox
           key="task-attachment-lightbox"
           attachments={attachments}

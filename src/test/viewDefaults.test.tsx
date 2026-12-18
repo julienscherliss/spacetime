@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { CalendarView } from '@/components/CalendarView';
 import { useTaskStore } from '@/store/taskStore';
 import { useTimezoneStore } from '@/store/timezoneStore';
+import { useCarryStore } from '@/store/carryStore';
+import { useDragHandoffStore } from '@/store/dragHandoffStore';
 
 const original = useTaskStore.getState();
 const originalTimezone = useTimezoneStore.getState().timezone;
@@ -18,7 +20,10 @@ afterEach(() => {
   cleanup();
   useTaskStore.setState(original);
   useTimezoneStore.setState({ timezone: originalTimezone, showCompletedTasks: originalShowCompleted });
+  useCarryStore.getState().cancel();
+  useDragHandoffStore.getState().setHandoff(null);
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe('view entry defaults', () => {
@@ -109,5 +114,99 @@ describe('view entry defaults', () => {
     expect(screen.queryByText('Archived task')).toBeNull();
     expect(screen.queryByText('Limbo task')).toBeNull();
     expect(screen.queryByText('Completed archive')).toBeNull();
+  });
+});
+
+
+describe('Month agenda gestures', () => {
+  function setupAgenda() {
+    // jsdom has no native PointerEvent; preserve the real pointer properties.
+    vi.stubGlobal('PointerEvent', class extends MouseEvent {
+      pointerId: number;
+      pointerType: string;
+      isPrimary: boolean;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerId = init.pointerId ?? 1;
+        this.pointerType = init.pointerType ?? 'touch';
+        this.isPrimary = init.isPrimary ?? true;
+      }
+    });
+    useTaskStore.setState({ viewMode: 'calendar', editingTaskId: null, tasks: [{
+      id: 'agenda', title: 'Agenda task', date: '2026-10-10', time: '09:00',
+      duration: 30, priority: 0, originalPriority: 0, type: 'one-time',
+      createdAt: '2026-10-01T12:00:00Z', completed: false, moveCount: 0,
+    }] });
+    useCarryStore.getState().cancel();
+    useDragHandoffStore.getState().setHandoff(null);
+    render(<CalendarView />);
+    return screen.getByText('Agenda task').closest('.paper-list-row')!;
+  }
+  const touch = { pointerType: 'touch', pointerId: 1, clientX: 100, clientY: 200 };
+
+  it.each([50, 400])('scrolls from a task row after %sms without moving, carrying or editing it', delay => {
+    const row = setupAgenda();
+    expect(row).toHaveClass('touch-pan-y');
+    fireEvent.pointerDown(row, touch);
+    act(() => vi.advanceTimersByTime(delay));
+    fireEvent.pointerMove(window, { ...touch, clientY: 255 });
+    fireEvent.pointerUp(window, { ...touch, clientY: 255 });
+    fireEvent.click(row);
+    act(() => vi.advanceTimersByTime(800));
+    expect(useCarryStore.getState().carried).toBeNull();
+    expect(useDragHandoffStore.getState().handoff).toBeNull();
+    expect(useTaskStore.getState()).toMatchObject({ viewMode: 'calendar', editingTaskId: null });
+    expect(useTaskStore.getState().tasks[0]).toMatchObject({ date: '2026-10-10', time: '09:00' });
+  });
+
+  it('cancels a pending hold when native pan takes over', () => {
+    const row = setupAgenda();
+    fireEvent.pointerDown(row, touch);
+    fireEvent.pointerCancel(window, touch);
+    act(() => vi.advanceTimersByTime(800));
+    expect(useCarryStore.getState().carried).toBeNull();
+    expect(useDragHandoffStore.getState().handoff).toBeNull();
+  });
+
+  it('keeps deliberate long-press pickup without also opening the editor', () => {
+    const row = setupAgenda();
+    fireEvent.pointerDown(row, touch);
+    act(() => vi.advanceTimersByTime(999));
+    expect(useCarryStore.getState().carried).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(useCarryStore.getState().carried?.taskId).toBe('agenda');
+    fireEvent.pointerUp(window, touch);
+    fireEvent.click(row);
+    act(() => vi.advanceTimersByTime(500));
+    expect(useTaskStore.getState().editingTaskId).toBeNull();
+  });
+
+  it('still edits on a simple tap', () => {
+    const row = setupAgenda();
+    fireEvent.pointerDown(row, touch);
+    fireEvent.pointerUp(window, touch);
+    fireEvent.click(row);
+    act(() => vi.advanceTimersByTime(400));
+    expect(useTaskStore.getState().editingTaskId).toBe('agenda');
+  });
+
+  it('arms a temporary move after a deliberate short hold', () => {
+    const row = setupAgenda();
+    fireEvent.pointerDown(row, touch);
+    act(() => vi.advanceTimersByTime(460));
+    expect(row).toHaveAttribute('data-task-press-ready', 'true');
+    fireEvent.pointerMove(window, { ...touch, clientY: 255 });
+    expect(useCarryStore.getState().carried).toBeNull();
+    expect(useDragHandoffStore.getState().handoff?.taskId).toBe('agenda');
+    expect(useTaskStore.getState().viewMode).toBe('day');
+    fireEvent.pointerUp(window, touch);
+  });
+
+  it('retains mouse drag handoff on desktop', () => {
+    const row = setupAgenda();
+    fireEvent.pointerDown(row, { ...touch, pointerType: 'mouse' });
+    fireEvent.pointerMove(window, { ...touch, pointerType: 'mouse', clientY: 255 });
+    expect(useTaskStore.getState().viewMode).toBe('day');
+    expect(useDragHandoffStore.getState().handoff?.taskId).toBe('agenda');
   });
 });

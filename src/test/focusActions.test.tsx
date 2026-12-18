@@ -43,7 +43,7 @@ describe('Focus controls', () => {
     fireEvent.click(later);
     expect(screen.getByText('Completed')).toBeVisible();
     expect(screen.getByText('15m')).toBeVisible();
-    expect(screen.getByText('Return to Library')).toBeVisible();
+    expect(screen.getByText('Return to Space')).toBeVisible();
     expect(screen.getByText('30m')).toBeVisible();
     fireEvent.click(screen.getByText('Cancel'));
     expect(useLibraryStore.getState().items).toHaveLength(0);
@@ -89,7 +89,7 @@ describe('Focus controls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue later' }));
     expect(screen.getByText('Completed')).toBeVisible();
     expect(screen.getByText(formatShort(elapsed))).toBeVisible();
-    expect(screen.getByText('Return to Library')).toBeVisible();
+    expect(screen.getByText('Return to Space')).toBeVisible();
     expect(screen.getByText(formatShort(remaining))).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -278,8 +278,8 @@ describe('Focus controls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Rough cut' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Complete' })).toBeVisible());
     fireEvent.click(screen.getByRole('button', { name: 'Complete' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose from Library' })).toBeVisible());
-    fireEvent.click(screen.getByRole('button', { name: 'Choose from Library' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose from Space' })).toBeVisible());
+    fireEvent.click(screen.getByRole('button', { name: 'Choose from Space' }));
 
     // Shows fitting tasks only (Short edit 45m fits, Feature cut 6h excluded)
     const choice = screen.getByRole('option', { name: /Short edit/ });
@@ -316,7 +316,7 @@ describe('Focus controls', () => {
   it('keeps scheduled work in place until explicitly selected', () => {
     useTaskStore.setState({ tasks: [{ ...task, time: '13:00' }] });
     render(<FocusView />);
-    fireEvent.click(screen.getByRole('button', { name: 'Choose from Library' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose from Space' }));
     expect(screen.getByRole('button', { name: 'Start now' })).toBeDisabled();
     fireEvent.click(screen.getByRole('option', { name: /Edit chapter/ }));
     expect(screen.getByRole('button', { name: 'Move to now' })).toBeEnabled();
@@ -401,4 +401,61 @@ describe('Focus controls', () => {
     fireEvent.click(screen.getByRole('button', { name: /Rough cut/ }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Back to focus' })).toBeVisible());
   });
+
+  it('waits for a second pointer tap before opening a Today row, then opens Details or the editor', async () => {
+    const later = { ...task, id: 'later', title: 'Review draft', time: '15:00' };
+    useTaskStore.setState({ tasks: [task, later], editingTaskId: null, focusEntryPanel: 'completed' });
+    render(<FocusView />);
+    fireEvent.click(screen.getByRole('button', { name: /Review draft/ }), { detail: 1 });
+    expect(useTaskStore.getState().editingTaskId).toBeNull();
+    await waitFor(() => expect(useTaskStore.getState().editingTaskId).toBe('later'));
+    act(() => useTaskStore.setState({ editingTaskId: null }));
+    fireEvent.click(screen.getByRole('button', { name: /Edit chapter/ }), { detail: 1 });
+    expect(screen.getByRole('heading', { name: 'Today' })).toBeVisible();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete' })).toBeVisible(), { timeout: 1800 });
+  });
+
+  it('double taps a Today task to complete and restore it without opening another view', () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(new Date('2026-10-06T17:17:00Z'));
+    const later = { ...task, id: 'later', title: 'Review draft', time: '15:00' };
+    useTaskStore.setState({ tasks: [task, later], editingTaskId: null, focusEntryPanel: 'completed' });
+    render(<FocusView />);
+    const tap = (name: RegExp) => fireEvent.click(screen.getByRole('button', { name }), { detail: 1 });
+    tap(/Edit chapter/);
+    act(() => vi.advanceTimersByTime(170));
+    tap(/Edit chapter/);
+    expect(useTaskStore.getState().tasks[0]).toMatchObject({ completed: true, duration: 45 });
+    expect(screen.getByRole('button', { name: /Edit chapter/ })).toHaveAttribute('data-completed', 'true');
+    expect(screen.getByText('1 / 2')).toBeVisible();
+    act(() => vi.advanceTimersByTime(500));
+    expect(useTaskStore.getState().editingTaskId).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Today' })).toBeVisible();
+    tap(/Edit chapter/);
+    tap(/Edit chapter/);
+    expect(useTaskStore.getState().tasks[0]).toMatchObject({ completed: false, duration: 45 });
+    expect(screen.getByText('0 / 2')).toBeVisible();
+    tap(/Review draft/);
+    tap(/Review draft/);
+    act(() => vi.advanceTimersByTime(500));
+    expect(useTaskStore.getState().tasks[1].completed).toBe(true);
+    expect(useTaskStore.getState().editingTaskId).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Today' })).toBeVisible();
+  });
+
+  it('cancels pending Today taps when leaving the panel', () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(new Date('2026-10-06T17:17:00Z'));
+    const later = { ...task, id: 'later', title: 'Review draft', time: '15:00' };
+    useTaskStore.setState({ tasks: [task, later], editingTaskId: null, focusEntryPanel: 'completed' });
+    render(<FocusView />);
+    fireEvent.click(screen.getByRole('button', { name: /Review draft/ }), { detail: 1 });
+    fireEvent.click(screen.getByRole('button', { name: 'Back to focus' }));
+    act(() => vi.advanceTimersByTime(500));
+    expect(useTaskStore.getState().editingTaskId).toBeNull();
+    expect(useTaskStore.getState().tasks[1].completed).toBe(false);
+  });
+
 });

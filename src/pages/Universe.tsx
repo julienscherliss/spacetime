@@ -1004,7 +1004,7 @@ export default function UniversePage() {
                   Empty Universe
                 </div>
                 <p className="text-foreground/70">
-                  Add tags to your Library to see your universe come to life.
+                  Add tags to Space to see your universe come to life.
                 </p>
               </div>
             </div>

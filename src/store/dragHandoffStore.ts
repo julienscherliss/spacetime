@@ -9,6 +9,7 @@ import { create } from 'zustand';
 export interface DragHandoff {
   taskId: string;
   pointerId: number;
+  pointerType?: string;
   clientX: number;
   clientY: number;
   /** Date.now() so consumers can reject stale handoffs. */

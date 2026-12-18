@@ -97,6 +97,7 @@ function renderTimelineHarness() {
 
     return (
       <>
+        <div data-timeline-scroll>
         <TimelineColumn
           date={DATE}
           tasks={tasks.filter((t) => t.date === DATE)}
@@ -104,6 +105,7 @@ function renderTimelineHarness() {
           isToday={false}
           hourHeight={60}
         />
+        </div>
         <InventoryDropZones />
         <DayWindowPrompt />
         <SettingsPanel
@@ -137,6 +139,90 @@ describe('Timeline window expansion & DayWindowPrompt', () => {
     expect(isOutsideDayWindow(17 * 60 + 30, 60, 8, 18)).toBe(true);
   });
 
+  it('opens the next hour before the dragged task reaches the bottom and holds it until drop', () => {
+    const view = renderTimelineHarness();
+    const column = view.container.querySelector('[data-timeline-column]') as HTMLElement;
+    const block = view.container.querySelector('[data-task-block]') as HTMLElement;
+    vi.spyOn(column, 'getBoundingClientRect').mockReturnValue({
+      left: 0, right: 300, top: 0, bottom: 600, width: 300, height: 600, x: 0, y: 0, toJSON() {},
+    });
+    vi.spyOn(block, 'getBoundingClientRect').mockReturnValue({
+      left: 0, right: 300, top: 60, bottom: 120, width: 300, height: 60, x: 0, y: 60, toJSON() {},
+    });
+    fireEvent.pointerDown(block, { clientX: 100, clientY: 60, button: 0 });
+    act(() => vi.advanceTimersByTime(300));
+
+    // 4:45 PM–5:45 PM, still 15 minutes inside the existing 6 PM end.
+    fireEvent.pointerMove(window, { clientX: 100, clientY: 525 });
+    expect(useScheduledDragStore.getState()).toMatchObject({ expandedEndHour: 19, currentMinutes: 1005 });
+    expect(column.style.height).toBe('660px');
+
+    // Back away without the day oscillating or changing stored preferences.
+    fireEvent.pointerMove(window, { clientX: 100, clientY: 480 });
+    expect(useScheduledDragStore.getState().expandedEndHour).toBe(19);
+    fireEvent.pointerUp(window, { clientX: 100, clientY: 480 });
+    expect(useTaskStore.getState().tasks.find(t => t.id === 't-1')?.time).toBe('16:00');
+    expect(useTaskStore.getState().dayEndHour).toBe(18);
+    expect(column.style.height).toBe('600px');
+    expect(screen.queryByText(/Outside your/i)).not.toBeInTheDocument();
+  });
+
+  it('updates the scheduled task and commits the scrolled-to time after a stationary edge drag', () => {
+    const view = renderTimelineHarness();
+    const port = view.container.querySelector<HTMLElement>('[data-timeline-scroll]')!;
+    const column = view.container.querySelector<HTMLElement>('[data-timeline-column]')!;
+    const block = view.container.querySelector<HTMLElement>('[data-task-block]')!;
+    Object.defineProperty(port, 'clientHeight', { value: 300 });
+    let position = 0;
+    Object.defineProperty(port, 'scrollTop', {
+      get: () => position,
+      set: value => { position = Math.max(0, Math.min(parseFloat(column.style.height) - 300, value)); },
+    });
+    vi.spyOn(port, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 300, 300));
+    vi.spyOn(column, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 100 - position, 300, parseFloat(column.style.height)));
+    vi.spyOn(block, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 160, 300, 60));
+    fireEvent.pointerDown(block, { clientX: 100, clientY: 160, button: 0 });
+    act(() => vi.advanceTimersByTime(300));
+    fireEvent.pointerMove(window, { clientX: 100, clientY: 390 });
+    const initial = useScheduledDragStore.getState().currentMinutes!;
+    act(() => vi.advanceTimersByTime(160));
+    const inside = useScheduledDragStore.getState().currentMinutes!;
+    expect(port.scrollTop).toBeGreaterThan(60);
+    expect(inside).toBeGreaterThan(initial + 45);
+    // A slight overshoot can't freeze the preview at its previous position.
+    fireEvent.pointerMove(window, { clientX: 100, clientY: 410 });
+    act(() => vi.advanceTimersByTime(80));
+    const final = useScheduledDragStore.getState().currentMinutes!;
+    expect(final).toBeGreaterThan(inside);
+    fireEvent.pointerUp(window, { clientX: 100, clientY: 399 });
+    const saved = useTaskStore.getState().tasks.find(t => t.id === 't-1')?.time;
+    expect(saved).toBe(`${String(Math.floor(final / 60)).padStart(2, '0')}:${String(final % 60).padStart(2, '0')}`);
+    const stopped = port.scrollTop;
+    act(() => vi.advanceTimersByTime(200));
+    expect(port.scrollTop).toBe(stopped);
+  });
+
+  it('opens an earlier hour while the leading edge is still inside the day', () => {
+    const view = renderTimelineHarness();
+    const column = view.container.querySelector('[data-timeline-column]') as HTMLElement;
+    const block = view.container.querySelector('[data-task-block]') as HTMLElement;
+    vi.spyOn(column, 'getBoundingClientRect').mockReturnValue({
+      left: 0, right: 300, top: 0, bottom: 600, width: 300, height: 600, x: 0, y: 0, toJSON() {},
+    });
+    vi.spyOn(block, 'getBoundingClientRect').mockReturnValue({
+      left: 0, right: 300, top: 60, bottom: 120, width: 300, height: 60, x: 0, y: 60, toJSON() {},
+    });
+    fireEvent.pointerDown(block, { clientX: 100, clientY: 60, button: 0 });
+    act(() => vi.advanceTimersByTime(300));
+    fireEvent.pointerMove(window, { clientX: 100, clientY: 15 });
+    expect(useScheduledDragStore.getState()).toMatchObject({ expandedStartHour: 7, currentMinutes: 495 });
+    expect(column.style.height).toBe('660px');
+    fireEvent.pointerUp(window, { clientX: 100, clientY: 15 });
+    expect(useTaskStore.getState().tasks.find(t => t.id === 't-1')?.time).toBe('08:15');
+    expect(useTaskStore.getState().dayStartHour).toBe(8);
+    expect(screen.queryByText(/Outside your/i)).not.toBeInTheDocument();
+  });
+
   it('expands timeline downward when dragged past 6 PM and opens Advanced Settings Day window on click', () => {
     const view = renderTimelineHarness();
     const column = view.container.querySelector('[data-timeline-column]') as HTMLElement;
@@ -159,7 +245,7 @@ describe('Timeline window expansion & DayWindowPrompt', () => {
     fireEvent.pointerMove(window, { clientX: 100, clientY: 630 });
     expect(useScheduledDragStore.getState().expandedEndHour).toBe(20);
     expect(screen.queryByText(/WAITING ROOM/i)).not.toBeInTheDocument();
-    expect(screen.getByText('LIBRARY')).toBeInTheDocument();
+    expect(screen.getByText('SPACE')).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(500));
     expect(useTaskStore.getState().tasks.find((t) => t.id === 't-1')?.inWaitingRoom).not.toBe(true);
 
@@ -209,5 +295,45 @@ describe('Timeline window expansion & DayWindowPrompt', () => {
     expect(useTaskStore.getState().tasks.find((t) => t.id === 't-1')?.time).toBe('07:00');
     expect(column.style.height).toBe('660px'); // 7 AM - 6 PM = 11 * 60px
     expect(screen.getByText(/Outside your 8 AM – 6 PM window/i)).toBeInTheDocument();
+  });
+});
+
+
+describe('Day window reminder expiry', () => {
+  it('dismisses after five seconds without changing the scheduled task or day window', () => {
+    render(<DayWindowPrompt />);
+    const tasks = useTaskStore.getState().tasks;
+    act(() => useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(19 * 60, 30));
+
+    act(() => vi.advanceTimersByTime(4999));
+    expect(screen.getByRole('region', { name: 'Day window adjustment' })).toBeInTheDocument();
+
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.queryByRole('region', { name: 'Day window adjustment' })).not.toBeInTheDocument();
+    expect(useTaskStore.getState().tasks).toBe(tasks);
+    expect(useTaskStore.getState()).toMatchObject({ dayStartHour: 8, dayEndHour: 18 });
+  });
+
+  it('gives each new reminder a fresh five seconds', () => {
+    render(<DayWindowPrompt />);
+    act(() => useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(19 * 60, 30));
+    act(() => vi.advanceTimersByTime(4000));
+    act(() => useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(7 * 60, 30));
+    act(() => vi.advanceTimersByTime(4999));
+    expect(screen.getByRole('region', { name: 'Day window adjustment' })).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.queryByRole('region', { name: 'Day window adjustment' })).not.toBeInTheDocument();
+  });
+
+  it('allows keyboard users to finish interacting before dismissing', () => {
+    render(<DayWindowPrompt />);
+    act(() => useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(19 * 60, 30));
+    const button = screen.getByRole('button', { name: 'Change day window' });
+    act(() => button.focus());
+    act(() => vi.advanceTimersByTime(6000));
+    expect(button).toBeInTheDocument();
+    act(() => button.blur());
+    act(() => vi.advanceTimersByTime(5000));
+    expect(button).not.toBeInTheDocument();
   });
 });

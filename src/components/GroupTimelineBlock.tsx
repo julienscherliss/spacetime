@@ -1,17 +1,22 @@
+import { bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, TASK_PRESS_SLOP } from '@/lib/taskPress';
+import { useCarryStore } from '@/store/carryStore';
 import { useRef, useState, useCallback, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Layers, Check } from 'lucide-react';
 import { Task, useTaskStore } from '@/store/taskStore';
 import { formatTime12h } from '@/hooks/useCurrentTime';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
-import { isInsideTimelineViewport, scrollTimelineAtDragEdge } from '@/lib/scheduleViewport';
-import { START_HOUR } from '@/components/TimelineColumn';
+import { isInsideTimelineViewport, clampTimelineDragPreviewY } from '@/lib/scheduleViewport';
+import { START_HOUR, END_HOUR } from '@/components/TimelineColumn';
+import { expandTimelineForDrag } from '@/lib/timelineDragWindow';
+import { createTimelineDragAutoScroll } from '@/lib/timelineDragAutoScroll';
 import { getOccupiedSlots, findValidPosition } from '@/utils/collisionDetection';
 
 interface GroupTimelineBlockProps {
   task: Task;
   top: number;
   height: number;
+  clippedStartPx?: number;
   isActive: boolean;
   showTimeLabels: boolean;
   formatDuration: (mins: number) => string;
@@ -34,7 +39,7 @@ const DRAG_THRESHOLD = 8;
 function findColumnAtPoint(x: number, y: number): { date: string; element: HTMLElement } | null {
   const cols = document.querySelectorAll<HTMLElement>('[data-timeline-column]');
   for (const col of cols) {
-    if (!isInsideTimelineViewport(col, x, y)) continue;
+    if (!isInsideTimelineViewport(col, x, y, true)) continue;
     const rect = col.getBoundingClientRect();
     if (x >= rect.left && x <= rect.right && y >= rect.top - 50 && y <= rect.bottom + 50) {
       const date = col.getAttribute('data-column-date');
@@ -43,8 +48,6 @@ function findColumnAtPoint(x: number, y: number): { date: string; element: HTMLE
   }
   return null;
 }
-
-const snapTo15 = (mins: number) => Math.round(mins / 15) * 15;
 
 /**
  * Compact "stacked" representation of a Group on the main timeline.
@@ -60,6 +63,7 @@ export function GroupTimelineBlock({
   task,
   top,
   height,
+  clippedStartPx = 0,
   isActive,
   showTimeLabels,
   formatDuration,
@@ -87,23 +91,47 @@ export function GroupTimelineBlock({
   const [confirming, setConfirming] = useState(false);
   const clickTimer = useRef<number | null>(null);
   const elRef = useRef<HTMLDivElement | null>(null);
+  const edgeScroll = useRef<ReturnType<typeof createTimelineDragAutoScroll> | null>(null);
+  useEffect(() => () => edgeScroll.current?.stop(), [task.id]);
 
   // ── Drag-to-move (mirrors TimelineTaskBlock's simpler path) ──────────────
-  const pointerStartRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+  const pointerStartRef = useRef<{ x: number; y: number; pointerId: number; touch: boolean; startedAt: number } | null>(null);
   const dragActivated = useRef(false);
+  const touchGuard = useRef<(() => void) | null>(null);
+  const readyTimer = useRef<number | null>(null);
+  const releaseGuard = () => {
+    touchGuard.current?.(); touchGuard.current = null;
+    if (readyTimer.current !== null) clearTimeout(readyTimer.current);
+    readyTimer.current = null;
+    if (elRef.current) delete elRef.current.dataset.taskPressReady;
+  };
+  useEffect(() => () => { releaseGuard(); if (useScheduledDragStore.getState().taskId === task.id) useScheduledDragStore.getState().cancel(); }, [task.id]);
   const grabOffsetRef = useRef(0);
   const suppressClickRef = useRef(false);
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent) => {
-      if (isResizingThis) return;
+      if (isResizingThis || e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0) || useCarryStore.getState().carried) return;
       const target = e.target as HTMLElement;
       if (target.closest('button, input, textarea, [data-touch-ignore]')) return;
 
-      pointerStartRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+      releaseGuard();
+      suppressClickRef.current = false;
+      const touch = isDirectTouch(e.pointerType);
+      pointerStartRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId, touch, startedAt: Date.now() };
+      if (touch) {
+        readyTimer.current = window.setTimeout(() => {
+          if (elRef.current) elRef.current.dataset.taskPressReady = 'true';
+          navigator.vibrate?.(15);
+        }, TOUCH_DRAG_HOLD_MS);
+        touchGuard.current = bindTaskTouchGuard(
+          () => Boolean(pointerStartRef.current && (dragActivated.current || Date.now() - pointerStartRef.current.startedAt >= TOUCH_DRAG_HOLD_MS)),
+          () => { releaseGuard(); pointerStartRef.current = null; suppressClickRef.current = true; if (useScheduledDragStore.getState().taskId === task.id) useScheduledDragStore.getState().cancel(); }, { x: e.clientX, y: e.clientY },
+        );
+      }
       dragActivated.current = false;
       const rect = elRef.current?.getBoundingClientRect();
-      grabOffsetRef.current = rect ? e.clientY - rect.top : 0;
+      grabOffsetRef.current = rect ? e.clientY - rect.top + clippedStartPx : 0;
 
       // Prime the scheduled drag store but don't activate yet.
       useScheduledDragStore.getState().startDrag({
@@ -114,17 +142,24 @@ export function GroupTimelineBlock({
         grabOffsetY: grabOffsetRef.current,
       });
     },
-    [isResizingThis, task.id, task.date, task.time, task.duration],
+    [isResizingThis, task.id, task.date, task.time, task.duration, clippedStartPx],
   );
 
   // Global pointermove / up while a press is in progress on this group
   useEffect(() => {
-    const handleMove = (e: PointerEvent) => {
-      if (!pointerStartRef.current) return;
+    const handleMove = (e: PointerEvent, fromScroll = false) => {
+      if (!pointerStartRef.current || e.pointerId !== pointerStartRef.current.pointerId) return;
       const dx = e.clientX - pointerStartRef.current.x;
       const dy = e.clientY - pointerStartRef.current.y;
       const distance = Math.hypot(dx, dy);
 
+      if (pointerStartRef.current.touch && Date.now() - pointerStartRef.current.startedAt < TOUCH_DRAG_HOLD_MS) {
+        if (distance >= TASK_PRESS_SLOP) {
+          releaseGuard(); pointerStartRef.current = null; suppressClickRef.current = true;
+          useScheduledDragStore.getState().cancel();
+        }
+        return;
+      }
       const s = useScheduledDragStore.getState();
       if (!s.active) {
         if (distance < DRAG_THRESHOLD) return;
@@ -133,19 +168,27 @@ export function GroupTimelineBlock({
         suppressClickRef.current = true;
       }
 
-      const col = findColumnAtPoint(e.clientX, e.clientY);
+      const previewY = clampTimelineDragPreviewY(e.clientX, e.clientY);
+      const col = findColumnAtPoint(e.clientX, previewY);
+      if (!fromScroll) {
+        edgeScroll.current ??= createTimelineDragAutoScroll();
+        edgeScroll.current.update(col?.element ?? null, e.clientX, e.clientY,
+          () => handleMove(e, true), () => {
+            const drag = useScheduledDragStore.getState();
+            return !!pointerStartRef.current && drag.active && drag.taskId === task.id;
+          });
+      }
       if (col) {
-        scrollTimelineAtDragEdge(col.element, e.clientY);
         const colRect = col.element.getBoundingClientRect();
-        const yInCol = e.clientY - colRect.top - useScheduledDragStore.getState().grabOffsetY;
+        const yInCol = previewY - colRect.top - useScheduledDragStore.getState().grabOffsetY;
         const rawMinutes = START_HOUR * 60 + (yInCol / hourHeight) * 60;
-        const snapped = snapTo15(rawMinutes);
-
         const taskDuration = task.duration || 30;
+        const dragWindow = expandTimelineForDrag(rawMinutes, taskDuration, hourHeight, START_HOUR, END_HOUR);
+        const snapped = dragWindow.minutes;
         const allTasks = useTaskStore.getState().tasks;
         const routinesOn = useTaskStore.getState().routinesEnabled;
         const occupied = getOccupiedSlots(allTasks, col.date, task.id, routinesOn);
-        const { startMin: clamped, blocked } = findValidPosition(snapped, taskDuration, occupied);
+        const { startMin: clamped, blocked } = findValidPosition(snapped, taskDuration, occupied, dragWindow.startHour * 60, dragWindow.endHour * 60);
 
         // Priority-constraint violations are no longer marked as blocked during
         // drag — the drop triggers the Reflection prompt instead.
@@ -157,8 +200,10 @@ export function GroupTimelineBlock({
       }
     };
 
-    const handleUp = () => {
-      if (!pointerStartRef.current) return;
+    const handleUp = (e: PointerEvent) => {
+      if (!pointerStartRef.current || e.pointerId !== pointerStartRef.current.pointerId) return;
+      edgeScroll.current?.stop();
+      releaseGuard();
       pointerStartRef.current = null;
       const s = useScheduledDragStore.getState();
       if (!s.active) {
@@ -172,19 +217,24 @@ export function GroupTimelineBlock({
       }, 50);
     };
 
-    const handleCancel = () => {
+    const handleCancel = (e: PointerEvent) => {
+      if (!pointerStartRef.current || e.pointerId !== pointerStartRef.current.pointerId) return;
+      edgeScroll.current?.stop();
+      releaseGuard();
       pointerStartRef.current = null;
+      suppressClickRef.current = true;
       useScheduledDragStore.getState().cancel();
       setTimeout(() => {
         suppressClickRef.current = false;
       }, 50);
     };
 
-    window.addEventListener('pointermove', handleMove);
+    const onPointerMove = (event: PointerEvent) => handleMove(event);
+    window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', handleUp);
     window.addEventListener('pointercancel', handleCancel);
     return () => {
-      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', handleUp);
       window.removeEventListener('pointercancel', handleCancel);
     };
@@ -243,7 +293,7 @@ export function GroupTimelineBlock({
         top,
         height,
         left: showTimeLabels ? LEFT_INSET_WITH_LABELS : LEFT_INSET_WITHOUT_LABELS,
-        touchAction: 'none',
+        touchAction: 'pan-y',
         WebkitUserSelect: 'none',
       }}
     >

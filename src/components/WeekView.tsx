@@ -200,7 +200,7 @@ export function WeekView() {
 
   const isNavigationGestureBlocked = useCallback((target?: EventTarget | null) => {
     const el = target as HTMLElement | null;
-    if (el?.closest('[data-task-block], [data-cluster-block], button, input, textarea, select, [data-touch-ignore]')) {
+    if (el?.closest('button, input, textarea, select, [data-touch-ignore]')) {
       return true;
     }
 
@@ -208,7 +208,6 @@ export function WeekView() {
     return Boolean(
       useTouchDragStore.getState().dragging ||
       useCarryStore.getState().carried ||
-      scheduledDrag.taskId ||
       scheduledDrag.active
     );
   }, []);
@@ -222,7 +221,7 @@ export function WeekView() {
   }, [isNavigationGestureBlocked, resetSwipeGesture]);
 
   const handleTouchMove = useCallback((e: React.TouchEvent) => {
-    if (isNavigationGestureBlocked(e.target)) {
+    if (e.defaultPrevented || isNavigationGestureBlocked(e.target)) {
       resetSwipeGesture();
       return;
     }
@@ -236,7 +235,7 @@ export function WeekView() {
   }, [isNavigationGestureBlocked, resetSwipeGesture]);
 
   const handleTouchEnd = useCallback((e: React.TouchEvent) => {
-    if (isNavigationGestureBlocked(e.target)) {
+    if (e.defaultPrevented || isNavigationGestureBlocked(e.target)) {
       resetSwipeGesture();
       return;
     }
@@ -275,6 +274,7 @@ export function WeekView() {
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={resetSwipeGesture}
     >
       {!isMobile && <ScheduleRail start={week[0].date} end={week[week.length-1].date}
         previous={() => setWeekOffset(o => o - 1)} next={() => setWeekOffset(o => o + 1)}

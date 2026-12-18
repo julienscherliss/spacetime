@@ -42,7 +42,7 @@ export function CondensedTaskBlock({
         top,
         height,
         left: showTimeLabels ? '3.25rem' : '2px',
-        touchAction: 'none',
+        touchAction: 'pan-y',
       }}
       onPointerDown={(e) => {
         e.stopPropagation();
@@ -51,9 +51,6 @@ export function CondensedTaskBlock({
         e.stopPropagation();
         e.preventDefault();
         onTap(cluster);
-      }}
-      onTouchEnd={(e) => {
-        e.stopPropagation();
       }}
     >
       <div className={`h-full rounded-[3px] border transition-colors duration-150 overflow-hidden ${

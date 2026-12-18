@@ -66,9 +66,9 @@ export function ScheduleRail({start, end, previous, next, today, shift, shifted}
       </Popover>
     </div>
     <LimboPreview />
-    {!panelOpen && <section aria-label="Library preview" className="rail-library">
-      <button data-library-nav-btn data-tutorial="library-button" className="rail-open" title="Open full Library" onClick={openFullLibrary}>
-        Library{activeFilter ? ' · filtered' : ''}<OutArrow />
+    {!panelOpen && <section aria-label="Space preview" className="rail-Space">
+      <button data-library-nav-btn data-tutorial="Space-button" className="rail-open" title="Open full Space" onClick={openFullLibrary}>
+        Space{activeFilter ? ' · filtered' : ''}<OutArrow />
       </button>
       {items.slice(0,6).map(item => <LibraryItem key={item.id} item={item} isMobile={false} showDetails={false} compact onEdit={() => setEditing(editingLibraryItem(item))}/>)}
       {items.length > 6 && <button className="rail-rest" onClick={openFullLibrary}>+ {items.length - 6} more</button>}

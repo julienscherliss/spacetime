@@ -492,7 +492,7 @@ export function LibraryPanel() {
   }, [panelOpen, dueHorizon]);
   const detailsToggle = (
     <button
-      aria-label={showDetails ? 'Hide library details' : 'Show library details'}
+      aria-label={showDetails ? 'Hide Space details' : 'Show Space details'}
       aria-pressed={showDetails}
       onClick={() => setShowDetails(!showDetails)}
       className={`paper-library-top-action flex items-center gap-1.5 min-h-11 px-2 rounded-md font-mono text-[11px] transition-colors ${showDetails ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:text-foreground'}`}
@@ -755,7 +755,7 @@ export function LibraryPanel() {
               <div className="flex flex-col h-full">
                 {/* Top bar */}
                 <div className="paper-library-topbar flex items-center justify-between px-4 py-3 border-b border-border/50">
-                  <h2 className="paper-library-heading">Library</h2>
+                  <h2 className="paper-Space-heading">Space</h2>
                   <div className="flex items-center gap-1.5 sm:gap-3">
                     {detailsToggle}
                     {futureToggle}
@@ -1005,8 +1005,8 @@ export function LibraryPanel() {
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' && !input.match(/@\S*$/)) handleAdd();
                             }}
-                            aria-label="Add to library"
-                            placeholder={hintPlaceholder(entryHint, 'Add to library…')}
+                            aria-label="Add to Space"
+                            placeholder={hintPlaceholder(entryHint, 'Add to Space…')}
                             className="w-full bg-transparent font-mono text-foreground placeholder:text-muted-foreground/40 focus:outline-none min-h-[44px]"
                           />
                           <TagAutocomplete
@@ -1113,7 +1113,7 @@ export function LibraryPanel() {
               <>
                 {/* Top bar */}
                 <div className="paper-library-topbar flex items-center justify-between px-4 py-3 border-b border-border/50">
-                  <h2 className="paper-library-heading">Library</h2>
+                  <h2 className="paper-Space-heading">Space</h2>
                   <div className="flex items-center gap-1.5 sm:gap-3">
                     {detailsToggle}
                     {futureToggle}
@@ -1139,8 +1139,8 @@ export function LibraryPanel() {
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' && !input.match(/@\S*$/)) handleAdd();
                         }}
-                        aria-label="Add to library"
-                        placeholder={hintPlaceholder(entryHint, 'Add to library…')}
+                        aria-label="Add to Space"
+                        placeholder={hintPlaceholder(entryHint, 'Add to Space…')}
                         className="w-full bg-transparent font-mono text-foreground placeholder:text-muted-foreground/40 focus:outline-none min-h-[44px]"
                       />
                       <TagAutocomplete

@@ -278,8 +278,8 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.15 }}
-      className="paper-sheet-overlay fixed inset-0 z-[9999] flex items-center sm:items-start sm:pt-[14vh] justify-center p-2 sm:p-0"
-      style={viewport ? { height: viewport.height, top: viewport.top, bottom: 'auto' } : undefined}
+      className="library-editor-overlay paper-sheet-overlay fixed inset-0 z-[9999] flex items-center justify-center p-2"
+      style={isMobile && viewport ? { height: viewport.height, top: viewport.top, bottom: 'auto' } : undefined}
       onClick={handleSave}
     >
       <motion.div
@@ -289,15 +289,15 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
         transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
         className="paper-sheet paper-library-editor w-full sm:max-w-[560px] max-h-[84dvh] overflow-y-auto overscroll-contain"
         style={{
-          maxHeight: viewport
-            ? Math.max(0, Math.min(viewport.height - 24, isMobile ? (window.innerHeight > 600 ? window.innerHeight * 0.68 : viewport.height - 24) : window.innerHeight * 0.84))
+          maxHeight: isMobile && viewport
+            ? Math.max(0, Math.min(viewport.height - 24, window.innerHeight > 600 ? window.innerHeight * 0.68 : viewport.height - 24))
             : undefined,
         }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* ─── Header ─── */}
         <div className="paper-sheet-head">
-          <p className="paper-sheet-destination">Library</p>
+          <p className="paper-sheet-destination">Space</p>
           <div className="flex items-center gap-2">
             {saveStatus === 'saved' && (
               <motion.span

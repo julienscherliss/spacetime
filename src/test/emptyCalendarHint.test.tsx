@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DayView } from '@/components/DayView';
 import { WeekView } from '@/components/WeekView';
+import { useScheduledDragStore } from '@/store/scheduledDragStore';
 import { useTaskStore } from '@/store/taskStore';
 import { useTimezoneStore } from '@/store/timezoneStore';
 import { useQuickAddStore } from '@/store/quickAddStore';
@@ -37,6 +38,7 @@ const DATE = '2026-12-09';
 
 beforeEach(() => {
   mockIsMobile = false;
+  useScheduledDragStore.getState().cancel();
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-12-09T12:00:00Z'));
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -55,6 +57,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  useScheduledDragStore.getState().cancel();
   localStorage.clear();
   useTaskStore.setState(origTasks);
   useTimezoneStore.setState(origTimezone);
@@ -108,6 +111,55 @@ describe('Empty calendar onboarding hint', () => {
 
     fireEvent.keyDown(window, { key: 'c' });
     expect(screen.queryByText('Start typing or drag anywhere to add a task')).not.toBeInTheDocument();
+  });
+
+  it('defaults to split Day on mobile and desktop, expands and returns', () => {
+    mockIsMobile = true;
+    const view = render(<DayView />);
+    expect(screen.getByRole('region', { name: 'Morning' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Afternoon' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Afternoon' }));
+    expect(screen.queryByRole('region', { name: 'Morning' })).toBeNull();
+    expect(view.container.querySelectorAll('[data-timeline-column]')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Split day' }));
+    expect(view.container.querySelectorAll('[data-timeline-column]')).toHaveLength(2);
+    view.unmount();
+    mockIsMobile = false;
+    const desktop = render(<DayView />);
+    expect(desktop.container.querySelectorAll('[data-timeline-column]')).toHaveLength(2);
+    expect(screen.getByRole('region', { name: 'Morning' })).toBeInTheDocument();
+  });
+
+  it('supports desktop split Day and returns from the full-width timeline', () => {
+    const view = render(<DayView />);
+    expect(view.container.querySelector('.schedule-rail')).toBeInTheDocument();
+    expect(view.container.querySelectorAll('[data-timeline-column]')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Morning' }));
+    expect(view.container.querySelectorAll('[data-timeline-column]')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Split day' }));
+    expect(view.container.querySelectorAll('[data-timeline-column]')).toHaveLength(2);
+  });
+
+  it('reserves an additional hour in the split afternoon before reaching the day end', () => {
+    const view = render(<DayView />);
+    const afternoon = screen.getByRole('region', { name: 'Afternoon' });
+    const morning = screen.getByRole('region', { name: 'Morning' });
+    const initialPmHeight = parseFloat(afternoon.style.height);
+    const initialAmHeight = parseFloat(morning.style.height);
+    act(() => {
+      const drag = useScheduledDragStore.getState();
+      drag.startDrag({ taskId: 'probe', sourceDate: DATE, originalTime: '16:00', duration: 30, grabOffsetY: 0 });
+      drag.activate();
+      drag.setExpandedEndHour(19);
+      drag.updatePosition(17 * 60 + 15);
+    });
+    expect(view.container.querySelectorAll('[data-timeline-column]')).toHaveLength(2);
+    expect(parseFloat(afternoon.style.height)).toBeGreaterThan(initialPmHeight);
+    expect(parseFloat(morning.style.height)).toBe(initialAmHeight);
+    expect(screen.getByText('6 PM')).toBeInTheDocument();
+    act(() => useScheduledDragStore.getState().cancel());
+    expect(parseFloat(afternoon.style.height)).toBe(initialPmHeight);
+    expect(screen.queryByText('6 PM')).toBeNull();
   });
 
   it('only shows during the first few days and before 5 created/completed tasks', () => {

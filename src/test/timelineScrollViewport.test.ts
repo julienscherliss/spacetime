@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  clampTimelineDragPreviewY,
   getScheduleTopOffset,
   getScheduleViewportHeight,
   getTimelineContentTop,
@@ -7,7 +8,6 @@ import {
   getTimelineScrollContainer,
   getTimelineScrollTop,
   isInsideTimelineViewport,
-  scrollTimelineAtDragEdge,
   scrollTimelineBy,
   scrollTimelineTo,
 } from '@/lib/scheduleViewport';
@@ -55,10 +55,11 @@ describe('independent schedule scrolling', () => {
     expect(isInsideTimelineViewport(content, 600, 181)).toBe(true);
     expect(isInsideTimelineViewport(content, 600, 681)).toBe(false);
     expect(isInsideTimelineViewport(content, 299, 400)).toBe(false);
-    scrollTimelineAtDragEdge(content, 190);
-    expect(port.scrollTop).toBe(238);
-    scrollTimelineAtDragEdge(content, 670);
-    expect(port.scrollTop).toBe(250);
+    expect(clampTimelineDragPreviewY(600, 705)).toBe(679);
+    expect(clampTimelineDragPreviewY(600, 155)).toBe(181);
+    expect(clampTimelineDragPreviewY(250, 705)).toBe(705);
+    expect(clampTimelineDragPreviewY(600, 800)).toBe(800);
+    expect(isInsideTimelineViewport(content, 600, 705)).toBe(false); // preview only, never a drop
   });
 
   it('keeps the zoom focal time in the timeline rather than scrolling the page', () => {

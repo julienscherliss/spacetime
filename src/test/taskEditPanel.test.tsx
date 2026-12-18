@@ -101,20 +101,62 @@ it('sends the current draft fields to the Library prompt', async () => {
   render(<TaskEditPanel />);
   fireEvent.change(screen.getByLabelText('Task name'), { target: { value: 'Library draft' } });
   fireEvent.change(description(), { target: { value: 'Library description' } });
-  await act(async () => { fireEvent.click(screen.getByLabelText('Send to Library')); });
+  await act(async () => { fireEvent.click(screen.getByLabelText('Send to Space')); });
   expect(request).toHaveBeenCalledWith(expect.objectContaining({ title: 'Library draft', note: 'Library description', dueDate: sample.dueDate }));
 });
 
-it('fits the visual viewport when the keyboard reduces available height', () => {
+it('fits the visual viewport when the phone keyboard reduces available height', () => {
+  const previousWidth = window.innerWidth;
+  const previousViewport = window.visualViewport;
   const vv = new EventTarget();
   Object.assign(vv, { height: 844, offsetTop: 0 });
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
   Object.defineProperty(window, 'visualViewport', { configurable: true, value: vv });
+  try {
+    render(<TaskEditPanel />);
+    Object.assign(vv, { height: 330, offsetTop: 48 });
+    act(() => vv.dispatchEvent(new Event('resize')));
+    expect(document.querySelector('.task-editor-overlay')).toHaveStyle({ height: '330px', top: '48px' });
+    expect(screen.getByRole('dialog')).toHaveStyle({ maxHeight: '306px' });
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: previousWidth });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: previousViewport });
+  }
+});
+
+it('keeps the desktop editor positioned by CSS instead of visual viewport offsets', () => {
+  const previousViewport = window.visualViewport;
+  const vv = Object.assign(new EventTarget(), { height: 330, offsetTop: 48 });
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: vv });
+  try {
+    render(<TaskEditPanel />);
+    const overlay = document.querySelector<HTMLElement>('.task-editor-overlay')!;
+    expect(overlay.style.height).toBe('');
+    expect(overlay.style.top).toBe('');
+    expect(screen.getByRole('dialog').style.maxHeight).toBe('');
+  } finally {
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: previousViewport });
+  }
+});
+
+it('opens attachments above the editor and Escape returns to the editing draft', async () => {
+  useTaskStore.setState({ tasks: [{ ...sample, attachments: [{ name: 'Reference.jpg', type: 'image/jpeg', url: 'https://example.org/reference.jpg' }] }] });
   render(<TaskEditPanel />);
-  Object.assign(vv, { height: 330, offsetTop: 48 });
-  act(() => vv.dispatchEvent(new Event('resize')));
-  expect(document.querySelector('.task-editor-overlay')).toHaveStyle({ height: '330px', top: '48px' });
-  expect(screen.getByRole('dialog')).toHaveStyle({ maxHeight: '306px' });
-  Object.defineProperty(window, 'visualViewport', { configurable: true, value: undefined });
+  fireEvent.change(screen.getByLabelText('Task name'), { target: { value: 'Changed draft' } });
+  fireEvent.click(screen.getByLabelText('Attachments (1)'));
+  const file = screen.getByRole('button', { name: 'Reference.jpg' });
+  file.focus();
+  await act(async () => { fireEvent.click(file); });
+  const preview = screen.getByRole('dialog', { name: 'Attachment preview' });
+  expect(preview.parentElement).toBe(document.body);
+  expect(preview).toHaveClass('z-[11000]');
+  expect(screen.getByRole('img', { name: 'Reference.jpg' })).toBeVisible();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close attachment preview' }));
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(screen.queryByRole('dialog', { name: 'Attachment preview' })).not.toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: 'Edit task' })).toBeVisible();
+  expect(screen.getByLabelText('Task name')).toHaveValue('Changed draft');
+  expect(document.activeElement).toBe(file);
 });
 
 it('saves the draft on Escape and restores page scrolling', () => {
@@ -293,5 +335,36 @@ it('keeps header burger menu fixed on mobile and hides unset metadata chips unti
     expect(screen.getByLabelText('Edit tag')).toHaveTextContent('Film');
   } finally {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevWidth });
+  }
+});
+
+
+it('keeps essential phone settings visible and hides less-used options until requested', () => {
+  const previousWidth = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+  try {
+    render(<TaskEditPanel />);
+    fireEvent.click(screen.getByLabelText('Open task settings'));
+    const disclosure = screen.getByRole('button', { name: 'More options' });
+    for (const key of ['duration', 'due', 'tag', 'repeat']) {
+      expect(document.querySelector(`button[data-setting="${key}"]`)).toBeVisible();
+    }
+    for (const key of ['icon', 'reminder', 'attachment']) {
+      expect(document.querySelector(`button[data-setting="${key}"]`)).not.toBeVisible();
+    }
+    expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+    for (const key of ['icon', 'reminder', 'attachment']) {
+      expect(document.querySelector(`button[data-setting="${key}"]`)).toBeVisible();
+    }
+    fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(screen.getByLabelText('Back to task'));
+    expect(screen.getByLabelText('Edit task icon')).toBeVisible();
+    expect(screen.getByLabelText('Edit reminders')).toBeVisible();
+    expect(screen.getByLabelText('Add subtask')).toBeVisible();
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: previousWidth });
   }
 });

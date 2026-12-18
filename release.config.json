@@ -1,8 +1,8 @@
 {
-  "mac": "1.0.33",
-  "ios": 33,
-  "webBaseSource": "79b1033364ce4e6b9b53a3f4f3b291e35d01bdff",
+  "mac": "1.0.34",
+  "ios": 34,
+  "webBaseSource": "e8ca941bdf20cad1e80e57d769cd871db354940d",
   "repo": "julienscherliss/spacetime",
   "website": "https://launchspacetime.com",
-  "notes": "Match native iOS status-bar/home-indicator safe-area background to workspace paper surface; add mobile top safe-area clearance and view-switch scroll reset so early-morning timeline tasks are not clipped under the sticky header; improve mobile timeline min-scale bounds."
+  "notes": "Split Day timeline on desktop and mobile; smoother cross-noon dragging and edge auto-scroll, deliberate long-press carry and drag gestures, calmer completed tasks, Focus Today double-tap completion, Space naming and icons, and task editor, task settings and attachment preview fixes."
 }

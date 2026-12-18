@@ -1,5 +1,6 @@
+import { bindTaskTouchGuard, isDirectTouch, isTaskPressMovement, TOUCH_CARRY_HOLD_MS, TOUCH_DRAG_HOLD_MS } from '@/lib/taskPress';
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { scrollTimelineAtDragEdge } from '@/lib/scheduleViewport';
+import { createTimelineDragAutoScroll } from '@/lib/timelineDragAutoScroll';
 import { useCarryStore } from '@/store/carryStore';
 import { useLibraryDragStore, type LibraryDragItem } from '@/store/libraryDragStore';
 
@@ -31,37 +32,49 @@ export function useScheduleSourceDrag({ item, onTap, onHold, pickUpForDrop }: Op
     if (stopTracking.current || dropFrame.current !== null) return;
 
     const { clientX: originX, clientY: originY, pointerId } = event;
+    const touch = isDirectTouch(event.pointerType);
+    const startedAt = Date.now();
+    const target = event.currentTarget as HTMLElement;
+    let removeGuard: (() => void) | undefined;
+    let canceled = false;
+    const armTimer = touch ? setTimeout(() => {
+      target.dataset.taskPressReady = 'true';
+      navigator.vibrate?.(15);
+    }, TOUCH_DRAG_HOLD_MS) : undefined;
+    const edgeScroll = createTimelineDragAutoScroll();
     let dragging = false;
     let held = false;
     const holdTimer = onHold ? setTimeout(() => {
       held = true;
       onHold();
-    }, 400) : undefined;
+    }, touch ? TOUCH_CARRY_HOLD_MS : 400) : undefined;
 
     function cleanup() {
-      clearTimeout(holdTimer);
-      window.removeEventListener('pointermove', move);
+      edgeScroll.stop();
+      clearTimeout(holdTimer); clearTimeout(armTimer);
+      delete target.dataset.taskPressReady;
+      removeGuard?.();
+      window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', finish);
       stopTracking.current = null;
       if (dragging) useLibraryDragStore.getState().end();
     }
 
-    function move(event: PointerEvent) {
+    function move(event: PointerEvent, fromScroll = false) {
       if (event.pointerId !== pointerId || held) return;
       const { clientX: x, clientY: y } = event;
-      if (!dragging && Math.hypot(x - originX, y - originY) > 6) {
-        clearTimeout(holdTimer);
+      if (!dragging && (touch ? isTaskPressMovement(x, y, originX, originY) : Math.hypot(x - originX, y - originY) > 6)) {
+        if (touch && Date.now() - startedAt < TOUCH_DRAG_HOLD_MS) { canceled = true; cleanup(); return; }
+        clearTimeout(holdTimer); clearTimeout(armTimer); delete target.dataset.taskPressReady;
         dragging = true;
         useLibraryDragStore.getState().start(item, x, y);
       }
       if (!dragging) return;
-      let dropTarget = findDropTarget(x, y);
+      const dropTarget = findDropTarget(x, y);
       const column = dropTarget?.closest<HTMLElement>('[data-timeline-column]');
-      if (column) {
-        scrollTimelineAtDragEdge(column, y);
-        dropTarget = findDropTarget(x, y);
-      }
+      if (!fromScroll) edgeScroll.update(column ?? null, x, y,
+        () => move(event, true), () => dragging && !canceled && !held && !!stopTracking.current);
       const overSurface = !!dropTarget;
       const targetDate = dropTarget?.closest('[data-timeline-column]')?.getAttribute('data-column-date') ?? null;
       useLibraryDragStore.getState().move(x, y, overSurface, targetDate);
@@ -72,7 +85,7 @@ export function useScheduleSourceDrag({ item, onTap, onHold, pickUpForDrop }: Op
       if (event.pointerId !== pointerId) return;
       cleanup();
       setDragGhost(null);
-      if (event.type === 'pointercancel' || held) return;
+      if (event.type === 'pointercancel' || held || canceled) return;
       if (!dragging) {
         onTap();
         return;
@@ -101,8 +114,13 @@ export function useScheduleSourceDrag({ item, onTap, onHold, pickUpForDrop }: Op
       });
     }
 
+    if (touch) removeGuard = bindTaskTouchGuard(
+      () => !held && !canceled && (dragging || Date.now() - startedAt >= TOUCH_DRAG_HOLD_MS),
+      () => { canceled = true; cleanup(); setDragGhost(null); }, { x: originX, y: originY },
+    );
+    const onPointerMove = (event: PointerEvent) => move(event);
     stopTracking.current = cleanup;
-    window.addEventListener('pointermove', move);
+    window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', finish);
   }

@@ -33,6 +33,7 @@ export const SubtaskList = forwardRef<SubtaskListHandle, SubtaskListProps>(
     const [input, setInput] = useState('');
     const [editingId, setEditingId] = useState<string | null>(null);
     const inputRef = useRef<HTMLTextAreaElement>(null);
+    const listRef = useRef<HTMLDivElement>(null);
     const subtaskRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
     const latestInputRef = useRef('');
     const latestSubtasksRef = useRef(subtasks);
@@ -45,6 +46,33 @@ export const SubtaskList = forwardRef<SubtaskListHandle, SubtaskListProps>(
       Object.values(subtaskRefs.current).forEach(autosizeTextarea);
       autosizeTextarea(inputRef.current);
     }, [subtasks, input, editingId]);
+
+    // Re-measure when the editor becomes visible again after a picker/settings
+    // panel or when its width changes (including phone rotation).
+    useEffect(() => {
+      const list = listRef.current;
+      if (!list || typeof ResizeObserver === 'undefined') return;
+      let previousWidth = -1;
+      let frame: number | null = null;
+      const observer = new ResizeObserver(([entry]) => {
+        const width = entry.contentRect.width;
+        if (width === previousWidth) return;
+        previousWidth = width;
+        if (frame !== null) cancelAnimationFrame(frame);
+        frame = null;
+        if (width > 0) {
+          // Layout writes in a ResizeObserver callback can trigger a WebKit
+          // observer-loop warning; re-measure on the next animation frame.
+          frame = requestAnimationFrame(() => {
+            frame = null;
+            Object.values(subtaskRefs.current).forEach(autosizeTextarea);
+            autosizeTextarea(inputRef.current);
+          });
+        }
+      });
+      observer.observe(list);
+      return () => { observer.disconnect(); if (frame !== null) cancelAnimationFrame(frame); };
+    }, [compact]);
 
     useEffect(() => {
       latestInputRef.current = input;
@@ -249,7 +277,7 @@ export const SubtaskList = forwardRef<SubtaskListHandle, SubtaskListProps>(
     }
 
     return (
-      <div className="space-y-1.5">
+      <div ref={listRef} className="space-y-1.5">
         {subtasks.map((s, i) => (
           <div
             key={s.id}
@@ -316,6 +344,7 @@ export const SubtaskList = forwardRef<SubtaskListHandle, SubtaskListProps>(
            <Plus size={10} className="ml-[10px] shrink-0 mt-2.5 text-muted-foreground/60" aria-hidden="true" />
           <textarea
             ref={inputRef}
+            onFocus={(e) => autosizeTextarea(e.currentTarget)}
             value={input}
             wrap="soft"
             rows={1}

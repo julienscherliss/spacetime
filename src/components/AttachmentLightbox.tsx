@@ -1,6 +1,7 @@
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, ChevronLeft, ChevronRight, Download } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { resolveAttachmentUrl } from '@/lib/attachmentUrl';
 
 interface Attachment {
@@ -20,6 +21,49 @@ interface AttachmentLightboxProps {
 export function AttachmentLightbox({ attachments, currentIndex, onClose, onNavigate }: AttachmentLightboxProps) {
   const att = attachments[currentIndex];
   const [resolvedUrl, setResolvedUrl] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const hasAttachment = Boolean(att);
+
+  useEffect(() => {
+    if (!hasAttachment) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    closeButtonRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+    };
+  }, [hasAttachment]);
+
+  // The preview owns keyboard interaction while it covers an editor. Capture
+  // Escape before document-level task shortcuts can save or close that editor.
+  useEffect(() => {
+    if (!hasAttachment) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        const next = currentIndex + (event.key === 'ArrowLeft' ? -1 : 1);
+        event.preventDefault();
+        event.stopPropagation();
+        if (next >= 0 && next < attachments.length) onNavigate(next);
+      } else if (event.key === 'Tab') {
+        const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], iframe') || []);
+        if (!controls.length) return;
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (!dialogRef.current?.contains(document.activeElement) ||
+            (event.shiftKey ? document.activeElement === first : document.activeElement === last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+        event.stopPropagation();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [hasAttachment, currentIndex, attachments.length, onClose, onNavigate]);
 
   useEffect(() => {
     let active = true;
@@ -39,15 +83,25 @@ export function AttachmentLightbox({ attachments, currentIndex, onClose, onNavig
   const displayUrl = resolvedUrl || '';
   const isLoading = !displayUrl;
 
-  return (
+  // Portalling avoids the stacking contexts created by animated editor cards.
+  return createPortal(
     <AnimatePresence>
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.15 }}
-        className="fixed inset-0 z-[80] flex items-center justify-center bg-background/80 backdrop-blur-sm"
-        onClick={onClose}
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Attachment preview"
+        data-attachment-preview
+        className="fixed inset-0 z-[11000] flex items-center justify-center bg-background/95 backdrop-blur-sm"
+        onClick={(event) => {
+          // React portal events still bubble through the original editor tree.
+          event.stopPropagation();
+          if (event.target === event.currentTarget) onClose();
+        }}
       >
         {/* Top bar */}
         <div className="absolute top-0 left-0 right-0 flex items-center justify-between px-4 py-3 z-10">
@@ -56,7 +110,8 @@ export function AttachmentLightbox({ attachments, currentIndex, onClose, onNavig
           </span>
           <div className="flex items-center gap-2">
             <a
-              href={displayUrl}
+              href={displayUrl || undefined}
+              aria-label="Download attachment"
               download={att.name}
               target="_blank"
               rel="noopener noreferrer"
@@ -66,7 +121,10 @@ export function AttachmentLightbox({ attachments, currentIndex, onClose, onNavig
               <Download size={14} />
             </a>
             <button
-              onClick={onClose}
+              ref={closeButtonRef}
+              type="button"
+              aria-label="Close attachment preview"
+              onClick={(event) => { event.stopPropagation(); onClose(); }}
               className="p-2 rounded-md text-foreground/40 hover:text-foreground transition-colors"
             >
               <X size={14} />
@@ -77,6 +135,7 @@ export function AttachmentLightbox({ attachments, currentIndex, onClose, onNavig
         {/* Navigation arrows */}
         {hasPrev && (
           <button
+            aria-label="Previous attachment"
             onClick={(e) => { e.stopPropagation(); onNavigate(currentIndex - 1); }}
             className="absolute left-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-card/80 border border-border/30 text-foreground/50 hover:text-foreground transition-colors z-10"
           >
@@ -85,6 +144,7 @@ export function AttachmentLightbox({ attachments, currentIndex, onClose, onNavig
         )}
         {hasNext && (
           <button
+            aria-label="Next attachment"
             onClick={(e) => { e.stopPropagation(); onNavigate(currentIndex + 1); }}
             className="absolute right-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-card/80 border border-border/30 text-foreground/50 hover:text-foreground transition-colors z-10"
           >
@@ -138,6 +198,7 @@ export function AttachmentLightbox({ attachments, currentIndex, onClose, onNavig
           </div>
         )}
       </motion.div>
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }

@@ -164,7 +164,7 @@ export function planNewTag(place: NewTagPlace, name: string, tags: TagDef[], set
   const same = live.find(t => !t.value.includes('/') && t.label.trim().toLowerCase() === lower);
   const value = uniqueTagValue(tagSlug(text), tags, settings);
   const ownerOf = (tag: string) => tree.clients.find(c => c.projects.includes(tag))?.client;
-  const personal = (label: string) => `${label} is a personal tag. Move it to Work from the Library, or choose another name.`;
+  const personal = (label: string) => `${label} is a personal tag. Move it to Work from Space, or choose another name.`;
 
   if (place === null) return same ? { kind: 'use', value: same.value } : { kind: 'create', value, label: text };
 

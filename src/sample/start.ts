@@ -41,14 +41,28 @@ const RealDate = Date;
 // (the day the billing examples were written for). The plain sample week
 // stays on Dec 9.
 const params = new URLSearchParams(location.search);
+const splitDay = params.get('preview') === 'split-day';
 const billingPreview = params.get('preview') === 'billing';
+const noonWrap = splitDay && params.get('scenario') === 'noon-wrap';
 const realClock = billingPreview && params.get('clock') !== 'sample';
-const offset = realClock ? 0 : new RealDate(2026, 11, billingPreview ? 15 : 9, 11).getTime() - RealDate.now();
+const offset = realClock ? 0 : new RealDate(2026, 11, billingPreview ? 15 : 9, noonWrap ? 11 : splitDay ? 10 : 11, noonWrap ? 15 : splitDay ? 32 : 0).getTime() - RealDate.now();
 window.Date = new Proxy(RealDate, {
   construct: (target, args) => Reflect.construct(target, args.length ? args : [target.now() + offset]),
   get: (target, property) => property === 'now' ? () => target.now() + offset : Reflect.get(target, property),
   apply: target => new target(target.now() + offset).toString(),
 });
 localStorage.setItem('do-timescale-week', String(Math.max(34, Math.min(82, (innerHeight - 205) / 10))));
-void import('./WeekSample').then(() => (billingPreview ? import('./BillingSample') : undefined));
+if (splitDay && params.get('layout') !== 'desktop' && window.self === window.top && innerWidth >= 768) {
+  document.title = 'Spacetime · Split day';
+  document.body.style.cssText = 'margin:0;display:grid;place-items:center;height:100dvh;background:#d5d3ce';
+  const frame = document.createElement('iframe');
+  frame.title = 'Spacetime mobile Day preview';
+  frame.style.cssText = 'width:390px;height:min(844px, 96dvh);border:0;border-radius:22px;box-shadow:0 8px 32px #0001';
+  const url = new URL(location.href);
+  url.searchParams.set('frame', '1');
+  frame.src = url.href;
+  document.getElementById('root')!.append(frame);
+} else {
+  void import('./WeekSample').then(() => (billingPreview ? import('./BillingSample') : undefined));
+}
 export {};
