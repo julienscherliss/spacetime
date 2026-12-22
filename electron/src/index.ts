@@ -4,7 +4,8 @@ import type { MenuItemConstructorOptions } from 'electron';
 import { app, MenuItem } from 'electron';
 import electronIsDev from 'electron-is-dev';
 import unhandled from 'electron-unhandled';
-import { autoUpdater } from 'electron-updater';
+import { installDesktopGoogle } from './desktopGoogle';
+import { installDesktopUpdates } from './desktopUpdates';
 
 import { ElectronCapacitorApp, setupContentSecurityPolicy, setupReloadWatcher } from './setup';
 
@@ -16,6 +17,12 @@ const trayMenuTemplate: (MenuItemConstructorOptions | MenuItem)[] = [new MenuIte
 const appMenuBarMenuTemplate: (MenuItemConstructorOptions | MenuItem)[] = [
   { role: process.platform === 'darwin' ? 'appMenu' : 'fileMenu' },
   { role: 'viewMenu' },
+  { label: 'Updates', submenu: [{ label: 'Check for updates…', click: async () => {
+    await startup;
+    const win = myCapacitorApp.getMainWindow();
+    if (!win || win.isDestroyed()) await myCapacitorApp.init();
+    void desktopUpdates?.check(true);
+  }, enabled: !electronIsDev }] },
 ];
 
 // Get Config options from capacitor.config
@@ -24,6 +31,7 @@ const capacitorFileConfig: CapacitorElectronConfig = getCapacitorElectronConfig(
 // Initialize our app. You can pass menu templates into the app here.
 // const myCapacitorApp = new ElectronCapacitorApp(capacitorFileConfig);
 const myCapacitorApp = new ElectronCapacitorApp(capacitorFileConfig, trayMenuTemplate, appMenuBarMenuTemplate);
+let desktopUpdates: ReturnType<typeof installDesktopUpdates> | undefined;
 
 // If deeplinking is enabled then we will set it up here.
 if (capacitorFileConfig.electron?.deepLinkingEnabled) {
@@ -37,8 +45,12 @@ if (electronIsDev) {
   setupReloadWatcher(myCapacitorApp);
 }
 
+if (process.platform === 'darwin') {
+  installDesktopGoogle(() => myCapacitorApp.getMainWindow(), myCapacitorApp.getCustomURLScheme(), activateWindow);
+}
+
 // Run Application
-(async () => {
+const startup = (async () => {
   // Wait for electron app to be ready.
   await app.whenReady();
   // Security - Set Content-Security-Policy based on whether or not we are in dev mode.
@@ -46,7 +58,10 @@ if (electronIsDev) {
   // Initialize our app, build windows, and load content.
   await myCapacitorApp.init();
   // Check for updates if we are in a packaged app.
-  autoUpdater.checkForUpdatesAndNotify();
+  if (!electronIsDev) {
+    desktopUpdates = installDesktopUpdates(() => myCapacitorApp.getMainWindow(), myCapacitorApp.getCustomURLScheme());
+    void desktopUpdates.check();
+  }
 })();
 
 // Handle when all of our windows are close (platforms have their own expectations).
@@ -59,12 +74,20 @@ app.on('window-all-closed', function () {
 });
 
 // When the dock icon is clicked.
-app.on('activate', async function () {
+app.on('activate', activateWindow);
+async function activateWindow() {
+  // macOS can activate the app before startup has created its first window.
+  await startup;
   // On OS X it's common to re-create a window in the app when the
   // dock icon is clicked and there are no other windows open.
-  if (myCapacitorApp.getMainWindow().isDestroyed()) {
+  const mainWindow = myCapacitorApp.getMainWindow();
+  if (!mainWindow || mainWindow.isDestroyed()) {
     await myCapacitorApp.init();
+  } else {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
   }
-});
+}
 
 // Place all ipc or other electron api calls and custom functionality under this line
