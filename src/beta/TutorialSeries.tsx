@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import {ArrowUpRight, BookOpen, Play, X} from 'lucide-react';
 import {milestone} from './events';
@@ -18,6 +18,7 @@ const lessons = [
 export function TutorialSeries({location,onPractice}:{location:'invite'|'help'|'footer';onPractice?:()=>void}) {
   const [open,setOpen]=useState(false);
   const [visible,setVisible]=useState(false);
+  const walkthrough=useRef<HTMLElement|null>(null);
   const invite=location==='invite';
   useEffect(()=>{
     if (!invite) return;
@@ -51,7 +52,16 @@ export function TutorialSeries({location,onPractice}:{location:'invite'|'help'|'
     </Dialog.Trigger>}
     <Dialog.Portal>
       <Dialog.Overlay className="series-shade" />
-      <Dialog.Content className="series-dialog">
+      <Dialog.Content className="series-dialog" onCloseAutoFocus={event=>{
+        // Restore focus to the trigger for a dismissal, but keep a deliberate
+        // in-page jump from snapping back to the footer.
+        const target=walkthrough.current;
+        walkthrough.current=null;
+        if (!target?.isConnected) return;
+        event.preventDefault();
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:'start'});
+      }}>
         <div className="series-top">{play}<Dialog.Close aria-label="Close tutorials"><X size={20}/></Dialog.Close></div>
         <Dialog.Title>Spacetime tutorials</Dialog.Title>
         <Dialog.Description>{playlist?'Learn the basics, one short video at a time.':'Start with one task. Open a lesson to try it.'}</Dialog.Description>
@@ -64,7 +74,11 @@ export function TutorialSeries({location,onPractice}:{location:'invite'|'help'|'
           </li>)}</ol>
         {playlist ? <a href={playlist} target="_blank" rel="noreferrer" className="series-next">Watch on YouTube <ArrowUpRight size={17}/></a>
           : onPractice ? <button className="series-next" onClick={()=>{close();onPractice();}}>Practice the basics</button>
-          : document.getElementById('how') ? <a className="series-next" href="#how" onClick={close}>See how it works</a> : null}
+          : document.getElementById('how') ? <a className="series-next" href="#how" onClick={event=>{
+            if(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            walkthrough.current=document.getElementById('how');
+            close();
+          }}>See how it works</a> : null}
         <Dialog.Close className="series-later">Maybe later</Dialog.Close>
       </Dialog.Content>
     </Dialog.Portal>

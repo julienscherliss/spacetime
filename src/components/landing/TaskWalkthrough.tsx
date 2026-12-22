@@ -113,7 +113,7 @@ export function TaskWalkthrough() {
   }
 
   return (
-    <section className="lp-section lp-walk" id="how">
+    <section className="lp-section lp-walk" id="how" tabIndex={-1}>
       <div>
         <h2>How it works</h2>
         <div className="lp-steps">

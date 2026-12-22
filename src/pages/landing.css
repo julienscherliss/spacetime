@@ -43,6 +43,7 @@
 .lp-intro .lp-ios { display: none; }
 .lp-hero h1:focus { outline: none; }
 .landing .lp-offer { display: block; max-width: 43ch; margin-top: 16px; font-size: 15px; line-height: 1.45; color: var(--dim); }
+.lp-offer a { display: inline-block; }
 .landing a.lp-offer, .lp-offer a { text-decoration: underline; text-underline-offset: 3px; }
 .landing a.lp-offer:hover, .lp-offer a:hover { color: var(--ink); }
 .lp-field { position: absolute; width: 64%; max-width: none; height: auto; left: 44%; top: 49%; transform: translateY(-50%); pointer-events: none; }

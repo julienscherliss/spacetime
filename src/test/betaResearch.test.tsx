@@ -66,6 +66,15 @@ describe('Beta research',()=>{
     })));
     expect(onSkip).not.toHaveBeenCalled();
   });
+  it('keeps focus on the walkthrough after following the footer tutorial link',async()=>{
+    const scroll=vi.fn();
+    render(<><section id="how" tabIndex={-1} ref={node=>{ if(node) node.scrollIntoView=scroll; }}/>
+      <TutorialSeries location="footer"/></>);
+    fireEvent.click(screen.getByRole('button',{name:'Spacetime tutorials'}));
+    fireEvent.click(screen.getByRole('link',{name:'See how it works'}));
+    await waitFor(()=>expect(document.getElementById('how')).toHaveFocus());
+    expect(scroll).toHaveBeenCalledWith({block:'start'});
+  });
   it('shows the invitation once, supports Escape, and keeps the series in Help',()=>{
     vi.useFakeTimers();
     const first=render(<TutorialSeries location="invite"/>);
