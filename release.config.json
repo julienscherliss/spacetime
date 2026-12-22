@@ -1,8 +1,8 @@
 {
-  "mac": "1.0.35",
-  "ios": 35,
-  "webBaseSource": "80664c4e7f212c5b00dab3fbf0ac5d3b85f0e792",
+  "mac": "1.0.36",
+  "ios": 36,
+  "webBaseSource": "25b00423a92168b6ba55d420cfd8f8b7f48d3d88",
   "repo": "julienscherliss/spacetime",
   "website": "https://launchspacetime.com",
-  "notes": "Plan a first day with guided tasks in Space. Organize tags in one place, set task reminders and end dates for repeats, and manage sign-in methods and your plan."
+  "notes": "Switch views faster on busy schedules. Day view keeps a task full width when sync returns the same task twice. The redesigned Day list also lets you turn selected tasks into a routine."
 }
