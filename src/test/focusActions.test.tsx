@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import * as nativePlatform from '@/utils/nativePlatform';
+import { useFocusActivity } from '@/store/focusActivityStore';
 import { FocusView } from '@/components/FocusView';
 import { canAdjustFocusTask, continueLater, extendFocusTask } from '@/lib/focusActions';
 import { useAnalyticsData, defaultFilters } from '@/hooks/useAnalyticsData';
@@ -37,6 +39,23 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('Focus controls', () => {
+  it('requires an intentional start and ends Focus without completing the task', () => {
+    const ios = vi.spyOn(nativePlatform, 'isIOSNative').mockReturnValue(true);
+    try {
+      render(<FocusView />);
+      expect(screen.queryByText('Start Focus')).toBeNull();
+      act(() => useFocusActivity.getState().setEnabled(true));
+      expect(useFocusActivity.getState().session).toBeNull();
+      fireEvent.click(screen.getByRole('button', {name:'Start Focus'}));
+      expect(useFocusActivity.getState().session?.id).toBe(task.id);
+      fireEvent.click(screen.getByRole('button', {name:'End Focus'}));
+      expect(useFocusActivity.getState().session).toBeNull();
+      expect(useTaskStore.getState().tasks[0].completed).toBe(false);
+    } finally {
+      act(() => useFocusActivity.getState().setEnabled(false));
+      ios.mockRestore();
+    }
+  });
   it('previews, cancels and saves the rounded split once, preserving context', () => {
     render(<FocusView />);
     const later = screen.getByRole('button', { name: 'Continue later' });

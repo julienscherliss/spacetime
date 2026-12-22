@@ -1,3 +1,4 @@
+import { milestone, taskMilestone } from '@/beta/events';
 import { noteLocalSchedule } from '@/tutorial/scheduling';
 import { getAllOccurrences, type RecurrencePattern } from '../../shared/taskRecurrence';
 export type { CustomUnit, NthWeek, NthWeekday, RecurrencePattern } from '../../shared/taskRecurrence';
@@ -548,7 +549,10 @@ export const useTaskStore = create<TaskState>()(
 
       setViewMode: (mode) => {
         const prev = get().viewMode;
-        if (mode === 'focus' && prev !== 'focus') playUISound('swell');
+        if (mode === 'focus' && prev !== 'focus') {
+          milestone('focus');
+          playUISound('swell');
+        }
         set({ viewMode: mode, focusEntryPanel: null, ...(mode === 'week' && prev !== 'week' ? { weekSubMode: 'timeline' as const } : {}) });
       },
       setDaySubMode: (mode) => set({ daySubMode: mode === 'sequencer' ? 'timeline' : mode }),
@@ -591,6 +595,7 @@ export const useTaskStore = create<TaskState>()(
           next: { title: task.title, date: task.date, time: task.time, duration: task.duration, priority: task.priority },
         });
         noteLocalSchedule(task);
+        taskMilestone(task, 'create');
         return task.id;
       },
 
@@ -672,6 +677,7 @@ export const useTaskStore = create<TaskState>()(
             }),
           };
         });
+        if (targetTask) taskMilestone({ ...targetTask, ...updates }, 'edit', targetTask);
         if (targetTask && ('date' in updates || 'time' in updates)) {
           noteLocalSchedule({ ...targetTask, ...updates }, targetTask);
         }
@@ -787,6 +793,7 @@ export const useTaskStore = create<TaskState>()(
         }));
         void cancelNotificationsForTask(id);
         cancelWebNotificationsForTask(id);
+        if (target) taskMilestone(target, 'complete');
         logAudit({ action: 'task.completed', objectType: 'task', objectId: id });
         if (target?.linkedParentLibraryId && target.linkedSubtaskId) {
           const libStore = useLibraryStore.getState();
@@ -1071,7 +1078,10 @@ export const useTaskStore = create<TaskState>()(
           get().rebalanceGroupChildren(task.id);
         }
         const committedTask = get().tasks.find((t) => t.id === id);
-        if (committedTask) noteLocalSchedule(committedTask, task);
+        if (committedTask) {
+          noteLocalSchedule(committedTask, task);
+          taskMilestone(committedTask, 'edit', task);
+        }
         if (checkInsRollout && !options?.skipCheckIn) {
           const actionId = options?.actionId ?? `move:${id}:${newDate}:${finalTime ?? ''}:${crypto.randomUUID()}`;
           useCheckInsStore.getState().recordCommittedMove(
@@ -1179,6 +1189,7 @@ export const useTaskStore = create<TaskState>()(
         const slots = getOccupiedSlots(get().tasks, task.date, id, get().routinesEnabled);
         const resolvedMin = findValidPosition(timeToMinutes(newTime), duration ?? task.duration ?? 30, slots).startMin;
         newTime = minutesToTime(resolvedMin);
+        taskMilestone({ ...task, time: newTime }, 'edit', task);
         const targetIds = getLinkedScheduleTargetIds(get().tasks, task);
 
         set((s) => ({
@@ -1942,6 +1953,7 @@ export const useTaskStore = create<TaskState>()(
           get().completeTask(taskId);
           return;
         }
+        taskMilestone(task, 'complete');
         const groupId = task.groupId;
         const now = new Date().toISOString();
         playUISound('tapeClick');

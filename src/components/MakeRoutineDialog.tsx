@@ -1,3 +1,4 @@
+import { milestone } from '@/beta/events';
 import { useEffect, useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
@@ -62,6 +63,7 @@ export function MakeRoutineDialog({ date, onClose }: { date: string; onClose: ()
       return;
     }
     onClose();
+    milestone('routines');
     toast.success('Routine created', {
       className: 'routine-notice',
       description: selected.length + (selected.length === 1 ? ' task' : ' tasks') +

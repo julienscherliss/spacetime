@@ -1,3 +1,5 @@
+import { milestone } from '@/beta/events';
+import { isLessonCopy } from '@/tutorial/spaceLessons';
 import { tagHierarchy, updateTagBranch, type TagNode } from '@/lib/tagHierarchy';
 import { create } from 'zustand';
 import type { Task } from '@/store/taskStore';
@@ -306,7 +308,7 @@ export const useLibraryStore = create<LibraryState>()(
         hasDueDate: null,
       },
 
-      setPanelOpen: (open) => set({ panelOpen: open }),
+      setPanelOpen: (open) => { if (open) milestone('space'); set({ panelOpen: open }); },
       setSidebarMode: (mode) => set({ sidebarMode: mode }),
       setShowDetails: (show) => set({ showDetails: show }),
       setDueHorizon: (dueHorizon) => set({ dueHorizon }),
@@ -342,6 +344,10 @@ export const useLibraryStore = create<LibraryState>()(
             ...s.items,
           ],
         }));
+        if (title.trim() && !isLessonCopy(title)) {
+          milestone('created');
+          if (category) milestone('tags');
+        }
         return id;
       },
 
@@ -439,6 +445,10 @@ export const useLibraryStore = create<LibraryState>()(
           const items = [item, ...s.items];
           return { items, categories: mergeCategories(items, s.categories) };
         });
+        if (!item.logicalTaskId && item.title.trim() && !isLessonCopy(item.title, item.note)) {
+          milestone('created');
+          if (item.category) milestone('tags');
+        }
         return item.id;
       },
 

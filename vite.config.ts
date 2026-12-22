@@ -29,6 +29,8 @@ export default defineConfig(({ mode }) => {
     }
   }
   if (mode === 'production') {
+    define['import.meta.env.VITE_IOS_TESTFLIGHT_CODE'] = JSON.stringify(env.VITE_IOS_TESTFLIGHT_CODE ?? 'Pwaf1EjD');
+    define['import.meta.env.VITE_BETA_RESEARCH'] = JSON.stringify(env.VITE_BETA_RESEARCH ?? '1');
     // Enable transactional client invoicing through the Supabase ledger.
     define['import.meta.env.VITE_BILLING_MODE'] = JSON.stringify('ledger');
     define['import.meta.env.VITE_BILLING_EARLIER'] = JSON.stringify('automatic');

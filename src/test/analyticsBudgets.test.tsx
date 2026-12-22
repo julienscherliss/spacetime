@@ -18,7 +18,11 @@ import { toast } from 'sonner';
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {
   auth: { getSession: async () => ({ data: { session: null } }), onAuthStateChange: vi.fn() },
 } }));
-vi.mock('@/lib/ownedDeviceCache', () => ({ accountCacheStorage: localStorage }));
+vi.mock('@/lib/ownedDeviceCache', () => ({
+  accountCacheStorage: localStorage,
+  currentOwnedCacheOwner: () => null,
+  ownedCacheEnabled: false,
+}));
 vi.mock('@/components/analytics/TagBillingEditor', () => ({ TagBillingEditor: () => null }));
 vi.mock('@/components/analytics/TagNotesEditor', () => ({ TagNotesEditor: () => null }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn() } }));

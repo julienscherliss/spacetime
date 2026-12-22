@@ -1,3 +1,5 @@
+import { BetaGate } from '@/beta/BetaGate';
+import { enabled as betaEnabled, visit } from '@/beta/research';
 import { startTransactionListener } from '@/utils/iapClient';
 import { DeviceSignOutContext, useDeviceSignOut } from '@/hooks/deviceSignOut';
 import { TutorialAccountContext } from '@/tutorial/tutorialStore';
@@ -174,7 +176,7 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
         <SubscriptionContext.Provider value={billing}>
           <AppEntryAccountContext.Provider value={user.id}>
             <TutorialAccountContext.Provider value={{ id: user.id, createdAt: user.created_at }}>
-              {children}
+              <BetaGate key={user.id} account={user.id}>{children}</BetaGate>
             </TutorialAccountContext.Provider>
           </AppEntryAccountContext.Provider>
         </SubscriptionContext.Provider>
@@ -197,8 +199,9 @@ function AuthRedirect() {
   return <Auth />;
 }
 
-function LandingRedirect() {
+function LandingRedirect({beta=false}:{beta?:boolean}) {
   const { user, loading } = useAuth();
+  useEffect(() => { if (beta && !loading) visit(!!user); }, [beta, loading, user]);
   if (loading) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
@@ -212,7 +215,7 @@ function LandingRedirect() {
     const search = typeof window !== 'undefined' ? window.location.search : '';
     return <Navigate to={`/app${search}`} replace />;
   }
-  return <Landing />;
+  return <Landing beta={beta} />;
 }
 
 const App = () => {
@@ -267,6 +270,7 @@ const App = () => {
             <BrowserRouter>
               <Routes>
                 <Route path="/" element={<LandingRedirect />} />
+                <Route path="/beta" element={<LandingRedirect beta={betaEnabled} />} />
                 <Route path="/auth" element={<AuthRedirect />} />
                 <Route path="/auth/callback" element={<AuthCallback />} />
                 <Route path="/reset-password" element={<ResetPassword />} />

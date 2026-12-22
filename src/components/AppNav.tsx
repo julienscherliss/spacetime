@@ -1,3 +1,4 @@
+import { milestone } from '@/beta/events';
 /* nav v2 */
 import { useViewDot } from '@/hooks/useScheduleMotion';
 import { useState, useContext, useRef, useEffect, useCallback } from 'react';
@@ -174,13 +175,13 @@ export function AppNav() {
       <OverflowItem
         icon={<BarChart3 size={18} strokeWidth={1.5} />}
         label="Insights"
-        onClick={() => { window.dispatchEvent(new CustomEvent('toggle-analytics')); setMoreOpen(false); }}
+        onClick={() => { milestone('insights'); window.dispatchEvent(new CustomEvent('toggle-analytics')); setMoreOpen(false); }}
       />
       {showBilling && (
         <OverflowItem
           icon={<Receipt size={18} strokeWidth={1.5} />}
           label="Billing"
-          onClick={() => { window.dispatchEvent(new CustomEvent('toggle-billing')); setMoreOpen(false); }}
+          onClick={() => { milestone('billing'); window.dispatchEvent(new CustomEvent('toggle-billing')); setMoreOpen(false); }}
         />
       )}
 

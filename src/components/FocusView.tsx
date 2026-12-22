@@ -22,6 +22,8 @@ import { GroupListRow } from '@/components/GroupListRow';
 import { parseSubtaskText } from '@/lib/parseSubtaskText';
 import { splitInlineLinks } from '@/lib/inlineLinks';
 import { TextWithLinks } from '@/components/TextWithLinks';
+import { isIOSNative } from '@/utils/nativePlatform';
+import { useFocusActivity, focusWindow } from '@/store/focusActivityStore';
 import './focus.css';
 
 import { getFocusSchedule, resolveFocusTask } from '@/lib/appEntryDestination';
@@ -1324,7 +1326,11 @@ function FocusActions({ task, remaining, onContinued, align = 'center' }: {
 }) {
   const [open, setOpen] = useState(false);
   const [checking, setChecking] = useState(false);
-  if (!canAdjustFocusTask(task)) return null;
+  const { enabled, session, start, stop } = useFocusActivity();
+  const showTimer = enabled && isIOSNative() && !!focusWindow(task);
+  const running = session?.id === task.id;
+  const adjustable = canAdjustFocusTask(task);
+  if (!adjustable && !showTimer) return null;
   const split = getContinueLaterSplit(task.duration || 30, remaining);
 
   async function extend() {
@@ -1352,7 +1358,13 @@ function FocusActions({ task, remaining, onContinued, align = 'center' }: {
       className={cn('flex flex-wrap items-center gap-x-4 gap-y-1', align === 'center' ? 'justify-center' : 'justify-start')}
       onPointerDown={event => event.stopPropagation()}
     >
-      {split && (
+      {showTimer && (
+        <button type="button" className="paper-focus-action-link min-h-11"
+          onClick={() => running ? stop() : start(task)}>
+          {running ? 'End Focus' : 'Start Focus'}
+        </button>
+      )}
+      {adjustable && split && (
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <button type="button" disabled={checking} className="paper-focus-action-link">
@@ -1384,9 +1396,9 @@ function FocusActions({ task, remaining, onContinued, align = 'center' }: {
           </PopoverContent>
         </Popover>
       )}
-      <button type="button" className="paper-focus-action-link" disabled={checking} onClick={extend}>
+      {adjustable && <button type="button" className="paper-focus-action-link" disabled={checking} onClick={extend}>
         {checking ? 'Checking…' : '+15m'}
-      </button>
+      </button>}
     </div>
   );
 }
@@ -1703,7 +1715,10 @@ function FreeTimeTaskChooser({
   const startSelected = (candidate: ChooserCandidate) => {
     const startTime = minutesToTime(nowMinutes);
     if (candidate.kind === 'library') {
-      if (!scheduleLibraryItem(candidate.id, today, startTime, candidate.duration)) {
+      if (!scheduleLibraryItem(candidate.id, today, startTime, candidate.duration, undefined, id => {
+        const created = useTaskStore.getState().tasks.find(t => t.id === id);
+        if (created) useFocusActivity.getState().start(created);
+      })) {
         toast.error('This task is no longer in Space.');
         return;
       }

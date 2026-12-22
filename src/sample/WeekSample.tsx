@@ -1,3 +1,4 @@
+import { BetaPreview } from './BetaPreview';
 import type { PlanInfo } from '@/lib/planSummary';
 import { Paywall } from '@/components/Paywall';
 import { PaywallIOS } from '@/components/PaywallIOS';
@@ -6,6 +7,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { AppEntryAccountContext } from '@/hooks/useAppEntryNavigation';
 import { getAppClock } from '@/lib/appEntryDestination';
 import { minutesToTime } from '@/hooks/useCurrentTime';
+import { SubscriptionContext } from '@/hooks/useSubscription';
 import { ReminderStudy } from './ReminderStudy';
 import { addDays } from 'date-fns';
 import { formatLocalDate } from '@/lib/dateOnly';
@@ -39,7 +41,30 @@ import { CheckInsSampleBar } from './CheckInsSampleBar';
 
 const params = new URLSearchParams(location.search);
 const preview = params.get('preview');
+const settingsDemo = preview === 'settings';
+// Open the actual app panel against the isolated sample stores.
+if (settingsDemo) localStorage.setItem('settings.showAdvanced', '1');
+const listDemo = preview === 'day-list';
+const listLayout = settingsDemo || listDemo;
 const tagsPreview = preview === 'tags';
+function SettingsSample({children}: {children: React.ReactNode}) {
+  if (!settingsDemo) return children;
+  const now = new Date().toISOString();
+  const scenario = params.get('scenario');
+  const paid = scenario === 'active' || scenario === 'apple';
+  return <SubscriptionContext.Provider value={{
+    subscription: {
+      id: 'sample', user_id: 'sample', status: paid ? 'active' : 'trialing', plan: paid ? 'yearly' : null,
+      payment_source: paid ? scenario === 'apple' ? 'apple_iap' : 'stripe' : null,
+      stripe_subscription_id: null, stripe_customer_id: null, trial_start: now,
+      trial_end: new Date(Date.now() + 30 * 86400000).toISOString(), current_period_start: null,
+      current_period_end: null, created_at: now, updated_at: now, lifetime_access: false,
+    },
+    trialDaysLeft: paid ? 0 : 30, cancellingDaysLeft: 0, isAdmin: false, loading: false,
+    accessUnavailable: false, hasAccess: true, refresh: async () => {},
+  }}>{children}</SubscriptionContext.Provider>;
+}
+
 function PreviewSubscription() {
   const [open, setOpen] = useState(true);
   const scenario = params.get('scenario');
@@ -73,7 +98,13 @@ const splitDay = preview === 'split-day' || reminders;
 const noonWrap = splitDay && params.get('scenario') === 'noon-wrap';
 const attachmentPreview = splitDay && params.get('scenario') === 'attachments';
 const lateTask = splitDay && params.get('scenario') === 'late-task';
-const plan: [number, number, number, string, string][] = reminders ? [
+const plan: [number, number, number, string, string][] = listDemo ? [
+  [23, 9, 60, 'Review selects', 'film'], [23, 12, 45, 'Go for a swim', 'exercise'],
+  [23, 14, 60, 'Studio portraits', 'studio'], [23, 17, 60, 'Trim clay bowls', 'pottery'],
+] : settingsDemo ? [
+  [9, 9, 60, 'Sketch new forms', 'studio'], [9, 12, 45, 'Lunch outside', ''],
+  [9, 14, 60, 'Trim bowls', 'studio'], [9, 17, 60, 'Photo walk', 'film'],
+] : reminders ? [
   [7, 9, 90, 'Field recordings', 'film'], [7, 14, 120, 'Build the cut', 'film'],
   [8, 8, 60, 'Trail run', 'exercise'], [8, 11, 90, 'Location scout', 'film'],
   [9, 8, 60, 'Run by the bay', 'exercise'], [9, 10, 90, 'Rough cut', 'film'],
@@ -99,10 +130,13 @@ const plan: [number, number, number, string, string][] = reminders ? [
 ];
 const tasks = plan.map(([day, hour, duration, title, category], i): Task => ({
   id: crypto.randomUUID(), title, category, duration, type:'one-time', priority:0, originalPriority:0,
-  date: '2026-12-' + String(day).padStart(2,'0'), time: String(hour).padStart(2,'0') + ':00',
+  date: (listDemo ? '2027-08-' : '2026-12-') + String(day).padStart(2,'0'), time: String(hour).padStart(2,'0') + (listLayout && hour === 12 ? ':30' : ':00'),
   completed: splitDay ? day < 9 || (day === 9 && hour < 10) : day < 9, createdAt: new Date().toISOString(), moveCount:0,
-  description: (splitDay ? title === 'Rough cut' : i === 3) ? 'Finish the first cut of the opening scene.' : '',
+  description: !listLayout && (splitDay ? title === 'Rough cut' : i === 3) ? 'Finish the first cut of the opening scene.' : '',
   subtasks: [],
+  ...(listDemo && title === 'Go for a swim' ? {
+    type: 'recurring' as const, recurrence: { type:'weekly' as const, days:[1] }, linked:true, isRoutine:true,
+  } : {}),
   ...(reminders && title === 'Gallery opening' ? { reminders: [15] } : {}),
 }));
 if (attachmentPreview) {
@@ -119,7 +153,7 @@ if (lateTask) {
 }
 // Completed work carries the archive record the app writes on completion, so it
 // appears in Archive; earlier weeks give Insights and Archive real history.
-const history = splitDay ? [] : buildSampleHistory();
+const history = listLayout || splitDay ? [] : buildSampleHistory();
 const allTasks = [...tasks.map(completedAt), ...history];
 if (morning) {
   const { date, minutes } = getAppClock(new Date(), useTimezoneStore.getState().timezone);
@@ -174,7 +208,7 @@ const initialScenario: CheckInSampleScenarioId =
   rawScenario && CHECK_IN_SAMPLE_SCENARIOS.some((s) => s.id === rawScenario)
     ? rawScenario
     : 'move-3-split';
-const viewMode = preview === 'focus' ? 'focus' : preview === 'month' ? 'calendar' : onboarding || preview === 'empty-day' || splitDay ? 'day' : 'week';
+const viewMode = preview === 'focus' ? 'focus' : preview === 'month' ? 'calendar' : onboarding || preview === 'empty-day' || splitDay || listLayout ? 'day' : 'week';
 if (emptyPreview) {
   try {
     localStorage.removeItem('spacetime_first_seen_at');
@@ -187,17 +221,18 @@ useTaskStore.setState({
   tasks: emptyPreview ? [] : allTasks,
   editingTaskId: setup ? allTasks.find(t => t.title === 'Director call')!.id : null,
   viewMode,
-  currentDate: onboarding ? getTodayInTz(useTimezoneStore.getState().timezone) : '2026-12-09',
-  dayStartHour: splitDay ? 7 : 8,
-  dayEndHour: splitDay ? 17 : 19,
+  ...(listLayout ? { daySubMode: 'list' as const, hasInitializedSubModes: true } : {}),
+  currentDate: listDemo ? '2027-08-23' : onboarding ? getTodayInTz(useTimezoneStore.getState().timezone) : '2026-12-09',
+  dayStartHour: listLayout ? 6 : splitDay ? 7 : 8,
+  dayEndHour: listLayout ? 21 : splitDay ? 17 : 19,
 });
 useTimezoneStore.setState({ soundEnabled:false, notificationLevel:'manual' });
-if (reminders) {
-  document.title = 'Spacetime · Reminder preview';
+if (reminders || listLayout) {
+  document.title = listDemo ? 'Spacetime · Day list' : settingsDemo ? 'Spacetime · Settings preview' : 'Spacetime · Reminder preview';
   useTimezoneStore.getState().setCheckInsRollout(true);
 }
 useBillingStore.setState({ loaded:true });
-const inbox: [string,number][] = [['Update profile',30],['Order mini split',15],['Send invoice',15],['Call Grant',15]];
+const inbox: [string,number][] = listLayout ? [['Order clay',15],['Send proof sheet',30]] : [['Update profile',30],['Order mini split',15],['Send invoice',15],['Call Grant',15]];
 useLibraryStore.setState({
   categories: reminders ? [...sampleCategories, { value: 'meetings', label: 'Meetings' }] : sampleCategories,
   items: emptyPreview
@@ -205,7 +240,7 @@ useLibraryStore.setState({
     : [...inbox.map(([title,defaultDuration],i) => ({
         id:crypto.randomUUID(), title, defaultDuration, note:'', category:'', isUrgent:false, isImportant:false,
         dueDate: null, subtasks:[], createdAt: new Date(Date.now() - i * 1000).toISOString(),
-      })), ...(splitDay ? [] : sampleLibraryHistory())],
+      })), ...(listLayout || splitDay ? [] : sampleLibraryHistory())],
 });
 if (tagsPreview) {
   document.title = 'Spacetime · Tags';
@@ -253,7 +288,7 @@ createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={new QueryClient()}><BrowserRouter><TooltipProvider>
     <TutorialAccountContext.Provider value={onboarding ? { id: 'sample', createdAt: new Date().toISOString(), preview: true } : null}>
       <AppEntryAccountContext.Provider value={morning ? 'sample' : null}>
-        <StudyWrapper><Index />{preview === 'subscription' && <PreviewSubscription />}{tagsPreview && <PreviewTags />}</StudyWrapper>
+        {['beta','beta-signup','welcome'].includes(preview) ? <BetaPreview preview={preview}/> : <StudyWrapper><SettingsSample><Index initialSettingsOpen={settingsDemo} /></SettingsSample>{preview === 'subscription' && <PreviewSubscription />}{tagsPreview && <PreviewTags />}</StudyWrapper>}
       </AppEntryAccountContext.Provider>
       {lessonPreview && <PreviewLessons />}
     </TutorialAccountContext.Provider>

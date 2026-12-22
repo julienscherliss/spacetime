@@ -7,7 +7,7 @@ import { isHiddenFromLibrary, taskFieldsFromLibrary, useLibraryStore } from '@/s
 import { useTaskStore } from '@/store/taskStore';
 
 /** All drop paths read the current library record, never just the drag preview. */
-export function scheduleLibraryItem(id: string, date: string, time: string, duration: number, groupId?: string) {
+export function scheduleLibraryItem(id: string, date: string, time: string, duration: number, groupId?: string, onScheduled?: (taskId: string) => void) {
   const library = useLibraryStore.getState();
   const guide = useTutorialStore.getState();
   const lesson = isLesson(id);
@@ -40,5 +40,6 @@ export function scheduleLibraryItem(id: string, date: string, time: string, dura
     if (!lesson || tomorrow) guide.scheduledFromSpace(tomorrow);
     library.setPanelOpen(false);
   }
+  onScheduled?.(taskId);
   return true;
 }

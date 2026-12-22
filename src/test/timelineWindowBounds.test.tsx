@@ -12,9 +12,11 @@ import { useTaskStore, type Task } from '@/store/taskStore';
 import { useTimezoneStore } from '@/store/timezoneStore';
 
 vi.mock('framer-motion', () => ({
-  AnimatePresence: ({ children }: any) => children,
+  AnimatePresence: ({ children }: React.PropsWithChildren) => children,
   motion: {
-    div: React.forwardRef<HTMLDivElement, any>(({ initial, animate, exit, transition, ...props }, ref) => <div ref={ref} {...props} />),
+    div: React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement> &
+      Partial<Record<'initial' | 'animate' | 'exit' | 'transition', unknown>>>(
+      ({ initial, animate, exit, transition, ...props }, ref) => <div ref={ref} {...props} />),
   },
 }));
 
@@ -76,7 +78,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  delete (document as any).elementFromPoint;
+  Reflect.deleteProperty(document, 'elementFromPoint');
 });
 
 function renderTimelineHarness() {
@@ -223,7 +225,7 @@ describe('Timeline window expansion & DayWindowPrompt', () => {
     expect(screen.queryByText(/Outside your/i)).not.toBeInTheDocument();
   });
 
-  it('expands timeline downward when dragged past 6 PM and opens Advanced Settings Day window on click', () => {
+  it('expands timeline downward when dragged past 6 PM and opens Day & week settings on click', () => {
     const view = renderTimelineHarness();
     const column = view.container.querySelector('[data-timeline-column]') as HTMLElement;
     const block = view.container.querySelector('[data-task-block]') as HTMLElement;
@@ -256,13 +258,14 @@ describe('Timeline window expansion & DayWindowPrompt', () => {
     // Column stays accommodated to 8 PM (8 AM - 8 PM = 12 * 60px = 720px)
     expect(column.style.height).toBe('720px');
 
-    // Popup asks to change day window and opens Settings -> Advanced -> Day window
+    // Popup asks to change day window and opens Settings -> Day & week
     expect(screen.getByText(/Outside your 8 AM – 6 PM window/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Change day window/i }));
 
     expect(screen.queryByText(/Outside your 8 AM – 6 PM window/i)).not.toBeInTheDocument();
-    const dayWindowSection = view.container.querySelector('[data-settings-section="day-window"]');
-    expect(dayWindowSection).toBeInTheDocument();
+    const panel = screen.getByRole('dialog', { name: 'Day & week' });
+    expect(panel.querySelector('[data-settings-section="day-window"]')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Start' })).toHaveValue('8');
   });
 
   it('expands timeline upward when dragged before 8 AM and does not prompt for in-bounds drops', () => {

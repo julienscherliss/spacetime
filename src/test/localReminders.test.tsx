@@ -49,6 +49,21 @@ it('delivers an explicit reminder once across midnight even with sound off, with
   expect(native.toast).toHaveBeenCalledWith('Sound edit', expect.objectContaining({ description: 'Starts at 12:05 AM' }));
 });
 
+it.each([true, false])('delivers selected Mac reminders outside the focused window, focused=%s', focused => {
+  vi.useFakeTimers(); vi.setSystemTime(now);
+  native.enabled = true;
+  vi.stubGlobal('CapacitorCustomPlatform', { name: 'electron' });
+  const notification = Object.assign(vi.fn(), { permission: 'granted' });
+  vi.stubGlobal('Notification', notification);
+  const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(focused);
+  try {
+    updateReminderEngine([{ ...task, id: 'desktop-' + focused }], 'manual', false, false);
+    startReminderEngine();
+    vi.advanceTimersByTime(3000);
+    expect(notification).toHaveBeenCalledTimes(focused ? 0 : 1);
+  } finally { focus.mockRestore(); }
+});
+
 it('respects task exclusions, routines, manual selection and disabled alerts', () => {
   vi.useFakeTimers(); vi.setSystemTime(now);
   useTaskStore.setState({ routinesEnabled: false });

@@ -83,3 +83,8 @@ export function spaceLessons(progress: LessonProgress | null): LibraryTask[] {
     isImportant: false, isUrgent: false,
   }));
 }
+
+// A placed lesson receives a calendar ID. Keep it out of research even after sync.
+export function isLessonCopy(title:string, details?:string) {
+  return lessons.some(lesson => lesson.title === title || details?.startsWith(lesson.note));
+}

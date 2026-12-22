@@ -1,3 +1,4 @@
+import { TutorialSeries } from '@/beta/TutorialSeries';
 import { finishedLessons } from '@/tutorial/spaceLessons';
 import { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -486,6 +487,7 @@ export function HelpPanel({ open, onClose, initialSection }: HelpPanelProps) {
 
             {/* Tutorial button */}
             <div className="px-4 pt-3 pb-1">
+              <TutorialSeries location="help" onPractice={replayTutorial} />
               <button
                 onClick={replayTutorial}
                 className="w-full flex items-center justify-center gap-2 bg-primary/10 border border-primary/20 rounded-sm p-3 min-h-[44px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/15 transition-colors"

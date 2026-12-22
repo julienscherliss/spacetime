@@ -1,3 +1,4 @@
+import { milestone } from '@/beta/events';
 import { createContext } from 'react';
 import { create } from 'zustand';
 import { finishedLessons, isLesson, readLessons, startLessons, type LessonProgress } from './spaceLessons';
@@ -93,6 +94,7 @@ export const useTutorialStore = create<TutorialState>((set, get) => {
   function advance(expected: number, next = expected + 1) {
     const { active, step, completions, recordPractice } = get();
     if (!active || step !== expected) return;
+    milestone(next === 4 ? 'guide_done' : 'practice');
     save({ step: next, completions: recordPractice && step < 2
       ? [...completions, new Date().toISOString()] : completions });
   }
@@ -113,8 +115,8 @@ export const useTutorialStore = create<TutorialState>((set, get) => {
       set({ replay: get().replay + 1, placement: null });
       save({ step: 0, dismissed: false, recordPractice: false });
     },
-    skipPractice: () => save({ step: 2 }),
-    dismiss: () => save({ dismissed: true }),
+    skipPractice: () => { milestone('guide_skip'); save({ step: 2 }); },
+    dismiss: () => { milestone('guide_skip'); save({ dismissed: true }); },
     toggleLessons() {
       const { lessons } = get();
       set({ placement: null });

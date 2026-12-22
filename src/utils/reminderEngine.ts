@@ -17,7 +17,7 @@
 import { automaticEndAlert, localReminderSlots } from '@/lib/localReminders';
 import { useTimezoneStore } from '@/store/timezoneStore';
 import { useTaskStore } from '@/store/taskStore';
-import { isNativePlatform } from '@/utils/nativePlatform';
+import { isElectron, isNativePlatform } from '@/utils/nativePlatform';
 import { legacyOwnsMinute } from '@/lib/taskPushCutover';
 import type { Task } from '@/store/taskStore';
 import type { NotificationLevel } from '@/utils/notificationService';
@@ -69,7 +69,7 @@ let currentSoundEnabled = true;
 let currentPersistentOverdue = false;
 
 // Persisted set of fired occurrence+event keys
-let firedSet: Map<string, number> = loadFiredSet();
+const firedSet: Map<string, number> = loadFiredSet();
 
 function firedKey(e: ReminderEvent): string {
   return `${e.occurrenceKey}:${e.eventType}`;
@@ -128,8 +128,8 @@ function buildTimeline(tasks: Task[], level: NotificationLevel, persistentOverdu
   const eligible = tasks.filter(t => {
     if (t.date !== today) return false;
     if (t.completed) return false;
-    if ((t as any).archivedAt) return false;
-    if ((t as any).inWaitingRoom) return false;
+    if (t.archivedAt) return false;
+    if (t.inWaitingRoom) return false;
     if (!t.time) return false;
     return !t.remindersMuted && !t.reminders?.length &&
       automaticEndAlert(t, level, useTimezoneStore.getState().checkInsRollout);
@@ -263,7 +263,9 @@ function deliverBrowserNotification(event: ReminderEvent) {
 
   try {
     if (event.eventType === 'explicit') {
-      if (!isNativePlatform() && document.visibilityState === 'hidden') {
+      // Electron has no Capacitor local notification plugin. Use the desktop
+      // API when another window has focus, leaving iOS delivery to its plugin.
+      if (isElectron() ? !document.hasFocus() : !isNativePlatform() && document.visibilityState === 'hidden') {
         new Notification(event.taskTitle, { body: event.message, tag: firedKey(event), silent: !currentSoundEnabled });
       }
       return;
@@ -311,7 +313,7 @@ function poll() {
 
     // Check if task is now completed/deleted/rescheduled
     const task = currentTasks.find(t => t.id === event.taskId);
-    if (!task || task.completed || (task as any).archivedAt) {
+    if (!task || task.completed || task.archivedAt) {
       event.status = 'cancelled';
       continue;
     }

@@ -52,7 +52,9 @@ import { TutorialRoot } from '@/tutorial/TutorialRoot';
 import { FeedbackModal } from '@/components/FeedbackModal';
 import { installUndoShortcuts } from '@/lib/undoHistory';
 
-const Index = () => {
+type ScheduleProps = { initialSettingsOpen?: boolean };
+
+const Index = ({ initialSettingsOpen }: ScheduleProps) => {
   const viewMode = useTaskStore((s) => s.viewMode);
   const viewMotion = useScheduleMotion(viewMode, 'view');
   const daySubMode = useTaskStore((s) => s.daySubMode);
@@ -66,7 +68,7 @@ const Index = () => {
   useLiveActivities();
   useBillingSubtagWatcher();
   const [waitingOpen, setWaitingOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(Boolean(initialSettingsOpen));
   const [settingsFocusSection, setSettingsFocusSection] = useState<'day-window' | 'account' | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiveFocus, setArchiveFocus] = useState<ArchiveFocus | null>(null);
@@ -214,7 +216,10 @@ const Index = () => {
 
   // Listen for subscribe panel toggle
   useEffect(() => {
-    const handler = () => setSubscribeOpen((o) => !o);
+    const handler = () => {
+      setSettingsOpen(false);
+      setSubscribeOpen((o) => !o);
+    };
     window.addEventListener('toggle-subscribe', handler);
     return () => window.removeEventListener('toggle-subscribe', handler);
   }, []);
@@ -328,7 +333,7 @@ const Index = () => {
   );
 };
 
-export default function Schedule() {
+export default function Schedule({ initialSettingsOpen }: ScheduleProps) {
   const account = useContext(AppEntryAccountContext);
   const preview = useTaskStudy();
   useEffect(() => {
@@ -344,5 +349,6 @@ export default function Schedule() {
     window.addEventListener(APP_ENTRY_REFRESH, resume);
     return () => window.removeEventListener(APP_ENTRY_REFRESH, resume);
   }, [account]);
-  return preview ? <Index /> : <TaskReminders key={account} account={account}><Index /></TaskReminders>;
+  const schedule = <Index initialSettingsOpen={initialSettingsOpen} />;
+  return preview ? schedule : <TaskReminders key={account} account={account}>{schedule}</TaskReminders>;
 }

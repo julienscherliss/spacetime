@@ -2,7 +2,7 @@ import { LegalLayout } from './LegalLayout';
 
 export default function Privacy() {
   return (
-    <LegalLayout title="Privacy Policy" updated="Updated May 12, 2026">
+    <LegalLayout title="Privacy Policy" updated="Updated December 22, 2026">
       <p>
         Spacetime ("Spacetime", "we", "us", or "our") builds a personal time and
         task tool. This Privacy Policy explains what we collect, how we use it,
@@ -45,6 +45,20 @@ export default function Privacy() {
         machine-learning models.
       </p>
 
+      <h2 className="text-base font-medium mt-8 mb-2 text-foreground">Optional beta research</h2>
+      <p>
+        We remember whether you’ve seen the tutorial invitation in this browser. On our beta page,
+        we use a random browser ID for seven days to count visits, signup starts and arrivals in the app by campaign.
+        If you join research, we link that campaign, your answers and subscription status to your account.
+        With separate permission, we record the time and platform of daily actions such as scheduling
+        and completing work across your devices.
+        These events exclude task titles, notes and calendar content. We use this information to improve Spacetime.
+        Interview invitations and product updates each require separate permission to use your email.
+        Leave in Settings → Privacy &amp; data to stop research and beta emails and remove your responses and events.
+        Anonymous campaign counts remain. If you earn a trial extension, you keep it even if you leave.
+        We keep an account identifier and the extended end date until account deletion to prevent repeat credits.
+        Activity sharing, interviews and product updates are optional and do not affect the reward.
+      </p>
       <h2 className="text-base font-medium mt-8 mb-2 text-foreground">How We Use Information</h2>
       <p>We use the information we collect to:</p>
       <ul className="list-disc pl-5 space-y-1">

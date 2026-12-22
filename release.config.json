@@ -1,8 +1,8 @@
 {
-  "mac": "1.0.35",
-  "ios": 35,
-  "webBaseSource": "80664c4e7f212c5b00dab3fbf0ac5d3b85f0e792",
+  "mac": "1.0.37",
+  "ios": 37,
+  "webBaseSource": "28d7014947a8659ee9da00696fb01c120bedc4fd",
   "repo": "julienscherliss/spacetime",
   "website": "https://launchspacetime.com",
-  "notes": "Plan a first day with guided tasks in Space. Organize tags in one place, set task reminders and end dates for repeats, and manage sign-in methods and your plan."
+  "notes": "Find reminders, sounds and appearance together in the redesigned Settings. Revisit the tutorial series from Help. Eligible free trials get seven extra days for completing the optional planning questionnaire."
 }

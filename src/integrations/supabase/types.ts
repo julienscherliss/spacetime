@@ -711,6 +711,8 @@ export type Database = {
           created_at: string
           current_activity_task_id: string | null
           current_activity_token: string | null
+          focus_end_token: string | null
+          focus_ends_at: string | null
           device_id: string
           id: string
           last_seen_at: string
@@ -725,6 +727,8 @@ export type Database = {
           created_at?: string
           current_activity_task_id?: string | null
           current_activity_token?: string | null
+          focus_end_token?: string | null
+          focus_ends_at?: string | null
           device_id: string
           id?: string
           last_seen_at?: string
@@ -739,6 +743,8 @@ export type Database = {
           created_at?: string
           current_activity_task_id?: string | null
           current_activity_token?: string | null
+          focus_end_token?: string | null
+          focus_ends_at?: string | null
           device_id?: string
           id?: string
           last_seen_at?: string
@@ -1196,6 +1202,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      beta_request: { Args: { op: string; payload: Json }; Returns: Json }
       convert_calendar_event_to_task: {
         Args: { calendar_id: string; event_id: string; event_title: string; event_date: string; event_time: string; event_duration: number; event_description?: string | null; event_category?: string | null }
         Returns: Database["public"]["Tables"]["tasks"]["Row"][]

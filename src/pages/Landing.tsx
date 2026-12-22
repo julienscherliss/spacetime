@@ -1,3 +1,6 @@
+import { TutorialSeries } from '@/beta/TutorialSeries';
+import { enabled as betaEnabled, visit } from '@/beta/research';
+import { isElectron } from '@/utils/nativePlatform';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, Download, Smartphone } from 'lucide-react';
@@ -20,13 +23,13 @@ function Brand() {
   return <a href="#top" className="lp-brand"><SpacetimeMark size={40} />Spacetime</a>;
 }
 
-export default function Landing({ hero = 'passage', illustration }: { hero?: Hero; illustration?: ReactNode }) {
+export default function Landing({ hero = 'passage', illustration, beta = false }: { beta?: boolean; hero?: Hero; illustration?: ReactNode }) {
   const navigate = useNavigate();
   const native = isNativePlatform();
   // Set only after an external build and its public invitation are both available.
   const inviteCode = import.meta.env.VITE_IOS_TESTFLIGHT_CODE?.trim();
   const acceptingTesters = !!inviteCode && /^[A-Za-z0-9]+$/.test(inviteCode);
-  const signUp = () => navigate('/auth', { state: { signup: true } });
+  const signUp = () => { if (beta) visit(true); navigate('/auth', { state: { signup: true } }); };
   const [downloading, setDownloading] = useState(false);
 
   const triggerDownload = (url: string, filename: string) => {
@@ -88,7 +91,7 @@ export default function Landing({ hero = 'passage', illustration }: { hero?: Her
         <nav aria-label="Main">
           <a href="#how">How it works</a>
           <a href="#pricing">Pricing</a>
-          <Link to="/auth">Sign in</Link>
+          <Link to="/auth" onClick={() => { if (beta) visit(true); }}>Sign in</Link>
           <button className="lp-button" onClick={signUp}>Get started <ArrowUpRight /></button>
         </nav>
       </header>
@@ -99,9 +102,10 @@ export default function Landing({ hero = 'passage', illustration }: { hero?: Her
             <h1>Make space for<br /> what matters.</h1>
             <p>Drag tasks onto your calendar to plan your day. Focus on one thing at a time.</p>
             <div className="lp-actions">
-              <button className="lp-button" onClick={signUp}>Try Spacetime <ArrowUpRight /></button>
-              {!native && <>{mac}{iphone}</>}
+              <button className="lp-button" onClick={signUp}>{beta ? 'Join the beta' : 'Try Spacetime'} <ArrowUpRight /></button>
+              {!native && !beta && <>{mac}{iphone}</>}
             </div>
+            {beta && <small className="block mt-4">Create an account, then tell us how you plan your week. Research is optional.</small>}
           </div>
           {hero === 'passage' && (illustration ?? <Passage />)}
           {(hero === 'wave' || hero === 'lines') && (
@@ -155,9 +159,12 @@ export default function Landing({ hero = 'passage', illustration }: { hero?: Her
           </div>
         </section>
       </main>
+      {!native && !isElectron() && <TutorialSeries location="invite" />}
       <footer className="lp-wrap lp-footer">
         <Brand />
         <nav aria-label="Footer">
+          <TutorialSeries location="footer" />
+          {betaEnabled && !beta && <Link to="/beta">Join the beta</Link>}
           <a href="mailto:support@launchspacetime.com">Support</a>
           <Link to="/privacy">Privacy</Link>
           <Link to="/terms">Terms</Link>

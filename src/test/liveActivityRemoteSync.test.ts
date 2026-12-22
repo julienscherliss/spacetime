@@ -1,137 +1,46 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ device: vi.fn(), plan: vi.fn() }));
-vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios' } }));
+import { syncFocusEnd } from '@/lib/liveActivityRemoteSync';
+const mocks = vi.hoisted(() => ({ update: vi.fn(), upsert: vi.fn(), eq: vi.fn(), ios:true }));
+vi.mock('@/utils/nativePlatform', () => ({ isIOSNative: () => mocks.ios }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {
-  from: (table: string) => ({ upsert: table === 'live_activity_devices' ? mocks.device : mocks.plan }),
+  from: (table:string) => {
+    if (table !== 'live_activity_devices') throw Error('No schedule plans');
+    return mocks;
+  },
 } }));
-import { syncLiveActivityRemoteState } from '@/lib/liveActivityRemoteSync';
-const payload = { active: true, taskId: 'scheduled-task', title: 'Task' };
+const end = {token:'end-token',endAt:'2026-10-01T22:00:00.000Z',bundle:'test',environment:'development'};
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.ios = true;
   localStorage.clear();
-  mocks.device.mockResolvedValue({ error: null });
-  mocks.plan.mockResolvedValue({ error: null });
+  mocks.update.mockReturnValue(mocks);
+  mocks.eq.mockReturnValue(mocks);
+  mocks.upsert.mockResolvedValue({ error: null });
 });
-
-it('replaces an imported token and does not claim a failed start exists', async () => {
-  await syncLiveActivityRemoteState({ userId: 'user', payload, signature: 'plan',
-    tokens: { available: true, activityTaskIds: [] }, localActivityTaskId: null });
-  expect(mocks.device).toHaveBeenCalledWith(expect.objectContaining({
-    push_to_start_token: null, current_activity_task_id: null, current_activity_token: null,
-  }), expect.anything());
+it('clears old start and update credentials on this device only', async () => {
+  localStorage.setItem('spacetime.liveActivityDeviceId','existing');
+  await syncFocusEnd('user', null);
+  expect(mocks.update).toHaveBeenCalledWith({push_to_start_token:null,current_activity_task_id:null,current_activity_token:null});
+  expect(mocks.eq).toHaveBeenCalledWith('user_id','user');
+  expect(mocks.eq).toHaveBeenCalledWith('device_id','existing');
+  expect(mocks.update).toHaveBeenCalledWith({focus_end_token:null,focus_ends_at:null});
+  expect(mocks.upsert).not.toHaveBeenCalled();
 });
-
-it('keeps a confirmed local activity marker while its push token is pending', async () => {
-  await syncLiveActivityRemoteState({ userId: 'user', payload, signature: 'plan',
-    tokens: { available: true, activityTaskIds: ['scheduled-task'] }, localActivityTaskId: 'scheduled-task' });
-  expect(mocks.device.mock.calls[0][0].current_activity_task_id).toBe('scheduled-task');
-  expect(mocks.device.mock.calls[0][0].current_activity_token).toBeNull();
+it('only registers an end token and deadline, never a task title or start token', async () => {
+  await syncFocusEnd('user', end);
+  const [row] = mocks.upsert.mock.calls[0];
+  expect(row).toMatchObject({user_id:'user',push_to_start_token:null,current_activity_token:null,
+    focus_end_token:'end-token',focus_ends_at:end.endAt,device_id:localStorage.getItem('spacetime.liveActivityDeviceId')});
+  expect(row).not.toHaveProperty('title');
 });
-
-it('records the token for the activity that really started', async () => {
-  await syncLiveActivityRemoteState({ userId: 'user', payload, signature: 'plan',
-    tokens: { available: true, pushToStartToken: 'new-start', activityTokens: [{ taskId: 'scheduled-task', token: 'new-activity' }] } });
-  expect(mocks.device).toHaveBeenCalledWith(expect.objectContaining({
-    push_to_start_token: 'new-start', current_activity_task_id: 'scheduled-task', current_activity_token: 'new-activity',
-  }), expect.anything());
+it('leaves idle new installs, desktop and web alone', async () => {
+  await syncFocusEnd('user', null);
+  mocks.ios = false;
+  await syncFocusEnd('user', end);
+  expect(mocks.upsert).not.toHaveBeenCalled();
+  expect(mocks.update).not.toHaveBeenCalled();
 });
-
-it('reports a failed device write and leaves the plan unsaved for retry', async () => {
-  const failure = new Error('offline'); mocks.device.mockResolvedValue({ error: failure });
-  await expect(syncLiveActivityRemoteState({ userId: 'user', payload, signature: 'plan' })).rejects.toBe(failure);
-  expect(mocks.plan).not.toHaveBeenCalled();
-});
-
-it('reports a failed plan write for retry', async () => {
-  const failure = new Error('offline'); mocks.plan.mockResolvedValue({ error: failure });
-  await expect(syncLiveActivityRemoteState({ userId: 'user', payload, signature: 'plan' })).rejects.toBe(failure);
-});
-
-it('uploads only non-secret diagnostic fields in the explicitly enabled owned build', async () => {
-  vi.stubEnv('VITE_LIVE_ACTIVITY_DIAGNOSTICS', 'true');
-  vi.stubEnv('VITE_SUPABASE_PROJECT_ID', 'zzoeywmurqiqticikyaf');
-  try {
-    const diagnostics = { iosVersion: '26.5.2', activitiesEnabled: true, observerRunning: true,
-      observerAgeSeconds: 60, startUpdateCount: 0, cachedStartTokenPresent: false,
-      activeActivityCount: 1, secret: 'must-not-upload' };
-    await syncLiveActivityRemoteState({ userId: 'user', payload, signature: 'plan',
-      tokens: { available: true, supportsPushToStart: true, diagnostics } });
-    const saved = mocks.plan.mock.calls[0][0].payload;
-    expect(saved.migrationDiagnostics).toMatchObject({ observerRunning: true, startUpdateCount: 0,
-      startTokenPresent: false, supportsPushToStart: true });
-    expect(JSON.stringify(saved)).not.toContain('must-not-upload');
-    mocks.plan.mockClear();
-    vi.stubEnv('VITE_SUPABASE_PROJECT_ID', 'other-project');
-    await syncLiveActivityRemoteState({ userId: 'user', payload, signature: 'plan',
-      tokens: { available: true, diagnostics } });
-    expect(mocks.plan.mock.calls[0][0].payload).not.toHaveProperty('migrationDiagnostics');
-    mocks.plan.mockClear();
-    vi.stubEnv('VITE_SUPABASE_PROJECT_ID', 'zzoeywmurqiqticikyaf');
-    vi.stubEnv('VITE_LIVE_ACTIVITY_DIAGNOSTICS', 'false');
-    await syncLiveActivityRemoteState({ userId: 'user', payload, signature: 'plan',
-      tokens: { available: true, diagnostics } });
-    expect(mocks.plan.mock.calls[0][0].payload).not.toHaveProperty('migrationDiagnostics');
-  } finally { vi.unstubAllEnvs(); }
-});
-
-it('registers an idle device without inventing an active plan', async () => {
-  await syncLiveActivityRemoteState({ userId: 'user', payload: { active: false }, signature: 'none',
-    tokens: { available: true, pushToStartToken: 'start', activityTaskIds: [] }, localActivityTaskId: null });
-  expect(mocks.device.mock.calls[0][0]).toMatchObject({ push_to_start_token: 'start', current_activity_token: null });
-  expect(mocks.plan.mock.calls[0][0]).toMatchObject({ active: false, task_id: null, start_at: null });
-});
-
-it('prefers the rotated snapshot token and binds it to the local activity rather than a future plan', async () => {
-  await syncLiveActivityRemoteState({ userId: 'user', payload, signature: 'future', activityToken: 'earlier',
-    localActivityTaskId: 'local-task', tokens: { available: true,
-      activityTokens: [{ taskId: 'local-task', token: 'rotated' }] } });
-  expect(mocks.device.mock.calls[0][0]).toMatchObject({
-    current_activity_token: 'rotated', current_activity_task_id: 'local-task',
-  });
-  expect(mocks.plan.mock.calls[0][0].task_id).toBe('scheduled-task');
-});
-
-it('blocks the follow-up plan write if ownership changes during device registration', async () => {
-  let current = true;
-  mocks.device.mockImplementation(async () => { current = false; return { error: null }; });
-  await syncLiveActivityRemoteState({ userId: 'user', payload, signature: 'plan', isCurrent: () => current });
-  expect(mocks.device).toHaveBeenCalledTimes(1);
-  expect(mocks.plan).not.toHaveBeenCalled();
-  mocks.device.mockClear();
-  await syncLiveActivityRemoteState({ userId: 'user', payload, signature: 'plan', isCurrent: () => false });
-  expect(mocks.device).not.toHaveBeenCalled();
-});
-
-it('never relabels the previous activity token as a new tokenless activity', async () => {
-  let saved: Record<string, unknown> = {};
-  mocks.device.mockImplementation(async (patch: Record<string, unknown>) => {
-    saved = { ...saved, ...patch };
-    return { error: null };
-  });
-  await syncLiveActivityRemoteState({ userId: 'user',
-    payload: { active: true, taskId: 'old-task' }, signature: 'old-plan',
-    localActivityTaskId: 'old-task', tokens: { available: true,
-      activityTaskIds: ['old-task'], activityTokens: [{ taskId: 'old-task', token: 'old-update-token' }] } });
-  expect(saved.current_activity_token).toBe('old-update-token');
-  await syncLiveActivityRemoteState({ userId: 'user',
-    payload: { active: true, taskId: 'new-task' }, signature: 'new-plan',
-    localActivityTaskId: 'new-task', tokens: { available: true,
-      activityTaskIds: ['new-task'], activityTokens: [] } });
-  expect(saved.current_activity_task_id).toBe('new-task');
-  expect(saved.current_activity_token).toBeNull();
-  await syncLiveActivityRemoteState({ userId: 'user',
-    payload: { active: true, taskId: 'new-task' }, signature: 'new-plan',
-    localActivityTaskId: 'new-task', tokens: { available: true,
-      activityTaskIds: ['new-task'], activityTokens: [{ taskId: 'new-task', token: 'late-new-token' }] } });
-  expect(saved.current_activity_task_id).toBe('new-task');
-  expect(saved.current_activity_token).toBe('late-new-token');
-});
-
-it('does not reuse an earlier sync token when the fresh native snapshot has no token', async () => {
-  await syncLiveActivityRemoteState({ userId: 'user', payload, signature: 'same-task',
-    activityToken: 'earlier-instance-token', localActivityTaskId: payload.taskId,
-    tokens: { available: true, activityTaskIds: [payload.taskId], activityTokens: [] } });
-  expect(mocks.device.mock.calls[0][0]).toMatchObject({
-    current_activity_task_id: payload.taskId, current_activity_token: null,
-  });
+it('reports a failed registration for retry', async () => {
+  mocks.upsert.mockResolvedValue({error:new Error('offline')});
+  await expect(syncFocusEnd('user',end)).rejects.toThrow('offline');
 });

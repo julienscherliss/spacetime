@@ -1,0 +1,28 @@
+.series-invite,.series-dialog,.series-help {
+  --surface:#fcfbf9;--ink:#191917;--muted:#66665f;--rule:#dfded9;
+  color:var(--ink);font:400 16px/1.4 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:-.025em;
+}
+.dark :is(.series-dialog,.series-help) { --surface:#252523;--ink:#f7f6f2;--muted:#b9b8b2;--rule:#484843 }
+.series-invite,.series-dialog { position:fixed;background:var(--surface);box-shadow:0 8px 30px #13130e17,0 1px 3px #13130e12 }
+.series-invite { z-index:40;right:24px;bottom:calc(22px + env(safe-area-inset-bottom));display:flex;align-items:center;border-radius:14px;border:1px solid var(--rule);padding:3px 5px 3px 14px;gap:12px;max-width:calc(100vw - 32px) }
+.series-preview,.series-top,.series-help {display:flex;align-items:center;gap:13px;text-align:left}
+.series-preview {padding:12px 0}
+.series-preview strong,.series-preview small {display:block}
+.series-preview strong {font-weight:500}
+.series-preview small {font-size:14px;color:var(--muted)}
+.series-top {justify-content:space-between}
+.series-invite>button:last-child,.series-top button {width:44px;height:44px;display:grid;place-items:center;color:var(--muted)}
+.series-play {display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--ink);color:var(--surface);flex-shrink:0;padding-left:2px}
+.series-help {width:100%;padding:5px 0 12px;min-height:52px}
+.series-help>svg {margin-left:auto}
+.series-footer {font:inherit}
+.series-shade {position:fixed;inset:0;z-index:1120;background:#17171045}
+.series-dialog {left:50%;top:50%;transform:translate(-50%,-50%);padding:24px 30px 14px;z-index:1121;border-radius:17px;width:min(425px,calc(100vw - 26px));max-height:91dvh;overflow:auto}
+.series-dialog h2 {font:500 30px/1.1 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:-.05em;margin:20px 0 10px}
+.series-dialog p,.series-dialog li span,.series-later {color:var(--muted)}
+.series-dialog ol {margin:22px 0}
+.series-dialog li {display:flex;gap:20px;padding:13px 0;border-top:1px solid var(--rule)}
+.series-dialog li span {font:13px/1.8 monospace}
+.series-next,.series-later {display:flex;align-items:center;justify-content:center;width:100%;gap:10px;min-height:46px}
+.series-next {background:var(--ink);color:var(--surface);border-radius:9px}
+@media(max-width:550px){.series-invite{right:16px;bottom:calc(16px + env(safe-area-inset-bottom))}.series-dialog{padding:18px 21px 10px}}

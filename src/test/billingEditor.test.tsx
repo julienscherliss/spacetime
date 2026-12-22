@@ -18,7 +18,11 @@ import { ALDER_ID, FIELD_ID, billingCategories, billingClients, billingSettings,
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {
   auth: { getSession: async () => ({ data: { session: null } }), getUser: async () => ({ data: { user: null } }), onAuthStateChange: vi.fn() },
 } }));
-vi.mock('@/lib/ownedDeviceCache', () => ({ accountCacheStorage: localStorage }));
+vi.mock('@/lib/ownedDeviceCache', () => ({
+  accountCacheStorage: localStorage,
+  currentOwnedCacheOwner: () => null,
+  ownedCacheEnabled: false,
+}));
 vi.mock('@/lib/renderInvoicePdf', () => ({ generateInvoicePdf: vi.fn(async () => undefined) }));
 
 let repo: BillingRepository;

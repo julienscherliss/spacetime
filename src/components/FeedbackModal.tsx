@@ -1,3 +1,4 @@
+import { milestone } from '@/beta/events';
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Bug, Sparkles, HelpCircle, MessageSquare, ImagePlus, Check, Loader2, ChevronLeft } from 'lucide-react';
@@ -167,6 +168,7 @@ export function FeedbackModal({ open, onClose }: FeedbackModalProps) {
 
       clearDraft();
       setSuccessMsg(SUCCESS_MESSAGES[Math.floor(Math.random() * SUCCESS_MESSAGES.length)]);
+      milestone('feedback');
       setStep('success');
       // Auto-close after a moment
       setTimeout(() => { onClose(); }, 2200);

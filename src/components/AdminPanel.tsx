@@ -1,3 +1,5 @@
+import { BetaDashboard } from '@/beta/BetaDashboard';
+import { enabled as betaEnabled } from '@/beta/research';
 import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -17,7 +19,7 @@ interface Props {
   onClose: () => void;
 }
 
-type Tab = 'health' | 'users' | 'promos' | 'feedback';
+type Tab = 'beta' | 'health' | 'users' | 'promos' | 'feedback';
 
 interface HealthMetrics {
   health: { status: 'healthy' | 'warning' | 'critical'; message: string };
@@ -287,6 +289,7 @@ function AlertRow({ alert }: { alert: HealthMetrics['alerts'][0] }) {
 // ─── Main Component ───
 
 export function AdminPanel({ open, onClose }: Props) {
+  const [betaVersion, setBetaVersion] = useState(0);
   const [tab, setTab] = useState<Tab>('health');
   const [metrics, setMetrics] = useState<HealthMetrics | null>(null);
   const [promos, setPromos] = useState<PromoCode[]>([]);
@@ -326,6 +329,7 @@ export function AdminPanel({ open, onClose }: Props) {
   }, [open, loadMetrics, loadPromos]);
 
   const refresh = async () => {
+    if (tab === 'beta') { setBetaVersion(v => v + 1); return; }
     setRefreshing(true);
     await Promise.all([loadMetrics(), loadPromos()]);
     setRefreshing(false);
@@ -399,6 +403,7 @@ export function AdminPanel({ open, onClose }: Props) {
 
   const tabs: { key: Tab; label: string; icon: typeof BarChart3 }[] = [
     { key: 'health', label: 'HEALTH', icon: Activity },
+    ...(betaEnabled ? [{ key: 'beta' as const, label: 'BETA', icon: BarChart3 }] : []),
     { key: 'users', label: 'USERS', icon: Users },
     { key: 'feedback', label: 'FEEDBACK', icon: MessageSquare },
     { key: 'promos', label: 'PROMOS', icon: Tag },
@@ -410,7 +415,7 @@ export function AdminPanel({ open, onClose }: Props) {
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
-        className="relative bg-card border border-border/50 rounded-t-lg sm:rounded-lg shadow-lg w-full sm:max-w-2xl max-h-[90vh] flex flex-col"
+        className={"relative bg-card border border-border/50 rounded-t-lg sm:rounded-lg shadow-lg w-full max-h-[90vh] flex flex-col " + (tab === 'beta' ? 'sm:max-w-5xl' : 'sm:max-w-2xl')}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3 border-b border-border/30">
@@ -433,7 +438,7 @@ export function AdminPanel({ open, onClose }: Props) {
         </div>
 
         {/* Tabs */}
-        <div className="flex border-b border-border/20 px-5">
+        <div className="flex overflow-x-auto shrink-0 border-b border-border/20 px-5">
           {tabs.map(t => (
             <button
               key={t.key}
@@ -451,8 +456,9 @@ export function AdminPanel({ open, onClose }: Props) {
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-5">
-          {loading && (
+        <div className={"flex-1 overflow-y-auto " + (tab === 'beta' ? '' : 'p-5')}>
+          {tab === 'beta' && <BetaDashboard key={betaVersion} />}
+          {loading && tab !== 'beta' && (
             <div className="flex items-center justify-center py-12">
               <span className="text-[9px] font-mono text-muted-foreground/30 tracking-[0.2em] animate-pulse">LOADING TELEMETRY...</span>
             </div>
@@ -495,9 +501,9 @@ export function AdminPanel({ open, onClose }: Props) {
                     spark={m.userHealth.dauOverTime.map(d => d.value)}
                   />
                   <MetricCard
-                    label="RETENTION"
+                    label="EDIT ACTIVITY"
                     value={`${m.userHealth.retentionPct}%`}
-                    subtitle="Multi-day active (7d)"
+                    subtitle="Multiple task update dates (7d)"
                   />
                   <MetricCard
                     label="TASKS / USER"
