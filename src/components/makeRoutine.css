@@ -1,0 +1,62 @@
+.routine-veil {
+  position: fixed; inset: 0; z-index: 150; display: grid; place-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
+}
+.paper-sheet.routine-sheet {
+  width: min(440px, 100%); min-width: 0; min-height: 0; max-height: 100%; overflow-y: auto;
+  padding: 20px 24px 0; outline: none; overscroll-behavior: contain;
+  font-size: 15px; line-height: 1.4; box-shadow: 0 14px 52px #19191714, var(--paper-sheet-shadow);
+}
+.routine-sheet :is(header, footer, .routine-line, .routine-tasks label) {
+  display: flex; align-items: center; gap: 12px; justify-content: space-between;
+}
+.routine-sheet header { align-items: flex-start; margin-bottom: 12px }
+.routine-sheet h2 { font-size: 26px; letter-spacing: -.045em; font-weight: 500 }
+.routine-sheet :is(header p, .routine-note, small, .routine-empty, .routine-conflicts p) {
+  font-size: 14px; color: var(--paper-dim);
+}
+.routine-sheet :is(header button, .routine-line button, footer button) {
+  color: var(--paper-dim); min-height: 40px; font-size: 14px;
+}
+.routine-sheet header button { display: grid; place-items: center; width: 40px; margin-right: -10px }
+.routine-sheet .routine-line { font-size: 14px }
+.routine-line span { margin-right: auto }
+.routine-sheet .routine-line button:is(:hover,[aria-pressed=true]) {
+  color: var(--paper-ink); text-decoration: underline; text-underline-offset: 4px;
+}
+.routine-tasks { max-height: max(136px, 34dvh); overflow-y: auto; margin-bottom: 8px }
+.routine-tasks label { min-height: 46px; padding: 7px 2px; border-top: 1px solid var(--paper-line); cursor: pointer }
+.routine-tasks span { flex: 1; min-width: 0; overflow-wrap: anywhere }
+.routine-tasks input { flex: none; accent-color: var(--paper-ink); width: 17px; height: 17px }
+.routine-tasks input:not(:checked) + span { color: var(--paper-dim) }
+.routine-tasks small { font-variant-numeric: tabular-nums }
+.routine-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin: 4px 0 12px }
+.routine-days button { font-size: 13px; min-height: 39px; border: 1px solid var(--paper-line); border-radius: 6px }
+.routine-days button[aria-pressed=true], .routine-sheet button.routine-save {
+  background: var(--paper-ink); color: var(--paper-sheet);
+}
+.routine-sheet .routine-save { padding: 0 16px; border-radius: 6px; font-weight: 500; font-size: 15px }
+.routine-sheet .routine-save:disabled { opacity: .4 }
+.routine-sheet :is(.routine-note p, .routine-conflicts, .routine-conflicts p) { margin-top: 8px }
+.routine-conflicts { font-size: 14px; overflow-wrap: anywhere }
+.routine-conflicts summary { cursor: pointer; font-weight: 500; padding: 4px 0 }
+.routine-sheet footer {
+  position: sticky; bottom: 0; background: var(--paper-sheet); border-top: 1px solid var(--paper-line);
+  margin-top: 16px; padding: 14px 0 17px;
+}
+.routine-sheet :is(button:focus-visible, label:has(input:focus-visible)) {
+  outline: 2px solid var(--paper-now); outline-offset: -2px;
+}
+@media (width < 768px) {
+  .routine-notice { translate: 0 calc(-64px - env(safe-area-inset-bottom, 0px)) }
+}
+@media (max-width: 520px) {
+  .paper-sheet.routine-sheet { padding: 14px 16px 0 }
+  .routine-days { gap: 4px }
+  .routine-days button { min-height: 44px }
+  .routine-sheet .routine-save { padding: 0 12px; min-height: 44px; font-size: 14px }
+  .routine-sheet .routine-line { gap: 9px }
+  .routine-sheet small { font-size: 13px }
+}

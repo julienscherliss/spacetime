@@ -19,6 +19,8 @@ import { useTutorialStore, type LessonPlacement } from '@/tutorial/tutorialStore
 
 type Change<T> = { id: string; before?: T; after?: T };
 interface Step {
+  label?: string;
+  noticeClass?: string;
   placements?: LessonPlacement[];
   tasks: Change<Task>[];
   items: Change<LibraryTask>[];
@@ -49,6 +51,20 @@ export function clearHistory() {
 
 export function canUndo() {
   return undoStack.length > 0;
+}
+
+/** Isolate one synchronous command from typing/drag coalescing on both sides.
+ * A toast from this command must never undo a subsequent edit. */
+export function separateUndoStep(label: string, commit: () => void, noticeClass?: string) {
+  const previous = undoStack[undoStack.length - 1];
+  if (previous) previous.at = -Infinity;
+  commit();
+  const step = undoStack[undoStack.length - 1];
+  if (!step || step === previous) return;
+  step.label = label;
+  step.noticeClass = noticeClass;
+  step.at = -Infinity;
+  return () => undoStack[undoStack.length - 1] === step && undo();
 }
 
 // Associate only with the exact creation already captured by the task
@@ -149,6 +165,7 @@ function apply(step: Step, side: 'before' | 'after') {
 }
 
 function describe(step: Step) {
+  if (step.label) return step.label;
   const count = step.tasks.length + step.items.length + step.categories.length;
   const first = step.tasks[0]?.before ?? step.tasks[0]?.after ?? step.items[0]?.before ?? step.items[0]?.after;
   return count === 1 && first?.title ? `“${first.title}”` : `${count} changes`;
@@ -165,7 +182,7 @@ export function undo() {
     useCheckInsStore.getState().revertCycleMoveOnUndo(revertedLaterMoveIds);
   }
   redoStack.push(step);
-  toast(`Undid ${describe(step)}`, { action: { label: 'Redo', onClick: () => redo() }, duration: 3500 });
+  toast(`Undid ${describe(step)}`, { className: step.noticeClass, action: { label: 'Redo', onClick: () => redo() }, duration: 3500 });
   return true;
 }
 
@@ -174,7 +191,7 @@ export function redo() {
   if (!step) return false;
   apply(step, 'after');
   undoStack.push({ ...step, at: 0 });
-  toast(`Redid ${describe(step)}`, { duration: 2500 });
+  toast(`Redid ${describe(step)}`, { className: step.noticeClass, duration: 2500 });
   return true;
 }
 

@@ -14,6 +14,7 @@ import { LimboPreview } from './LimboPreview';
 import { WeekBudgets } from './WeekBudgets';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { OutArrow } from '@/components/OutArrow';
+import { MakeRoutineDialog } from './MakeRoutineDialog';
 
 interface Props {
   start: string;
@@ -32,6 +33,7 @@ const month = (d: Date, short = false) => d.toLocaleDateString('en-US', { month:
 export function ScheduleRail({start, end, previous, next, today, shift, shifted, listView}: Props) {
   const [editing, setEditing] = useState<LibraryTask | null>(null);
   const [open, setOpen] = useState(false);
+  const [routineDate, setRoutineDate] = useState<string | null>(null);
   const {getFilteredItems, dueHorizon, panelOpen, setPanelOpen, setSidebarMode, filters} = useLibraryStore();
   const openFullLibrary = () => { setSidebarMode(false); setPanelOpen(true); };
   const { dateStr } = useCurrentTime(60000);
@@ -72,10 +74,12 @@ export function ScheduleRail({start, end, previous, next, today, shift, shifted,
             <button onClick={() => event('focus-current')}>Zoom to now</button>
           </>}
           {shift && <button onClick={() => {shift(); setOpen(false);}}>Shift {shifted ? 'back' : 'forward'} 3 days</button>}
+          {!end && <button onClick={() => { setOpen(false); setRoutineDate(start); }}>Make routine…</button>}
           <button onClick={() => event('toggle-archive')}>Archive</button>
         </PopoverContent>
       </Popover>
     </div>
+    {routineDate && <MakeRoutineDialog date={routineDate} onClose={() => setRoutineDate(null)} />}
     <LimboPreview />
     {!panelOpen && <section aria-label="Space preview" className="rail-Space">
       <button data-library-nav-btn data-tutorial="Space-button" className="rail-open" title="Open full Space" onClick={openFullLibrary}>

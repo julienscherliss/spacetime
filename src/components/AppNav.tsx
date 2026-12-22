@@ -4,14 +4,15 @@ import { useState, useContext, useRef, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTaskStore, ViewMode } from '@/store/taskStore';
 import { useLibraryStore } from '@/store/libraryStore';
-import { useTimezoneStore, getTzAbbr } from '@/store/timezoneStore';
+import { useTimezoneStore, getTzAbbr, getTodayInTz } from '@/store/timezoneStore';
+import { MakeRoutineDialog } from './MakeRoutineDialog';
 import { DeviceSignOutContext } from '@/hooks/deviceSignOut';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { planSummary } from '@/lib/planSummary';
 import { useCurrentSubscription } from '@/hooks/useSubscription';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import {
-  Focus, List, CalendarDays, Grid3X3, Repeat,
+  Focus, List, CalendarDays, Grid3X3, Repeat, ListChecks,
   CircleDashed, Clock, LogOut, Settings, MoreHorizontal, X, ArchiveRestore, BarChart3, Scan, Maximize, PauseCircle, MessageSquarePlus, Receipt, HelpCircle
 } from 'lucide-react';
 import { useQuickAddStore } from '@/store/quickAddStore';
@@ -90,6 +91,7 @@ export function AppNav() {
   const tabBar = useViewDot(isMobile && libPanelOpen ? views.length : views.findIndex(v => v.mode === viewMode));
   const [moreOpen, setMoreOpen] = useState(false);
   const [titleReviewOpen, setTitleReviewOpen] = useState(false);
+  const [routineDate, setRoutineDate] = useState<string | null>(null);
   const moreRef = useRef<HTMLDivElement>(null);
 
   // Admin: check for new users
@@ -148,6 +150,15 @@ export function AppNav() {
           ))}
         </div>
       )}
+      {isMobile && viewMode === 'day' && !libPanelOpen && <OverflowItem
+        icon={<ListChecks size={18} strokeWidth={1.5} />}
+        label="Make routine…"
+        onClick={() => {
+          const { navigateToDate, currentDate } = useTaskStore.getState();
+          setMoreOpen(false);
+          setRoutineDate(navigateToDate || currentDate || getTodayInTz(useTimezoneStore.getState().timezone));
+        }}
+      />}
       <OverflowItem
         icon={<Repeat size={18} strokeWidth={1.5} />}
         label={routinesEnabled ? 'Routines on' : 'Routines off'}
@@ -209,6 +220,7 @@ export function AppNav() {
       <>
         <TitleReviewDialog open={titleReviewOpen} onOpenChange={setTitleReviewOpen} />
 
+        {routineDate && <MakeRoutineDialog date={routineDate} onClose={() => setRoutineDate(null)} />}
         {/* Overflow menu — opens upward from bottom nav */}
         <AnimatePresence>
           {moreOpen && (
@@ -217,7 +229,7 @@ export function AppNav() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 16, scale: 0.95 }}
               transition={{ duration: 0.15 }}
-              className="paper-sheet paper-menu fixed right-2 bottom-[76px] w-64 overflow-hidden z-[51]"
+              className="paper-sheet paper-menu fixed right-2 bottom-[76px] w-64 max-h-[calc(100dvh-92px-env(safe-area-inset-top))] overflow-y-auto z-[51]"
             >
               {menu}
             </motion.div>

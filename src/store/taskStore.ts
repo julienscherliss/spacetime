@@ -311,7 +311,7 @@ function getLinkedScheduleTargetIds(tasks: Task[], activeTask: Task): Set<string
   return targetIds;
 }
 
-function getTaskSeriesId(task: Task): string {
+export function getTaskSeriesId(task: Task): string {
   return task.seriesId || task.recurrenceParentId || task.id;
 }
 
@@ -423,6 +423,31 @@ function enforceRecurringLinkInvariant(task: Task): Task {
     linkedGroupId: task.linkedGroupId || seriesId,
     seriesId,
   };
+}
+
+/** Shared by normal calendar expansion and the single-commit day routine. */
+export function createOccurrence(parent: Task, date: string, link: Pick<Task, 'linked' | 'linkedGroupId'>): Task {
+  return enforceRecurringLinkInvariant({
+    ...parent,
+    sourceCalendarId: undefined,
+    sourceCalendarEventId: undefined,
+    id: generateId(),
+    date,
+    originalDate: date,
+    completed: false,
+    subtasks: parent.subtasks && copyOccurrenceSubtasks(parent.subtasks),
+    createdAt: new Date().toISOString(),
+    archivedAt: undefined,
+    archiveReason: undefined,
+    inWaitingRoom: false,
+    waitingRoomCount: 0,
+    isRecurrenceInstance: true,
+    recurrenceParentId: parent.id,
+    detachedFromSeries: false,
+    type: parent.type === 'group' ? 'group' : deriveType(parent.recurrence),
+    linked: link.linked,
+    linkedGroupId: link.linkedGroupId,
+  });
 }
 
 function normalizeAllTasks(tasks: Task[]): Task[] {
@@ -1268,29 +1293,9 @@ export const useTaskStore = create<TaskState>()(
                 occurrenceDate,
               );
 
-              const newGroupOrTaskId = generateId();
-
-              nextTasks.push(enforceRecurringLinkInvariant({
-                ...parent,
-                sourceCalendarId: undefined,
-                sourceCalendarEventId: undefined,
-                id: newGroupOrTaskId,
-                date: occurrenceDate,
-                originalDate: occurrenceDate,
-                completed: false,
-                subtasks: parent.subtasks && copyOccurrenceSubtasks(parent.subtasks),
-                createdAt: new Date().toISOString(),
-                archivedAt: undefined,
-                archiveReason: undefined,
-                inWaitingRoom: false,
-                waitingRoomCount: 0,
-                isRecurrenceInstance: true,
-                recurrenceParentId: parent.id,
-                detachedFromSeries: false,
-                type: isGroupParent ? 'group' : deriveType(parent.recurrence),
-                linked: linkState.linked,
-                linkedGroupId: linkState.linkedGroupId,
-              }));
+              const occurrence = createOccurrence(parent, occurrenceDate, linkState);
+              const newGroupOrTaskId = occurrence.id;
+              nextTasks.push(occurrence);
 
               // Clone children for the new Group occurrence (live template).
               if (isGroupParent && childTemplate.length > 0) {

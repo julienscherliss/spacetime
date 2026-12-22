@@ -105,7 +105,7 @@ interface CalendarState {
   startAuth: () => Promise<void>;
   handleAuthCallback: (code: string) => Promise<void>;
   fetchCalendars: () => Promise<void>;
-  fetchEvents: (startDate: string, endDate: string) => Promise<void>;
+  fetchEvents: (startDate: string, endDate: string, options?: { exactRange?: boolean }) => Promise<void>;
   refreshCalendarData: () => Promise<void>;
   toggleCalendar: (calendarId: string, visible: boolean) => void;
   disconnect: () => Promise<void>;
@@ -301,9 +301,10 @@ export const useCalendarStore = create<CalendarState>()(
         }
       },
 
-      fetchEvents: async (startDate, endDate) => {
+      fetchEvents: async (startDate, endDate, options) => {
         const revision = connectionRevision;
-        requestedRange = { startDate, endDate };
+        // A one-off conflict check should not replace the range used for view refreshes.
+        if (!options?.exactRange) requestedRange = { startDate, endDate };
         const userId = await getAuthedUserId();
         if (revision !== connectionRevision) return;
         if (!userId) { calLog('fetchEvents.skipped_no_session'); return; }
@@ -352,7 +353,7 @@ export const useCalendarStore = create<CalendarState>()(
         );
 
         const requestedSpan = getInclusiveDaySpan(startDate, endDate);
-        const bufferDays = Math.max(requestedSpan * 3, 21);
+        const bufferDays = options?.exactRange ? 0 : Math.max(requestedSpan * 3, 21);
         const bufferedStartDate = addDays(startDate, -bufferDays);
         const bufferedEndDate = addDays(endDate, bufferDays);
 

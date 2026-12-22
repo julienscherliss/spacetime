@@ -107,6 +107,17 @@ it('forces a manual refresh without growing a cached date window', async () => {
   expect(queries[2]).toEqual(queries[0]);
 });
 
+it('bounds routine conflict checks and preserves the active view for refresh', async () => {
+  mocks.invoke.mockImplementation(async (_name, { body }) => ({ data: body.action === 'calendars' ? [calendar] : { complete: true, events: [] } }));
+  const current = connect();
+  await current.fetchEvents(date, date);
+  await current.fetchEvents(date, '2027-02-19', { exactRange: true });
+  await current.refreshCalendarData();
+  const queries = mocks.invoke.mock.calls.map(([, request]) => request.body).filter(body => body.action === 'events');
+  expect(queries[1]).toMatchObject({ timeMin: date, timeMax: '2027-02-19', completeRange: true });
+  expect(queries[2]).toEqual(queries[0]);
+});
+
 it('restores the calendar toggle if the server rejects the change', async () => {
   mocks.invoke.mockResolvedValueOnce({ error: { message: 'offline' } });
   connect().toggleCalendar(calendar.id, false);
