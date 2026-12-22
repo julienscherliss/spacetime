@@ -66,12 +66,14 @@ it('surfaces an unsuccessful sign-out and allows a retry', async () => {
 });
 
 it('only removes local copies attributed to the deleted account', () => {
-  for (const key of [cache + 'a', cache + 'ab', 'spacetime:hunt:v1:a', 'spacetime:hunt:v1:ab', 'device']) {
+  for (const key of [cache + 'a', cache + 'ab', 'spacetime:hunt:v1:a', 'spacetime:hunt:v1:ab', 'spacetime.views.a', 'spacetime.views.ab', 'device']) {
     localStorage.setItem(key, 'copy');
   }
   localStorage.setItem('spacetime.taskPushInstallation.v1', JSON.stringify({ accountId: 'ab' }));
   removeDeletedAccountData(localStorage, 'a');
   expect(localStorage.getItem(cache + 'a')).toBeNull();
+  expect(localStorage.getItem('spacetime.views.a')).toBeNull();
+  expect(localStorage.getItem('spacetime.views.ab')).toBe('copy');
   expect(localStorage.getItem('spacetime:hunt:v1:a')).toBeNull();
   expect(localStorage.getItem('spacetime:hunt:v1:ab')).toBe('copy');
   expect(localStorage.getItem(cache + 'ab')).toBe('copy');

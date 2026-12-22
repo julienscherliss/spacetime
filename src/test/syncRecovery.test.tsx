@@ -40,7 +40,7 @@ describe('failed-save and account recovery guards', () => {
     }) } }));
     vi.doMock('@/utils/nativePlatform', () => ({ isNativePlatform: () => native, isElectron: () => false }));
     vi.doMock('@/integrations/supabase/client', () => ({ supabase: {
-      from: (table: string) => ({ select: () => ({ eq: () => ({ order: () => ({ range: ranges[table] }) }) }),
+      from: (table: string) => ({ select: () => ({ eq: () => ({ order() { return this; }, range: ranges[table] }) }),
         upsert: writes[table], update: (patch: any) => ({ eq: () => ({ eq: () => {
           if (!fail) rows[table][0] = { ...rows[table][0], ...patch };
           return writes[table]();
@@ -202,8 +202,8 @@ describe('failed-save and account recovery guards', () => {
     h.succeed();
     expect(h.library.getState().nestingAvailable).toBe(false);
     h.rows.library_categories[0].parent_value = null;
-    h.rows.library_categories.push({ value: 'work/edit', label: 'Work / Edit', parent_value: null },
-      { value: 'work/color', label: 'Work / Color', parent_value: null });
+    h.rows.library_categories.push({ id: crypto.randomUUID(), value: 'work/edit', label: 'Work / Edit', parent_value: null },
+      { id: crypto.randomUUID(), value: 'work/color', label: 'Work / Color', parent_value: null });
     await h.resume();
     await waitFor(() => expect(h.library.getState().nestingAvailable).toBe(true));
     expect(h.library.getState().reparentTag('work/color', 'work/edit')).toBe(true);
@@ -374,7 +374,7 @@ describe('failed-save and account recovery guards', () => {
       version: 0,
     }));
     vi.doMock('@/integrations/supabase/client', () => ({ supabase: {
-      from: () => ({ select: () => ({ eq: () => ({ order: () => ({ range: async () => ({ data: [], error: null }) }) }) }) }),
+      from: () => ({ select: () => ({ eq: () => ({ order() { return this; }, range: async () => ({ data: [], error: null }) }) }) }),
       auth: { getUser: vi.fn(async () => ({ data: { user: { id: 'user-1' } }, error: null })), getSession: async () => ({ data: { session: null } }),
         onAuthStateChange: () => ({ data: { subscription: { unsubscribe: vi.fn() } } }) },
       channel: () => ({ on: function () { return this; }, subscribe: function () { return this; } }),

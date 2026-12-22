@@ -80,6 +80,23 @@ export function normalizeTaskPreferences(raw: unknown): typeof DEFAULT_TASK_PREF
   };
 }
 
+// Navigation must not rewrite the schedule and its sync baseline. A large
+// workspace can otherwise require synchronous compression on every tab click.
+type ViewPreferences = Pick<TaskState, 'viewMode' | 'daySubMode' | 'weekSubMode'>;
+function viewPreferences({ viewMode, daySubMode, weekSubMode }: ViewPreferences): ViewPreferences {
+  return { viewMode, daySubMode, weekSubMode };
+}
+
+export function readViewPreferences(): Partial<ViewPreferences> {
+  const owner = currentOwnedCacheOwner();
+  if (!owner) return {};
+  try {
+    const raw = JSON.parse(localStorage.getItem('spacetime.views.' + owner) ?? 'null');
+    if (!raw || typeof raw !== 'object') return {};
+    return viewPreferences(normalizeTaskPreferences(raw));
+  } catch { return {}; }
+}
+
 export interface Task {
   id: string;
   title: string;
@@ -478,6 +495,40 @@ function normalizeAllTasks(tasks: Task[]): Task[] {
     if (t.linked === true && t.linkedGroupId === groupId) return t;
     return { ...t, linked: true, linkedGroupId: groupId, seriesId };
   });
+}
+
+function persistedTasks(state: TaskState) {
+  return {
+    tasks: state.tasks,
+    ...(currentOwnedCacheOwner() ? {} : viewPreferences(state)),
+    dayToggleTarget: state.dayToggleTarget, hasInitializedSubModes: state.hasInitializedSubModes,
+    dayStartHour: state.dayStartHour, dayEndHour: state.dayEndHour, routinesEnabled: state.routinesEnabled,
+  };
+}
+
+// Zustand invokes persistence even for transient changes. Use the same
+// immutable task-array identity as sync and undo, without retaining account
+// data across sign-out. Only the most recent successful write may be skipped.
+function taskStorage() {
+  const json = createJSONStorage<ReturnType<typeof persistedTasks>>(() => accountCacheStorage)!;
+  let last = new WeakMap<Task[], string>();
+  return {
+    ...json,
+    removeItem(name: string) {
+      last = new WeakMap();
+      return json.removeItem(name);
+    },
+    setItem(name: string, value: Parameters<typeof json.setItem>[1]) {
+      const owner = currentOwnedCacheOwner();
+      const { tasks, ...prefs } = value.state;
+      const signature = JSON.stringify([owner, value.version, prefs]);
+      if (owner && last.get(tasks) === signature) return;
+      last = new WeakMap();
+      const result = json.setItem(name, value);
+      if (owner) last.set(tasks, signature);
+      return result;
+    },
+  };
 }
 
 export const useTaskStore = create<TaskState>()(
@@ -1952,14 +2003,11 @@ export const useTaskStore = create<TaskState>()(
       },
     }),
     {
-      name: 'task-storage', storage: createJSONStorage(() => accountCacheStorage),
-      // Editor/navigation state is transient; changing it must not save all tasks.
-      partialize: (state) => ({ tasks: state.tasks, viewMode: state.viewMode,
-        daySubMode: state.daySubMode, weekSubMode: state.weekSubMode,
-        dayToggleTarget: state.dayToggleTarget, hasInitializedSubModes: state.hasInitializedSubModes,
-        dayStartHour: state.dayStartHour, dayEndHour: state.dayEndHour, routinesEnabled: state.routinesEnabled }),
+      name: 'task-storage', storage: taskStorage(),
+      partialize: persistedTasks,
       onRehydrateStorage: () => (state) => {
         if (!state) return;
+        Object.assign(state, readViewPreferences());
         // Backfill: any recurring task left "unlinked" by legacy code paths
         // is normalized to be linked (recurring => linked is now an invariant).
         state.tasks = normalizeAllTasks(state.tasks);
@@ -1972,3 +2020,15 @@ export const useTaskStore = create<TaskState>()(
     }
   )
 );
+
+useTaskStore.subscribe((state, before) => {
+  if (state.viewMode === before.viewMode && state.daySubMode === before.daySubMode &&
+      state.weekSubMode === before.weekSubMode) return;
+  const owner = currentOwnedCacheOwner();
+  if (!owner) return;
+  try {
+    const key = 'spacetime.views.' + owner;
+    const value = JSON.stringify(viewPreferences(state));
+    if (localStorage.getItem(key) !== value) localStorage.setItem(key, value);
+  } catch { /* A full device can skip a view preference without losing task edits. */ }
+});

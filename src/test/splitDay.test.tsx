@@ -42,6 +42,23 @@ afterEach(() => {
   useTaskStore.setState(initialTasks);
 });
 
+it('renders a repeated task ID only once at full width, even next to a touching block', () => {
+  const breakfast = task('10:00', 30, 'Breakfast');
+  const { am } = show([breakfast, { ...breakfast }, task('10:30', 45, 'Next')], 599);
+  const blocks = am.getAllByText('Breakfast');
+  expect(blocks[0].closest<HTMLElement>('[data-task-id]')!.style.width).toBe('');
+  expect(blocks).toHaveLength(1);
+});
+
+it('keeps real overlaps in separate lanes even when the titles match', () => {
+  const taskA = task('10:00', 30, 'Breakfast');
+  const { am } = show([taskA, { ...taskA, id: 'another' }], 599);
+  const blocks = am.getAllByText('Breakfast').map(el => el.closest<HTMLElement>('[data-task-id]')!);
+  expect(blocks).toHaveLength(2);
+  expect(blocks[0].style.left).not.toBe(blocks[1].style.left);
+  expect(blocks[1].style.width).not.toBe('');
+});
+
 it('splits exactly at noon and expands the selected half', () => {
   const { am, pm } = show([task('11:00', 60, 'Edit'), task('12:00', 30, 'Lunch')]);
   expect(am.getByText('Edit')).toBeVisible();

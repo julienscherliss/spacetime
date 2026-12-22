@@ -33,6 +33,33 @@ describe('task interactions save once and retain their semantics', () => {
     expect(store.getState().viewMode).toBe('week'); expect(store.getState().editingTaskId).toBeNull();
     expect(store.getState().tasks).toHaveLength(1);
   });
+  it('keeps navigation out of the durable task save path and restores layouts per account', async () => {
+    const { store, cache } = await fixture();
+    const write = vi.spyOn(cache.accountCacheStorage, 'setItem');
+    const key = cache.OWNED_CACHE_PREFIX + A;
+    const initial = localStorage.getItem(key);
+    const s = store.getState();
+    s.setCurrentDate('2026-10-06');
+    s.setDaySubMode('list');
+    s.setViewMode('week');
+    s.setWeekSubMode('list');
+    s.setEditingTask(task.id);
+    expect(write.mock.calls.filter(([name]) => name === 'task-storage')).toHaveLength(0);
+    expect(localStorage.getItem(key)).toBe(initial);
+    s.updateTask(task.id, { title: 'Pending edit' });
+    expect(write.mock.calls.filter(([name]) => name === 'task-storage')).toHaveLength(1);
+    cache.closeOwnedCache();
+    store.setState({ tasks: [], viewMode: 'day', daySubMode: 'timeline', weekSubMode: 'timeline' });
+    cache.openVerifiedOwnedCache('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+    await store.persist.rehydrate();
+    expect(store.getState()).toMatchObject({ viewMode: 'day', daySubMode: 'timeline' });
+    cache.closeOwnedCache();
+    cache.openVerifiedOwnedCache(A);
+    await store.persist.rehydrate();
+    expect(store.getState()).toMatchObject({ viewMode: 'week', daySubMode: 'list', weekSubMode: 'list',
+      tasks: [{ title: 'Pending edit' }] });
+  });
+
   it('commits time and duration together and resolves collisions using the final duration', async () => {
     const { store } = await fixture();
     store.setState({ tasks: [{ ...task }, { ...task, id: 'occupied', time: '10:30' }] });

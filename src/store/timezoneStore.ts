@@ -97,10 +97,18 @@ export function formatDateInTz(dateStr: string, tz: string): string {
   return d.toLocaleDateString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' });
 }
 
+// Reuse the formatter across visible blocks, never the date it returns.
+let dateFormatter: { zone: string; formatter: Intl.DateTimeFormat } | undefined;
+
 /** Get the current date string (YYYY-MM-DD) in the user's chosen timezone */
 export function getTodayInTz(tz: string): string {
   const now = new Date();
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
+  if (!dateFormatter || dateFormatter.zone !== tz) {
+    dateFormatter = { zone: tz, formatter: new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+    }) };
+  }
+  const parts = dateFormatter.formatter.formatToParts(now);
   const y = parts.find(p => p.type === 'year')!.value;
   const m = parts.find(p => p.type === 'month')!.value;
   const d = parts.find(p => p.type === 'day')!.value;

@@ -367,7 +367,7 @@ function CompletedTaskBlock({ task, top, height, showTimeLabels, laneIndex = 0, 
 
 export function TimelineColumn({
   date,
-  tasks,
+  tasks: incomingTasks,
   nowMinutes,
   isToday,
   activeTaskIdOverride,
@@ -379,6 +379,9 @@ export function TimelineColumn({
   onZoomToCluster,
   onZoomToSlot,
 }: TimelineColumnProps) {
+  // Older sync snapshots can contain the same ID twice. Both copies would
+  // take the last lane assigned to that ID and leave the first lane blank.
+  const tasks = useMemo(() => Array.from(new Map(incomingTasks.map(t => [t.id, t])).values()), [incomingTasks]);
   const HOUR_HEIGHT = hourHeightProp ?? DEFAULT_HOUR_HEIGHT;
   // Subscribe so the column re-renders when the day window changes.
   const storeDayStart = useTaskStore((s) => s.dayStartHour);

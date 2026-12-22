@@ -153,7 +153,7 @@ describe('useDataSync regression guard', () => {
       select: (columns: string) => ({
         eq: () => columns === 'hidden_until'
           ? { limit: probe }
-          : { order: () => ({ range: async () => ({ data: table === 'tasks' ? [task] : [], error: null }) }) },
+          : { order() { return this; }, range: async () => ({ data: table === 'tasks' ? [task] : [], error: null }) },
       }),
     }));
     vi.doMock('@/integrations/supabase/client', () => ({ supabase: { from, auth: { getSession: async () => ({ data: { session: null } }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }) } } }));
@@ -164,6 +164,40 @@ describe('useDataSync regression guard', () => {
     expect(useTaskStore.getState().tasks[0].title).toBe('Original task');
     expect(useLibraryStore.getState().hideAvailable).toBe(capability === 'supported');
     expect(probe).toHaveBeenCalledWith(1);
+  });
+
+  it('keeps timestamp ties stable and rejects page drift before replacing the schedule', async () => {
+    const { PostgrestClient } = await import('@supabase/postgrest-js');
+    const batch = Array.from({ length: 1001 }, (_, i) => ({
+      id: crypto.randomUUID(), title: 'Block ' + i, date: '2026-12-22', type: 'one-time',
+      created_at: '2026-12-21T18:03:02.987Z',
+    }));
+    const orders: string[] = [];
+    let overlap = false;
+    const rest = new PostgrestClient('https://fixture.invalid', {
+      fetch: async input => {
+        const params = new URL(String(input)).searchParams;
+        const order = params.get('order')!;
+        orders.push(order);
+        const offset = Number(params.get('offset'));
+        if (offset && (overlap || order !== 'created_at.asc,id.asc')) return Response.json([batch[999]]);
+        return Response.json(batch.slice(offset, offset + 1000));
+      },
+    });
+    vi.doMock('@/integrations/supabase/client', () => ({ supabase: {
+      from: rest.from.bind(rest), auth: { getSession: async () => ({ data: { session: null } }),
+        onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }) },
+    } }));
+    const { loadFromDB } = await import('@/hooks/useDataSync');
+    const { useTaskStore } = await import('@/store/taskStore');
+    const opts = { skipLibrary: true, skipCategories: true };
+    expect(await loadFromDB('user-1', opts)).toBe(true);
+    expect(orders).toEqual(['created_at.asc,id.asc', 'created_at.asc,id.asc']);
+    const before = useTaskStore.getState().tasks;
+    expect(new Set(before.map(t => t.id)).size).toBe(1001);
+    overlap = true;
+    expect(await loadFromDB('user-1', opts)).toBe(false);
+    expect(useTaskStore.getState().tasks).toBe(before);
   });
 
   it('loads task data across multiple backend pages instead of stopping at 1000 rows', async () => {
@@ -205,7 +239,7 @@ describe('useDataSync regression guard', () => {
         return {
           select: () => ({
             eq: () => ({
-              order: () => ({ range: tasksRange }),
+              order() { return this; }, range: tasksRange,
             }),
           }),
           upsert: vi.fn().mockResolvedValue({ error: null }),
@@ -216,9 +250,8 @@ describe('useDataSync regression guard', () => {
       return {
         select: () => ({
           eq: () => ({
-            order: () => ({
-              range: vi.fn().mockResolvedValue({ data: [], error: null }),
-            }),
+            order() { return this; },
+            range: vi.fn().mockResolvedValue({ data: [], error: null }),
           }),
         }),
         upsert: vi.fn().mockResolvedValue({ error: null }),
@@ -915,7 +948,7 @@ describe('useDataSync regression guard', () => {
         return {
           select: () => ({
             eq: () => ({
-              order: () => ({ range: tasksRange }),
+              order() { return this; }, range: tasksRange,
             }),
           }),
           upsert: upsertTasks,
@@ -927,7 +960,7 @@ describe('useDataSync regression guard', () => {
       return {
         select: () => ({
           eq: () => ({
-            order: () => ({ range: vi.fn().mockResolvedValue({ data: [], error: null }) }),
+            order() { return this; }, range: vi.fn().mockResolvedValue({ data: [], error: null }),
           }),
         }),
         upsert: vi.fn().mockResolvedValue({ error: null }),
@@ -1030,7 +1063,7 @@ describe('useDataSync regression guard', () => {
         return {
           select: () => ({
             eq: () => ({
-              order: () => ({ range: tasksRange }),
+              order() { return this; }, range: tasksRange,
             }),
           }),
           upsert: upsertTasks,
@@ -1042,7 +1075,7 @@ describe('useDataSync regression guard', () => {
       return {
         select: () => ({
           eq: () => ({
-            order: () => ({ range: vi.fn().mockResolvedValue({ data: [], error: null }) }),
+            order() { return this; }, range: vi.fn().mockResolvedValue({ data: [], error: null }),
           }),
         }),
         upsert: vi.fn().mockResolvedValue({ error: null }),

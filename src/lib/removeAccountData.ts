@@ -9,7 +9,7 @@ export function removeDeletedAccountData(storage: Storage, owner: string) {
   for (const prefix of [
     CURRENT_OWNED_CACHE_PREFIX, PREVIOUS_OWNED_CACHE_PREFIX,
     'spacetime:hunt:v1:', 'spacetime:continuity:v1:', 'spacetime.tagReminders.',
-    'spacetime.dayWindow.', 'spacetime-check-ins:v1:', 'do-color-scheme-backup:',
+    'spacetime.dayWindow.', 'spacetime.views.', 'spacetime-check-ins:v1:', 'do-color-scheme-backup:',
   ]) storage.removeItem(prefix + owner);
   if (storage.getItem('spacetime.taskPushConsent') === owner) storage.removeItem('spacetime.taskPushConsent');
   const installation = 'spacetime.taskPushInstallation.v1';

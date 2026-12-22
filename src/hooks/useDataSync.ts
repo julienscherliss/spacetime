@@ -4,7 +4,7 @@ import { normalizeReminderOffsets } from "../../shared/taskReminderPlan";
 import { rowToTask } from '@/lib/taskRow';
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
-import { useTaskStore, DEFAULT_TASK_PREFERENCES, normalizeTaskPreferences, Task } from '@/store/taskStore';
+import { useTaskStore, DEFAULT_TASK_PREFERENCES, normalizeTaskPreferences, readViewPreferences, Task } from '@/store/taskStore';
 import { withoutHistory, clearHistory } from '@/lib/undoHistory';
 import { useLibraryStore, normalizeLibraryDueHorizon, LibraryTask, CategoryDef } from '@/store/libraryStore';
 import { useGoalsStore } from '@/store/goalsStore';
@@ -474,6 +474,7 @@ function restorePendingRows<T extends { id: string }>(
 async function fetchAllRows(table: 'tasks' | 'library_items' | 'library_categories', userId: string) {
   const pageSize = 1000;
   const rows: any[] = [];
+  const seen = new Set<string>();
   let from = 0;
 
   while (true) {
@@ -481,12 +482,20 @@ async function fetchAllRows(table: 'tasks' | 'library_items' | 'library_categori
       .from(table)
       .select('*')
       .eq('user_id', userId)
+      // Recurrence batches share a timestamp, sometimes across page boundaries.
       .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
       .range(from, from + pageSize - 1);
 
     if (error) return { data: null, error };
 
     const batch = data || [];
+    // If rows shifted during the read, a repeated ID may mean a missing
+    // occurrence too. Never materialize repeats from an incomplete snapshot.
+    for (const row of batch) {
+      if (seen.has(row.id)) return { data: null, error: new Error('Overlapping sync pages') };
+      seen.add(row.id);
+    }
     rows.push(...batch);
     if (batch.length < pageSize) break;
     from += pageSize;
@@ -1008,6 +1017,7 @@ export async function loadFromDB(
       // never rehydrate stale tasks over the freshly loaded rows.
       const taskPrefs = options.restart ? {
         ...normalizeTaskPreferences(cachedTaskState),
+        ...readViewPreferences(),
         ...readDayWindowPreference(currentOwnedCacheOwner()),
       } : {};
       // Server state is not an undoable change, and earlier steps may no longer apply.
