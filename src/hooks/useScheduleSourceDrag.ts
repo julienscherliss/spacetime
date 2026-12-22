@@ -91,6 +91,12 @@ export function useScheduleSourceDrag({ item, onTap, onHold, pickUpForDrop }: Op
         return;
       }
       const { clientX, clientY, pointerType } = event;
+      // A list has no precise time axis. Carry the item into Split day
+      // and let the user choose a slot before creating or moving anything.
+      if (document.elementFromPoint(clientX, clientY)?.closest('[data-day-agenda]')) {
+        pickUpForDrop();
+        return;
+      }
       if (!findDropTarget(clientX, clientY)) return;
 
       // Let the existing carry handler place the task with normal grid snapping and collision rules.

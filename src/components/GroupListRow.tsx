@@ -5,6 +5,8 @@ import { formatTime12h } from '@/hooks/useCurrentTime';
 
 interface GroupListRowProps {
   group: Task;
+  agendaTime?: string;
+  agendaDuration?: string;
   /** Render a single child row (lets the host control styling per-list). */
   renderChild: (child: Task) => React.ReactNode;
   /** Optional click handler on the group title itself (e.g. open editor). */
@@ -18,7 +20,7 @@ interface GroupListRowProps {
  * Shows the Group name + time + child count, and an expander that reveals
  * the children using the host-provided render function.
  */
-export function GroupListRow({ group, renderChild, onGroupTap, dimmed }: GroupListRowProps) {
+export function GroupListRow({ group, renderChild, onGroupTap, dimmed, agendaTime, agendaDuration }: GroupListRowProps) {
   const [open, setOpen] = useState(false);
   const tasks = useTaskStore((s) => s.tasks);
 
@@ -27,6 +29,21 @@ export function GroupListRow({ group, renderChild, onGroupTap, dimmed }: GroupLi
     .sort((a, b) => (a.groupOrder ?? 0) - (b.groupOrder ?? 0));
 
   const completedCount = children.filter((c) => c.completed).length;
+
+  if (agendaTime) return <>
+    <div className="paper-day-row" data-completed={group.completed}>
+      <span className="paper-list-time">{agendaTime}</span>
+      <div className="day-agenda-group">
+        <button aria-label={open ? 'Collapse group' : 'Expand group'} aria-expanded={open} onClick={() => setOpen(!open)}>
+          <ChevronRight size={16} strokeWidth={1.5} style={{ transform: open ? 'rotate(90deg)' : undefined }} />
+        </button>
+        <button className="paper-list-title" onClick={() => onGroupTap?.(group.id)}>{group.title}</button>
+        <small aria-label={`${completedCount} of ${children.length} done`}>{completedCount}/{children.length}</small>
+      </div>
+      <span className="paper-list-duration">{agendaDuration}</span>
+    </div>
+    {open && children.map(child => <div key={child.id}>{renderChild(child)}</div>)}
+  </>;
 
   return (
     <div className={dimmed || group.completed ? 'opacity-50' : ''}>

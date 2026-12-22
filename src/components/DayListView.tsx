@@ -1,3 +1,6 @@
+import { ScheduleRail } from './ScheduleRail';
+import { useTaskStudy } from './TaskStudy';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { ScheduleRows } from './ScheduleRows';
 import { useScheduleMotion } from '@/hooks/useScheduleMotion';
 import { useTaskRowPress } from '@/hooks/useTaskRowPress';
@@ -6,6 +9,7 @@ import { useTaskStore, Task } from '@/store/taskStore';
 import { useTouchDragStore } from '@/store/touchDragStore';
 import { useCalendarStore } from '@/store/calendarStore';
 import { useCarryStore } from '@/store/carryStore';
+import { useLibraryDragStore } from '@/store/libraryDragStore';
 import { useDragHandoffStore } from '@/store/dragHandoffStore';
 import { useCurrentTime, formatTime12h } from '@/hooks/useCurrentTime';
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
@@ -28,6 +32,29 @@ function formatDuration(mins: number): string {
   return `${m}m`;
 }
 
+
+const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function repeatSummary(task: Task) {
+  const rule = task.recurrence;
+  if (task.detachedFromSeries) return null;
+  if (!rule) return task.isRoutine ? 'Routine' : null;
+  switch (rule.type) {
+    case 'daily': return 'Every day';
+    case 'weekdays': return 'Weekdays';
+    case 'weekly':
+      if (rule.days.length === 1) return 'Every ' + weekdays[rule.days[0]];
+      return rule.days.map(day => weekdays[day].slice(0, 3)).join(', ');
+    case 'monthly':
+    case 'monthlyNth': return 'Monthly';
+    case 'yearly': return 'Yearly';
+    case 'custom': return rule.interval === 1 ? 'Every ' + rule.unit.slice(0, -1) : 'Every ' + rule.interval + ' ' + rule.unit;
+  }
+}
+
+function listDuration(minutes: number) {
+  return minutes === 60 ? '60m' : formatMinutes(minutes);
+}
 
 function getEndTime(time: string, duration: number): string {
   const [h, m] = time.split(':').map(Number);
@@ -63,31 +90,36 @@ function NowMarker({
       <div className="paper-day-playhead"><div style={{ height: `${end !== null ? progress : 100}%` }} /></div>
       <span className="paper-list-time">{compactTime(startLabel)}</span>
       <span className="paper-list-title">Free time</span>
-      <span className="paper-list-duration">{totalDuration !== null && totalDuration > 0 ? formatMinutes(totalDuration) : ''}</span>
+      <span className="paper-list-duration">{totalDuration !== null && totalDuration > 0 ? listDuration(totalDuration) : ''}</span>
     </div>
   );
 }
 
 export function DayListView() {
+  const isMobile = useIsMobile();
+  const study = useTaskStudy();
   const {
     tasks, routinesEnabled, generateRecurringInstances, addTask,
     navigateToDate, setNavigateToDate, currentDate, setCurrentDate,
     setEditingTask, setDaySubMode,
     setListReturnZoom, setShowListReturn, completeTask,
   } = useTaskStore();
-  const { dateStr: today } = useCurrentTime(15000);
-  const { minutes: nowMinutes } = useCurrentTime(30000);
+  const placingFromRail = useCarryStore(s => !!(s.carried?.fromLibrary || s.carried?.fromWaitingRoom));
+  const draggingFromRail = useLibraryDragStore(s => s.active);
+  useEffect(() => {
+    if (!placingFromRail) return;
+    setShowListReturn(true);
+    setDaySubMode('timeline');
+  }, [placingFromRail, setShowListReturn, setDaySubMode]);
+
+  const { dateStr: today, minutes: nowMinutes } = useCurrentTime(15000);
   const showCompletedTasks = useTimezoneStore((s) => s.showCompletedTasks);
-  const [selectedDate, _setSelectedDate] = useState(navigateToDate || currentDate || today);
+  const selectedDate = navigateToDate || currentDate || today;
   const dateMotion = useScheduleMotion(selectedDate, 'date');
 
-  const setSelectedDate = useCallback((dateOrFn: string | ((prev: string) => string)) => {
-    _setSelectedDate(prev => {
-      const next = typeof dateOrFn === 'function' ? dateOrFn(prev) : dateOrFn;
-      setCurrentDate(next);
-      return next;
-    });
-  }, [setCurrentDate]);
+  const shiftDay = useCallback((days: number) => {
+    setCurrentDate(addDaysToDate(selectedDate, days));
+  }, [selectedDate, setCurrentDate]);
 
   // Swipe
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -96,10 +128,10 @@ export function DayListView() {
 
   useEffect(() => {
     if (navigateToDate) {
-      setSelectedDate(navigateToDate);
+      setCurrentDate(navigateToDate);
       setNavigateToDate(null);
     }
-  }, [navigateToDate, setNavigateToDate, setSelectedDate]);
+  }, [navigateToDate, setNavigateToDate, setCurrentDate]);
 
   useEffect(() => {
     generateRecurringInstances(selectedDate, selectedDate);
@@ -121,13 +153,9 @@ export function DayListView() {
       return a.time.localeCompare(b.time);
     });
 
-  // For the "completed" counter, count every visible task (groups + non-grouped) plus
-  // their group children, so progress reflects real work done.
-  const visibleWithChildren = tasks.filter(
-    (t) => t.date === selectedDate && shouldShowScheduledTask(t, { showCompleted: showCompletedTasks, routinesEnabled }),
-  );
-  const completedCount = visibleWithChildren.filter((t) => t.completed).length;
   const isToday = selectedDate === today;
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (list.current) list.current.scrollTop = 0; }, [selectedDate]);
 
   // Double-tap to complete
   const lastTapRef = useRef<{ id: string; time: number } | null>(null);
@@ -137,7 +165,7 @@ export function DayListView() {
     const now = Date.now();
     if (lastTapRef.current && lastTapRef.current.id === taskId && now - lastTapRef.current.time < 400) {
       lastTapRef.current = null;
-      const task = dayTasks.find(t => t.id === taskId);
+      const task = tasks.find(t => t.id === taskId);
       if (task?.completed) {
         // Double tap on completed → uncomplete
         useTaskStore.getState().uncompleteTask(taskId);
@@ -298,23 +326,27 @@ export function DayListView() {
     }
     if (!touchStartRef.current) return;
     if (Math.abs(swipeOffset) > 60) {
-      setSelectedDate(d => addDaysToDate(d, swipeOffset > 0 ? -1 : 1));
+      shiftDay(swipeOffset > 0 ? -1 : 1);
     }
     setSwipeOffset(0);
     setSwiping(false);
     touchStartRef.current = null;
-  }, [swipeOffset]);
+  }, [swipeOffset, shiftDay]);
 
   return (
     <div
-      className="paper-daylist max-w-3xl mx-auto px-3 sm:px-4 pt-[env(safe-area-inset-top)] md:pt-0"
+      className="paper-schedule paper-daylist"
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={() => { touchStartRef.current = null; setSwipeOffset(0); setSwiping(false); }}
     >
-      {/* Sticky header: title + controls pinned together */}
-      <div className="paper-list-head sticky top-[env(safe-area-inset-top)] sm:top-12 z-30 bg-background">
+      {!isMobile && <ScheduleRail start={selectedDate} listView
+        previous={() => shiftDay(-1)}
+        next={() => shiftDay(1)}
+        today={() => setCurrentDate(today)} />}
+      <div ref={list} className="day-agenda" data-day-agenda>
+      <div className="paper-list-head sticky top-[env(safe-area-inset-top)] z-30 bg-background">
         <div className="py-3 flex items-center justify-between gap-2">
           <h2 className="paper-list-range truncate">
             {new Date(selectedDate + 'T12:00:00').toLocaleDateString('en-US', {
@@ -325,19 +357,19 @@ export function DayListView() {
           </h2>
           <div className="paper-list-nav flex items-center shrink-0">
             <button
-              onClick={() => setSelectedDate(d => addDaysToDate(d, -1))}
+              onClick={() => shiftDay(-1)}
               aria-label="Previous day"
             >
               <ChevronLeft size={14} strokeWidth={1.5} />
             </button>
             <button
-              onClick={() => setSelectedDate(today)}
+              onClick={() => setCurrentDate(today)}
               aria-current={isToday ? 'date' : undefined}
             >
               Today
             </button>
             <button
-              onClick={() => setSelectedDate(d => addDaysToDate(d, 1))}
+              onClick={() => shiftDay(1)}
               aria-label="Next day"
             >
               <ChevronRight size={14} strokeWidth={1.5} />
@@ -346,9 +378,12 @@ export function DayListView() {
         </div>
       </div>
 
+      {draggingFromRail && <div className="day-agenda-place" role="status">
+        <span>Drop to choose a time</span>
+      </div>}
       {/* Task list */}
       <div
-        ref={dateMotion} className="py-2"
+        ref={dateMotion} className="day-agenda-rows"
         style={{
           transform: swiping ? `translateX(${swipeOffset * 0.3}px)` : 'none',
         }}
@@ -358,7 +393,7 @@ export function DayListView() {
             <p className="paper-list-empty">Nothing scheduled</p>
           </div>
         ) : (
-          <div className="relative flex flex-col">
+          <div className="day-agenda-items relative flex flex-col">
             <ScheduleRows key={selectedDate} stagger>
             {(() => {
               // Compute insertion index for the standalone NOW marker (only on today).
@@ -420,6 +455,8 @@ export function DayListView() {
                     )}
                     <GroupListRow
                       group={task}
+                      agendaTime={task.time ? compactTime(formatTime12h(task.time)) : 'Anytime'}
+                      agendaDuration={task.duration ? listDuration(task.duration) : ''}
                       onGroupTap={(id) => setEditingTask(id)}
                       renderChild={(child) => renderTaskRow(child, true)}
                     />
@@ -480,19 +517,20 @@ export function DayListView() {
         )}
       </div>
 
-      {/* FAB — positioned above bottom nav on mobile */}
-      <button
+      </div>
+
+      {isMobile && <button
         onClick={handleAddTask}
         aria-label="Add a task to this day"
-        className="paper-day-add fixed bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] sm:bottom-6 right-6 z-40 w-12 h-12 rounded-full flex items-center justify-center active:scale-95 transition-transform"
+        className="paper-day-add fixed bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] right-6 z-40 w-12 h-12 rounded-full flex items-center justify-center active:scale-95 transition-transform"
       >
         <Plus size={20} strokeWidth={1.5} />
-      </button>
+      </button>}
     </div>
   );
 
   function renderTaskRow(task: Task, isChild: boolean) {
-    const endTime = task.time && task.duration ? getEndTime(task.time, task.duration) : null;
+    const repeat = repeatSummary(task);
     const startMinutes = task.time ? timeStrToMinutes(task.time) : null;
     const endMinutes = task.time && task.duration ? startMinutes! + task.duration : null;
     const isCurrentTask = isToday && !!task.time && !!task.duration && nowMinutes >= startMinutes! && nowMinutes < endMinutes!;
@@ -528,25 +566,27 @@ export function DayListView() {
             {task.time ? compactTime(formatTime12h(task.time)) : 'Anytime'}
           </button>
 
-          {/* Title — tappable to edit */}
-          <button
-            onClick={() => handleTaskTap(task.id)}
-            className="paper-day-content"
-          >
-            <span className="paper-list-title">
-              {task.title}
-              {task.completed && <span className="paper-list-check" aria-label="Completed" />}
-            </span>
+          <div className="paper-day-content">
+            <div className="day-agenda-line">
+              <div className="day-agenda-name">
+                <button onClick={() => handleTaskTap(task.id)} className="paper-list-title">
+                  {task.title}
+                  {task.completed && <span className="paper-list-check" aria-label="Completed" />}
+                </button>
+                {!task.completed && study?.indicator(task)}
+              </div>
+              {repeat && <span className="day-agenda-repeat">{repeat}</span>}
+            </div>
             {task.description && !isChild && (
-              <span className="paper-day-note">{task.description}</span>
+              <button onClick={() => handleTaskTap(task.id)} className="paper-day-note">{task.description}</button>
             )}
-            {task.subtasks && task.subtasks.length > 0 && (
-              <span className="paper-day-note">
-                {task.subtasks.filter((s: any) => s.completed).length} of {task.subtasks.length} subtasks
-              </span>
+            {!!task.subtasks?.length && (
+              <button onClick={() => handleTaskTap(task.id)} className="paper-day-note">
+                {task.subtasks.filter(s => s.completed).length} of {task.subtasks.length} subtasks
+              </button>
             )}
-          </button>
-          <span className="paper-list-duration">{task.duration ? formatMinutes(task.duration) : ''}</span>
+          </div>
+          <span className="paper-list-duration">{task.duration ? listDuration(task.duration) : ''}</span>
       </div>
     );
   }
@@ -554,9 +594,9 @@ export function DayListView() {
 
 // ─── Helpers ───────────────────────────────────────────
 
-/** "10:00 AM" → "10 am", "3:30 PM" → "3:30 pm". */
+/** "10:00 AM" → "10 AM", "3:30 PM" → "3:30 PM". */
 function compactTime(label: string): string {
-  return label.replace(':00', '').toLowerCase();
+  return label.replace(':00', '');
 }
 
 function timeStrToMinutes(time: string): number {
@@ -586,7 +626,7 @@ function InsertGapButton({ gapMinutes, onInsert, showLabel = true }: { gapMinute
       <button
         onClick={onInsert}
         aria-label={`Insert task in ${formatDuration(gapMinutes)} gap`}
-        className="group absolute left-0 -top-2 z-10 flex items-center gap-1.5 pl-2 pr-2 h-4 text-left"
+        className="day-insert group absolute left-0 -top-2 z-10 flex items-center gap-1.5 pl-2 pr-2 h-4 text-left"
       >
         <div className="w-3.5 h-3.5 rounded-full bg-background border border-border/50 group-hover:border-primary/60 group-hover:bg-primary/10 flex items-center justify-center transition-colors">
           <Plus size={8} strokeWidth={2} className="text-muted-foreground/50 group-hover:text-primary transition-colors" />

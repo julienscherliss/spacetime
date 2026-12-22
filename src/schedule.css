@@ -822,31 +822,91 @@ button.paper-meta[data-active=true] { text-decoration: underline; text-decoratio
 @media (max-width: 767px) {
   .paper-list-row { grid-template-columns: 4.2em minmax(0, 1fr) auto; column-gap: 10px; }
 }
-/* Day list rows share the Week list's columns, with a note line, an orange
-   playhead for the current task and quiet gap insertion. */
-.paper-daylist { font-family: var(--paper-font); }
-.paper-day-row {
-  display: grid; grid-template-columns: 4.6em minmax(0, 1fr) auto; align-items: baseline; column-gap: 14px;
-  padding: 12px 6px 12px 10px; border-bottom: 1px solid var(--paper-line); user-select: none;
+/* Day list uses the same date and Space rail as Split day. */
+.paper-daylist {
+  --agenda-title:clamp(18px,1.5vw,24px);
+  --agenda-meta:clamp(14px,1.15vw,18px);
+  --agenda-height:clamp(56px,4.84vw,78px);
+  --agenda-time:max(5.2em,15%);
+  font-family:var(--paper-font);
 }
-.paper-day-row[data-child] { padding-block: 8px; padding-left: 26px; }
-.paper-day-row:hover { background: color-mix(in srgb, var(--paper-ink) 3%, transparent); }
-.paper-day-content { min-width: 0; text-align: left; background: none; border: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.paper-day-content:hover .paper-list-title { color: var(--paper-dim); }
-.paper-day-note { font-size: 14px; line-height: 1.45; color: var(--paper-dim); letter-spacing: -.01em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
-.paper-day-row[data-current] .paper-list-time { color: var(--paper-now); }
-.paper-day-row[data-completed=true] .paper-list-title { color: var(--paper-dim); opacity: .68; }
-.paper-day-row[data-completed=true] :is(.paper-list-time, .paper-list-duration, .paper-day-note) { opacity: .62; }
-.paper-day-free .paper-list-title { color: var(--paper-dim); }
-.paper-day-playhead { position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: color-mix(in srgb, var(--paper-now) 18%, transparent); overflow: hidden; }
-.paper-day-playhead > div { position: absolute; inset: 0 0 auto 0; background: var(--paper-now); }
-.paper-daylist [aria-label^="Insert task"] > div { border-color: var(--paper-line) !important; background: hsl(var(--background)) !important; }
-.paper-daylist [aria-label^="Insert task"]:hover > div { border-color: var(--paper-dim) !important; }
-.paper-daylist [aria-label^="Insert task"] svg { color: var(--paper-dim) !important; }
-.paper-daylist [aria-label^="Insert task"] span { font: 12px 'JetBrains Mono', monospace !important; letter-spacing: 0 !important; }
-.paper-daylist [aria-label^="Insert task"]:hover span { color: var(--paper-dim) !important; }
-@media (max-width: 767px) {
-  .paper-day-row { grid-template-columns: 4.2em minmax(0, 1fr) auto; column-gap: 10px; }
+.comfort .paper-daylist { --agenda-title:22px; --agenda-meta:17px; --agenda-height:74px; }
+.day-agenda { min-width:0; min-height:0; position:relative; }
+.day-agenda-place { position:sticky; top:0; height:0; z-index:2; text-align:center; pointer-events:none; }
+.day-agenda-place span { display:inline-block; padding:6px 12px; background:var(--paper-fill); border:1px solid var(--paper-line); border-radius:6px; font-size:14px; }
+.day-agenda .paper-day-content { position:relative; }
+.day-agenda-name button.paper-list-title::after { content:''; position:absolute; inset:-9px 0; }
+.day-agenda-name .study-icons, .paper-day-content button.paper-day-note { position:relative; }
+.day-agenda-group { display:flex; align-items:center; min-width:0; gap:6px; }
+.day-agenda-group > button:first-child { flex:none; padding:6px; margin-left:-6px; }
+.day-agenda-group small { font-size:var(--agenda-meta); color:var(--paper-dim); margin-left:8px; white-space:nowrap; }
+.day-agenda-group .paper-list-title { min-width:0; }
+.paper-daylist [data-child] .day-agenda-name { padding-left:14px; }
+
+.day-agenda-items { border-top:1px solid var(--paper-line); }
+.paper-day-row {
+  display:grid; grid-template-columns:var(--agenda-time) minmax(0,1fr) auto;
+  align-items:center; gap:1.7%; min-height:var(--agenda-height);
+  padding:10px 2% 10px .5%; border-bottom:1px solid var(--paper-line); user-select:none;
+}
+.paper-day-row[data-child] { min-height:46px; }
+.paper-day-row:hover { background:color-mix(in srgb,var(--paper-ink) 2.5%,transparent); }
+.paper-daylist .paper-list-title { font-size:var(--agenda-title); letter-spacing:-.026em; }
+.paper-daylist :is(.paper-list-time,.paper-list-duration), .day-agenda-repeat {
+  font:400 var(--agenda-meta)/1.35 var(--paper-font);
+  letter-spacing:-.018em; color:var(--paper-dim); font-variant-numeric:tabular-nums;
+}
+.paper-daylist button.paper-list-time { min-height:32px; }
+.paper-daylist button.paper-list-time:hover { color:var(--paper-ink); }
+.paper-day-content { min-width:0; display:flex; flex-direction:column; gap:2px; }
+.day-agenda-line { display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 4%; }
+.day-agenda-name { display:flex; align-items:center; gap:6px; min-inline-size:min(100%,28%); max-width:100%; font-size:var(--agenda-title); }
+.day-agenda-repeat { overflow-wrap:anywhere; }
+.paper-day-note { font-size:14px; line-height:1.45; color:var(--paper-dim); text-align:left; letter-spacing:-.01em; overflow:hidden; display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; }
+.paper-day-row[data-current] .paper-list-time { color:var(--paper-now); }
+.paper-day-row[data-completed=true] .paper-list-title { color:var(--paper-dim); opacity:.68; }
+.paper-day-row[data-completed=true] :is(.paper-list-time,.paper-list-duration,.paper-day-note,.day-agenda-repeat) { opacity:.62; }
+.paper-day-free .paper-list-title { color:var(--paper-dim); }
+.paper-day-playhead { position:absolute; left:0; top:0; bottom:0; width:2px; background:color-mix(in srgb,var(--paper-now) 18%,transparent); overflow:hidden; }
+.paper-day-playhead > div { position:absolute; inset:0 0 auto 0; background:var(--paper-now); }
+.paper-daylist .day-insert { height:24px; top:-12px; padding-left:3px; }
+.paper-daylist .day-insert > div { border-color:var(--paper-line) !important; background:hsl(var(--background)) !important; }
+.paper-daylist .day-insert svg { color:var(--paper-dim); }
+.paper-daylist .day-insert span { background:hsl(var(--background)); font:13px var(--paper-font); letter-spacing:0; }
+.paper-daylist .day-insert:is(:hover,:focus-visible) span { color:var(--paper-dim); }
+@media(hover:hover) and (pointer:fine) {
+  .day-insert:not(:hover,:focus-visible) { opacity:0; }
+  .paper-daylist .rail-Space .rail-item:not([data-due],[aria-expanded],:hover,:focus-visible) span+span { opacity:0; }
+}
+@media(min-width:768px) {
+  .paper-daylist .paper-list-head { display:none; }
+  .app-workspace[data-library-sidebar-open=true] .paper-daylist .paper-list-head { display:block; top:0; }
+  .day-agenda { overflow-y:auto; scrollbar-width:thin; padding:clamp(16px,2.15vw,36px) 0 48px; }
+  .day-agenda-items > :last-child .paper-day-row:not(:has(~ .paper-day-row)) { border-bottom-color:transparent; }
+}
+@media(min-width:960px) {
+  .paper-schedule.paper-daylist { grid-template-columns:calc(var(--paper-rail) + 2.9rem) minmax(0,1fr); padding-right:7.2vw; }
+  .paper-daylist .schedule-rail { width:var(--paper-rail); }
+  .paper-daylist .rail-open { font-size:clamp(19px,1.5vw,24px); }
+}
+@media(max-width:959px) {
+  .day-agenda-line { flex-direction:column; align-items:stretch; }
+  .day-agenda-name { min-inline-size:0; }
+}
+@media(max-width:767px) {
+  .paper-daylist {
+    --agenda-title:17px; --agenda-meta:13px; --agenda-time:5.25em; --agenda-height:50px;
+    padding:env(safe-area-inset-top) 5vw calc(5rem + env(safe-area-inset-bottom));
+  }
+  .comfort .paper-daylist { --agenda-meta:15px; --agenda-title:19px; --agenda-height:58px; }
+  .paper-daylist .paper-list-range { font-size:clamp(17px,4.7vw,21px); }
+  .paper-daylist .paper-list-nav button { min-width:29px; padding:0 4px; font-size:14px; }
+  .paper-daylist .paper-list-nav { margin-right:-7px; }
+  .paper-day-row { padding:10px 0; gap:9px; align-items:baseline; font-size:var(--agenda-meta); }
+  .paper-day-row[data-current] { padding-left:7px; }
+  .paper-daylist button.paper-list-time { min-height:0; }
+  .paper-daylist .day-insert { padding-left:0; }
+  .paper-daylist .day-insert:not(:hover,:focus-visible) span { visibility:hidden; }
 }
 .paper-day-add { background: var(--paper-ink); color: var(--paper-fill); box-shadow: 0 6px 20px -10px rgb(25 25 23 / .4); }
 
@@ -2400,8 +2460,8 @@ button.paper-pricing-status:not(:disabled):hover { text-decoration-color: curren
   html:not(.comfort) .paper-list-range { font-size: clamp(18px, 1.5vw, 23px); }
   html:not(.comfort) .paper-list-nav button { min-height: 32px; min-width: 29px; font-size: 13px; }
   html:not(.comfort) .paper-list-row { min-height: 34px; }
-  html:not(.comfort) .paper-list-title { font-size: 16px; }
-  html:not(.comfort) :is(.paper-list-time, .paper-list-duration, .paper-day-note) { font-size: 12px; }
+  html:not(.comfort) .paper-list-title { font-size: var(--agenda-title, 16px); }
+  html:not(.comfort) :is(.paper-list-time, .paper-list-duration, .paper-day-note) { font-size: var(--agenda-meta, 12px); }
   html:not(.comfort) .paper-library .paper-list-day { font-size: 18px; }
   html:not(.comfort) .paper-archive-title { font-size: 14px !important; }
   html:not(.comfort) .paper-library .paper-settings-heading, html:not(.comfort) .paper-settings-heading { font-size: 14px; }

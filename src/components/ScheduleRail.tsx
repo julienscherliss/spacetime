@@ -23,12 +23,13 @@ interface Props {
   today: () => void;
   shift?: () => void;
   shifted?: boolean;
+  listView?: boolean;
 }
 
 const pad = (d: Date) => String(d.getDate()).padStart(2, '0');
 const month = (d: Date, short = false) => d.toLocaleDateString('en-US', { month:short ? 'short' : 'long' });
 
-export function ScheduleRail({start, end, previous, next, today, shift, shifted}: Props) {
+export function ScheduleRail({start, end, previous, next, today, shift, shifted, listView}: Props) {
   const [editing, setEditing] = useState<LibraryTask | null>(null);
   const [open, setOpen] = useState(false);
   const {getFilteredItems, dueHorizon, panelOpen, setPanelOpen, setSidebarMode, filters} = useLibraryStore();
@@ -62,10 +63,14 @@ export function ScheduleRail({start, end, previous, next, today, shift, shifted}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild><button aria-label="Schedule options"><Ellipsis size={17}/></button></PopoverTrigger>
         <PopoverContent align="start" className="rail-options">
-          <button onClick={list}>List view</button>
-          <button onClick={() => event('fit-to-tasks')}>Fit tasks</button>
-          <button onClick={() => event('frame-all')}>Show all hours</button>
-          <button onClick={() => event('focus-current')}>Zoom to now</button>
+          {listView ? (
+            <button onClick={() => useTaskStore.getState().setDaySubMode('timeline')}>Split day</button>
+          ) : <>
+            <button onClick={list}>List view</button>
+            <button onClick={() => event('fit-to-tasks')}>Fit tasks</button>
+            <button onClick={() => event('frame-all')}>Show all hours</button>
+            <button onClick={() => event('focus-current')}>Zoom to now</button>
+          </>}
           {shift && <button onClick={() => {shift(); setOpen(false);}}>Shift {shifted ? 'back' : 'forward'} 3 days</button>}
           <button onClick={() => event('toggle-archive')}>Archive</button>
         </PopoverContent>

@@ -48,6 +48,7 @@ export function AppNav() {
   };
   const hasTimelineLayout = (viewMode === 'week' && weekSubMode === 'timeline') ||
     (viewMode === 'day' && daySubMode === 'timeline');
+  const hasDesktopRail = hasTimelineLayout || (viewMode === 'day' && daySubMode === 'list');
   const showBillingPref = useTimezoneStore(s => s.showBilling);
   const billingSettings = useBillingStore(s => s.settings);
   const billingLoaded = useBillingStore(s => s.loaded);
@@ -326,10 +327,10 @@ export function AppNav() {
             </button>
           )}
 
-        {viewMode !== 'focus' && !hasTimelineLayout && waitingCount > 0 && (
+        {viewMode !== 'focus' && !hasDesktopRail && waitingCount > 0 && (
           <button type="button" onClick={openLimbo} aria-label={`Open Limbo, ${waitingCount} overdue`}>Limbo</button>
         )}
-        {viewMode !== 'focus' && (!hasTimelineLayout || libPanelOpen) && <button data-library-nav-btn data-tutorial="library-button"
+        {viewMode !== 'focus' && (!hasDesktopRail || libPanelOpen) && <button data-library-nav-btn data-tutorial="library-button"
           aria-expanded={libPanelOpen} title={`Space · ${libCount} tasks · ${libUrgentCount} due soon`}
           onClick={toggleLibraryFullScreen}>Space</button>}
         <button aria-label="Add task" title="Add task" onClick={() => useQuickAddStore.getState().openBar()}>

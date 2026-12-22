@@ -171,3 +171,56 @@ describe('Library and Limbo shared drag source', () => {
     fireEvent.pointerDown(source, pointer); wait(TOUCH_CARRY_HOLD_MS + 1); fireEvent.pointerUp(window, pointer); expect(hold).toHaveBeenCalledTimes(1); expect(tap).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Day list layout', () => {
+  it('keeps the list and shared schedule date in sync through day changes', () => {
+    render(<DayListView />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Next day' })[0]);
+    expect(useTaskStore.getState().currentDate).toBe('2026-10-11');
+    expect(screen.getByText('Nothing scheduled')).toBeVisible();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Previous day' })[0]);
+    expect(useTaskStore.getState().currentDate).toBe(task.date);
+    expect(screen.getByText(task.title)).toBeInTheDocument();
+  });
+
+  it('shows the actual repeat rule alongside the title and preserves the timeline shortcut', () => {
+    useTaskStore.setState({ tasks: [{ ...task, type: 'recurring', recurrence: { type: 'weekly', days: [6] }, duration: 60 }] });
+    render(<DayListView />);
+    const row = screen.getByText(task.title).closest('.paper-day-row');
+    expect(row).toHaveTextContent('Every Saturday');
+    expect(row).toHaveTextContent('60m');
+    fireEvent.click(screen.getByRole('button', { name: '9 AM' }));
+    expect(useTaskStore.getState()).toMatchObject({ daySubMode: 'timeline', showListReturn: true });
+  });
+
+  it('can insert between scheduled rows without changing the existing tasks', () => {
+    const later = { ...task, id: 'later', time: '10:15', title: 'Later' };
+    const addTask = vi.fn(() => 'inserted');
+    useTaskStore.setState({ tasks: [task, later], addTask });
+    render(<DayListView />);
+    fireEvent.click(screen.getByRole('button', { name: 'Insert task in 45m gap' }));
+    expect(addTask).toHaveBeenCalledWith(expect.objectContaining({ date: task.date, time: '09:30', duration: 45 }));
+    expect(useTaskStore.getState().daySubMode).toBe('timeline');
+    wait(60);
+    expect(useTaskStore.getState().editingTaskId).toBe('inserted');
+  });
+
+  it('carries a dropped Space item into the grid without scheduling at an assumed time', () => {
+    const item = { id: 'sample-clay', title: 'Order clay', defaultDuration: 15, note: '', category: '', isUrgent: false,
+      isImportant: false, dueDate: null, subtasks: [], createdAt: task.createdAt };
+    const {container} = render(<><DayListView /><LibraryItem item={item} compact isMobile={false} showDetails={false} onEdit={vi.fn()} /></>);
+    const originalHit = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+    Object.defineProperty(document, 'elementFromPoint', { configurable:true, value: () => container.querySelector('[data-day-agenda]') });
+    try {
+      fireEvent.pointerDown(screen.getByText('Order clay'), { ...pointer, pointerType:'mouse' });
+      fireEvent.pointerMove(window, { ...moved, pointerType:'mouse' });
+      expect(screen.getByText('Drop to choose a time')).toBeVisible();
+      fireEvent.pointerUp(window, { ...moved, pointerType:'mouse' });
+      expect(useCarryStore.getState().carried?.libraryItemId).toBe(item.id);
+      expect(useTaskStore.getState()).toMatchObject({ daySubMode: 'timeline', showListReturn: true, tasks: [task] });
+    } finally {
+      if (originalHit) Object.defineProperty(document,'elementFromPoint',originalHit);
+      else Reflect.deleteProperty(document, 'elementFromPoint');
+    }
+  });
+});
