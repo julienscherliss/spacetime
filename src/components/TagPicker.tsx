@@ -1,10 +1,11 @@
+import { tagHierarchy } from '@/lib/tagHierarchy';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Check, ChevronRight, MoreHorizontal } from 'lucide-react';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useBillingStore } from '@/store/billingStore';
-import { canMoveToPersonal } from '@/lib/billing/workTree';
+import { TagManagerPanel } from './TagManagerPanel';
 import {
-  newLabelFor, openBillingForTag, useMoveToPersonal, useMoveToWork, useRecentTags, useTagTree, type TagLevel,
+  newLabelFor, useRecentTags, useTagTree, type TagLevel,
 } from './tagTree';
 import { NewProjectForm } from './NewProjectForm';
 
@@ -33,8 +34,7 @@ type Level = null | { kind: 'all' } | Exclude<TagLevel, null>;
 type Mode =
   | null
   | { kind: 'name'; purpose: 'tag' | 'client'; at: TagLevel }
-  | { kind: 'project'; name: string; client?: { id: string; name: string } }
-  | { kind: 'rename'; value: string };
+  | { kind: 'project'; name: string; client?: { id: string; name: string } };
 
 type Row =
   | { kind: 'tag'; key: string; value: string; label: string; context?: string; drill?: boolean; selected?: boolean }
@@ -61,13 +61,9 @@ export function TagPicker({ value, onChange, onClose, allowCreate = true, varian
   const tree = useTagTree();
   const allRecent = useRecentTags(5);
   const longPress = useRef<number | null>(null);
+  useEffect(() => () => { if (longPress.current) clearTimeout(longPress.current); }, []);
   const settings = useBillingStore(s => s.settings);
   const categories = useLibraryStore(s => s.categories);
-  const renameCategory = useLibraryStore(s => s.renameCategory);
-  const archiveCategory = useLibraryStore(s => s.archiveCategory);
-  const moveToWork = useMoveToWork();
-  const moveToPersonal = useMoveToPersonal();
-
   const [path, setPath] = useState<Exclude<Level, null>[]>([]);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState<Mode>(null);
@@ -86,8 +82,8 @@ export function TagPicker({ value, onChange, onClose, allowCreate = true, varian
   const refocus = () => requestAnimationFrame(() => searchRef.current?.focus());
 
   const escape = () => {
-    if (menuFor) setMenuFor(null);
-    else if (mode) { setMode(null); refocus(); }
+    if (menuFor) return;
+    if (mode) { setMode(null); refocus(); }
     else if (query) setQuery('');
     else if (path.length) back();
     else onClose();
@@ -95,7 +91,7 @@ export function TagPicker({ value, onChange, onClose, allowCreate = true, varian
   registerEscape?.(escape);
 
   const tagRow = (v: string, extra: Partial<Extract<Row, { kind: 'tag' }>> = {}): Row => ({
-    kind: 'tag', key: v, value: v, label: tree.label(v).split('/').pop()!.trim(), context: tree.contextOf(v) || undefined,
+    kind: 'tag', key: 'tag:' + v, value: v, label: tree.label(v).split('/').pop()!.trim(), context: tree.contextOf(v) || undefined,
     selected: v === value, ...extra,
   });
 
@@ -140,7 +136,9 @@ export function TagPicker({ value, onChange, onClose, allowCreate = true, varian
       if (level.kind === 'work') out.push({ kind: 'action', key: 'new-project', label: '＋ New project', run: () => setMode({ kind: 'project', name: '' }) });
       if (level.kind === 'client') {
         out.push({ kind: 'action', key: 'new-project', label: '＋ New project', run: () => setMode({ kind: 'project', name: '', client: { id: level.id, name: tree.levelName(level) } }) });
-      } else out.push({ kind: 'action', key: 'new', label: `＋ ${newLabelFor(at)}`, run: () => startName('tag', at) });
+      } else if (at?.kind !== 'tag' || tagHierarchy(categories).depth(at.value) < 4) {
+        out.push({ kind: 'action', key: 'new', label: `＋ ${newLabelFor(at)}`, run: () => startName('tag', at) });
+      }
     }
     return out;
     // tree, recent and categories change together with the stores.
@@ -179,30 +177,6 @@ export function TagPicker({ value, onChange, onClose, allowCreate = true, varian
       return;
     }
     await make(at, name);
-  };
-
-  const commitRename = (v: string) => {
-    const name = draft.trim();
-    setMode(null); setDraft('');
-    if (name && name !== tree.label(v).split('/').pop()!.trim()) {
-      renameCategory(v, name);
-      setNote({ text: `Renamed to ${name}.` });
-    }
-    refocus();
-  };
-
-  const tagMenu = (v: string): { label: string; run: () => void }[] => {
-    const top = !v.includes('/');
-    const inWork = tree.tree.tags.has(v);
-    const items = [
-      { label: 'Rename', run: () => { setDraft(tree.label(v).split('/').pop()!.trim()); setMode({ kind: 'rename', value: v }); setMenuFor(null); } },
-      { label: 'Add subtag', run: () => { open({ kind: 'tag', value: v }); startName('tag', { kind: 'tag', value: v }); } },
-    ];
-    if (top && !inWork) items.push({ label: 'Move to Work', run: () => { void moveToWork(v).then(r => setNote('error' in r ? { text: r.error, error: true } : { text: `${tree.label(v)} is now in Work.` })); setMenuFor(null); } });
-    if (top && inWork && canMoveToPersonal(v, settings)) items.push({ label: 'Move to Personal', run: () => { void moveToPersonal(v).then(r => setNote('error' in r ? { text: r.error, error: true } : { text: `${tree.label(v)} is now a personal tag.` })); setMenuFor(null); } });
-    if (inWork && canOpenBilling) items.push({ label: 'Billing settings', run: () => { onClose(); openBillingForTag(v); } });
-    items.push({ label: 'Archive', run: () => { archiveCategory(v); setMenuFor(null); setNote({ text: `${tree.label(v)} archived. Restore it from Archive.` }); } });
-    return items;
   };
 
   if (mode?.kind === 'project') {
@@ -253,13 +227,6 @@ export function TagPicker({ value, onChange, onClose, allowCreate = true, varian
               </button>
             </li>
           );
-          if (mode?.kind === 'rename' && mode.value === r.value) return (
-            <li key={r.key} className="paper-tagpicker-edit">
-              <input autoFocus autoComplete="off" data-1p-ignore aria-label={`Rename ${r.label}`} value={draft}
-                onChange={e => setDraft(e.target.value)} onBlur={() => commitRename(r.value)}
-                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commitRename(r.value); } }} />
-            </li>
-          );
           return (
             <li key={r.key} className="paper-tagpicker-item" data-menu={menuFor === r.value || undefined}>
               <div className="paper-tagpicker-line">
@@ -269,9 +236,11 @@ export function TagPicker({ value, onChange, onClose, allowCreate = true, varian
                   // Management stays out of sight: hover shows •••, a right click or long press opens it.
                   onContextMenu={allowCreate ? e => { e.preventDefault(); setMenuFor(r.value); } : undefined}
                   onPointerDown={allowCreate ? e => {
+                    longPress.current = null;
                     if (e.pointerType !== 'touch') return;
                     longPress.current = window.setTimeout(() => { longPress.current = -1; setMenuFor(r.value); }, 500);
                   } : undefined}
+                  onPointerCancel={() => { if (longPress.current) clearTimeout(longPress.current); longPress.current = null; }}
                   onPointerUp={() => { if (longPress.current && longPress.current > 0) { clearTimeout(longPress.current); longPress.current = null; } }}
                   onPointerMove={() => { if (longPress.current && longPress.current > 0) { clearTimeout(longPress.current); longPress.current = null; } }}>
                   <span className="paper-tagpicker-text">
@@ -286,17 +255,12 @@ export function TagPicker({ value, onChange, onClose, allowCreate = true, varian
                   </button>
                 )}
                 {allowCreate && (
-                  <button type="button" className="paper-tagpicker-icon is-more" aria-label={`More for ${r.label}`} aria-expanded={menuFor === r.value}
+                  <button type="button" className="paper-tagpicker-icon is-more" aria-label={`Edit ${r.label}`} aria-haspopup="dialog" aria-expanded={menuFor === r.value}
                     onClick={() => setMenuFor(menuFor === r.value ? null : r.value)}>
                     <MoreHorizontal strokeWidth={1.5} />
                   </button>
                 )}
               </div>
-              {menuFor === r.value && (
-                <div className="paper-tagpicker-menu" role="menu" aria-label={`${r.label} options`}>
-                  {tagMenu(r.value).map(m => <button key={m.label} type="button" role="menuitem" onClick={m.run}>{m.label}</button>)}
-                </div>
-              )}
             </li>
           );
         })}
@@ -311,6 +275,8 @@ export function TagPicker({ value, onChange, onClose, allowCreate = true, varian
             onBlur={() => void commitName()} />
         </div>
       )}
+      <TagManagerPanel open={!!menuFor} initialTag={menuFor ?? undefined} allowBilling={canOpenBilling}
+        onClose={() => { setMenuFor(null); refocus(); }} />
       {note && <Note error={note.error}>{note.text}</Note>}
       {removeRow && removeRow.kind === 'action' && (
         <div className="paper-tagpicker-foot">

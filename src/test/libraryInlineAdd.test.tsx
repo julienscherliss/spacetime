@@ -13,9 +13,10 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: { auth: {
   onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
 } } }));
 vi.mock('framer-motion', () => ({
+  useReducedMotion: () => false,
   AnimatePresence: ({ children }: any) => children,
   motion: {
-    div: React.forwardRef<HTMLDivElement, any>(({ initial, animate, exit, transition, ...props }, ref) => <div ref={ref} {...props} />),
+    div: React.forwardRef<HTMLDivElement, any>(({ initial, animate, exit, transition, layout, ...props }, ref) => <div ref={ref} {...props} />),
     span: ({ initial, animate, exit, transition, ...props }: any) => <span {...props} />,
   },
 }));
@@ -71,18 +72,15 @@ it('discards an unsubmitted Quick Add draft on close and starts clean on reopeni
   expect(useLibraryStore.getState().items).toHaveLength(0);
 });
 
-it('retains the compact Enter-to-date-prompt flow', async () => {
+it('saves compact Quick Add immediately without waiting for a due date', async () => {
   render(<QuickAddBar />);
   const title = screen.getByRole('textbox', { name: 'Add to Space' });
   fireEvent.change(title, { target: { value: 'Quick capture' } });
   await act(async () => { fireEvent.keyDown(title, { key: 'Enter' }); });
-  expect(useLibraryStore.getState().items).toHaveLength(0);
-  expect(useLibraryDuePrompt.getState().pending).toMatchObject({ title: 'Quick capture', duration: 30, subtasks: [] });
-  expect(useQuickAddStore.getState().open).toBe(true);
-  act(() => useLibraryDuePrompt.getState().clear());
+  expect(useLibraryDuePrompt.getState().pending).toBeNull();
   expect(useQuickAddStore.getState().open).toBe(false);
+  expect(useLibraryStore.getState().items).toMatchObject([{ title: 'Quick capture', dueDate: null }]);
 });
-
 
 const tags = [
   { value: 'work', label: 'Work' },
@@ -90,7 +88,7 @@ const tags = [
   { value: 'personal/errands', label: 'Personal / Errands' },
 ];
 
-it.each(['quick', 'sidebar', 'fullscreen'] as const)('keeps the selected tag when Enter submits a compact %s draft through the due-date prompt', async (surface) => {
+it.each(['quick', 'sidebar', 'fullscreen'] as const)('keeps the selected tag when Enter submits a compact %s draft without a due date', async (surface) => {
   useLibraryStore.setState({ categories: tags });
   if (surface === 'fullscreen') useTaskStore.setState({ viewMode: 'focus' });
   render(<>{surface === 'quick' ? <QuickAddBar /> : <LibraryPanel />}<LibraryDueDatePrompt /></>);
@@ -100,10 +98,9 @@ it.each(['quick', 'sidebar', 'fullscreen'] as const)('keeps the selected tag whe
     fireEvent.keyDown(title, { key: 'Enter' });
     await new Promise(resolve => setTimeout(resolve, 10));
   });
-  expect(useLibraryDuePrompt.getState().pending).toMatchObject({
-    title: 'Buy groceries', category: 'personal',
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'None' }));
+  expect(useLibraryDuePrompt.getState().pending).toBeNull();
+  fireEvent.keyDown(window, { key: 'Escape' });
+  fireEvent.click(document.body);
   expect(useLibraryStore.getState().items).toHaveLength(1);
   expect(useLibraryStore.getState().items[0]).toMatchObject({ title: 'Buy groceries', category: 'personal' });
 });
@@ -199,7 +196,7 @@ it.each(['quick', 'sidebar'])('preserves the full task when shortening a %s titl
   const text = 'send an email to dave about new video project';
   fireEvent.change(title, { target: { value: text + ' #personal' } });
   await act(async () => { fireEvent.keyDown(title, { key: 'Enter' }); });
-  fireEvent.click(screen.getByRole('button', { name: 'None' }));
+  expect(useLibraryDuePrompt.getState().pending).toBeNull();
   expect(useLibraryStore.getState().items[0]).toMatchObject({ title: 'Email Dave', note: text, category: 'personal' });
 });
 

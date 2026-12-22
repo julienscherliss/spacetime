@@ -1,5 +1,10 @@
+import { DeviceSignOutContext } from '@/hooks/deviceSignOut';
 import { useTitlePreference } from '@/lib/taskTitle';
-import { useState, useMemo, useEffect, useRef } from 'react';
+import type { User } from '@supabase/supabase-js';
+import { AppEntryAccountContext } from '@/hooks/useAppEntryNavigation';
+import { SignInMethods } from './SignInMethods';
+import { linkingEnabled, methodsChanged } from '@/utils/accountLinking';
+import { useState, useMemo, useEffect, useRef, useContext } from 'react';
 import { useTimezoneStore, getTzAbbr, TIMEZONES } from '@/store/timezoneStore';
 import type { MobilityMode } from '@/store/timezoneStore';
 import type { CheckInThreshold } from '@/lib/checkIns/types';
@@ -13,20 +18,10 @@ import { AdminPanel } from './AdminPanel';
 import { DeleteAccountModal } from './DeleteAccountModal';
 import { DebugPanel } from './DebugPanel';
 import { isNativePlatform, isIOSNative } from '@/utils/nativePlatform';
-import { useSubscription } from '@/hooks/useSubscription';
-import type { NotificationLevel } from '@/utils/notificationService';
-import {
-  getPermissionStatus,
-  requestPermissionFromUserAction,
-  syncTaskNotifications,
-  scheduleTestNotification,
-} from '@/utils/notificationService';
-import {
-  requestWebNotificationPermission,
-  getWebNotificationPermission,
-  syncWebNotifications,
-} from '@/utils/webNotificationService';
-import { useTaskStore, type DayToggleTarget } from '@/store/taskStore';
+import { PlanSettings } from './ManageSubscription';
+import { useCurrentSubscription } from '@/hooks/useSubscription';
+import { ReminderPermission } from './ReminderPermission';
+import { useTaskStore } from '@/store/taskStore';
 import { useBillingStore } from '@/store/billingStore';
 import { useInvoiceStyleStore } from '@/store/invoiceStyleStore';
 import { currencySymbol } from '@/lib/billingFormat';
@@ -35,7 +30,7 @@ import { OutArrow } from '@/components/OutArrow';
 interface SettingsPanelProps {
   open: boolean;
   onClose: () => void;
-  focusSection?: 'day-window' | null;
+  focusSection?: 'day-window' | 'account' | null;
   onFocusHandled?: () => void;
 }
 
@@ -60,7 +55,7 @@ export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: S
   const [search, setSearch] = useState('');
   const [helpOpen, setHelpOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
-  const { isAdmin, subscription, trialDaysLeft, cancellingDaysLeft } = useSubscription();
+  const { isAdmin, subscription } = useCurrentSubscription();
   const [pwMode, setPwMode] = useState<'closed' | 'change' | 'reset'>('closed');
   const [deleteAccountOpen, setDeleteAccountOpen] = useState(false);
   const [debugOpen, setDebugOpen] = useState(false);
@@ -68,13 +63,19 @@ export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: S
   const [newPw, setNewPw] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
   const [pwLoading, setPwLoading] = useState(false);
-  const [authProvider, setAuthProvider] = useState<'email' | 'google' | 'unknown'>('unknown');
-  const [emailConfirmed, setEmailConfirmed] = useState<boolean>(true);
-  const [userEmail, setUserEmail] = useState<string>('');
+  const accountRef = useRef<HTMLDivElement>(null);
+  const owner = useContext(AppEntryAccountContext);
+  const signOut = useContext(DeviceSignOutContext);
+  const [account, setAccount] = useState<User | null>(null);
+  const [accountError, setAccountError] = useState(false);
+  const [refreshId, setRefreshId] = useState(0);
+  const currentAccount = account?.id === owner || !owner ? account : null;
+  const userEmail = currentAccount?.email || '';
+  const emailConfirmed = !!currentAccount?.email_confirmed_at;
+  const authProvider = currentAccount?.app_metadata?.provider;
+  const emailLogin = !!currentAccount?.identities?.some(i => i.provider === 'email') || authProvider === 'email';
+  const previewMethods = import.meta.env.MODE === 'sample' && new URLSearchParams(location.search).get('preview') === 'accounts';
   const [verifySending, setVerifySending] = useState(false);
-  const [notificationLoading, setNotificationLoading] = useState(false);
-  const dayToggleTarget = useTaskStore(s => s.dayToggleTarget);
-  const setDayToggleTarget = useTaskStore(s => s.setDayToggleTarget);
   const dayStartHour = useTaskStore(s => s.dayStartHour);
   const dayEndHour = useTaskStore(s => s.dayEndHour);
   const setDayHours = useTaskStore(s => s.setDayHours);
@@ -127,15 +128,36 @@ export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: S
   }, []);
 
   useEffect(() => {
-    if (!open) return;
-    supabase.auth.getUser().then(({ data: { user } }) => {
-      if (!user) return;
-      const provider = user.app_metadata?.provider;
-      setAuthProvider(provider === 'google' ? 'google' : 'email');
-      setEmailConfirmed(Boolean((user as any).email_confirmed_at || (user as any).confirmed_at));
-      setUserEmail(user.email || '');
+    setAccount(null);
+    setDeleteAccountOpen(false);
+    setAccountError(false);
+    setPwMode('closed');
+    setCurrentPw(''); setNewPw(''); setConfirmPw('');
+    if (!open || import.meta.env.MODE === 'sample') return;
+    const refresh = () => setRefreshId(n => n + 1);
+    window.addEventListener(methodsChanged, refresh);
+    return () => window.removeEventListener(methodsChanged, refresh);
+  }, [open, owner, previewMethods]);
+
+  useEffect(() => {
+    if (!open || import.meta.env.MODE === 'sample') return;
+    let active = true;
+    supabase.auth.getUser().then(({ data: { user }, error }) => {
+      if (!active) return;
+      if (error || !user || (owner && user.id !== owner)) throw new Error();
+      setAccount(user);
+      setAccountError(false);
+    }).catch(() => {
+      if (active) { setAccount(null); setAccountError(true); }
     });
-  }, [open]);
+    return () => { active = false; };
+  }, [open, owner, refreshId, previewMethods]);
+
+  useEffect(() => {
+    if (!open || focusSection !== 'account') return;
+    accountRef.current?.scrollIntoView?.({ block: 'start' });
+    onFocusHandled?.();
+  }, [open, focusSection, onFocusHandled]);
 
   useEffect(() => {
     if (open) checkStatus();
@@ -292,49 +314,7 @@ export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: S
             )}
           </div>
           )}
-          {/* Appearance */}
           <div className="border-t border-border/30 pt-4">
-
-          {/* Day toggle target — advanced */}
-          {showAdvanced && (
-          <div className="mb-4">
-            <div className="flex items-center gap-1.5 mb-2">
-              <Sliders size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="paper-settings-heading">Day tab toggle</span>
-            </div>
-            <div className="text-[10px] font-mono text-muted-foreground/50 mb-2">
-              Tap the Day tab while on Day view to swap between Timeline and this view
-            </div>
-            <div className="flex gap-1 bg-muted/30 border border-border/50 rounded-sm p-1">
-              {([
-                { value: 'sequencer' as DayToggleTarget, label: 'Sequencer' },
-                { value: 'list' as DayToggleTarget, label: 'List' },
-              ]).map(opt => {
-                const active = dayToggleTarget === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    onClick={() => {
-                      setDayToggleTarget(opt.value);
-                      // If currently showing the other alt view, swap to the new target
-                      const s = useTaskStore.getState();
-                      if (s.viewMode === 'day' && s.daySubMode !== 'timeline' && s.daySubMode !== opt.value) {
-                        s.setDaySubMode(opt.value);
-                      }
-                    }}
-                    className={`flex-1 py-2 rounded-[2px] text-[11px] font-mono tracking-wider transition-colors ${
-                      active
-                        ? 'bg-primary/10 text-primary border border-primary/20'
-                        : 'text-muted-foreground/50 hover:text-foreground hover:bg-muted/40 border border-transparent'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          )}
 
           {/* Day window (start/end hours) — advanced */}
           {showAdvanced && (
@@ -350,7 +330,7 @@ export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: S
               <span className="paper-settings-heading">Day window</span>
             </div>
             <div className="text-[10px] font-mono text-muted-foreground/50 mb-2">
-              Hours shown on Timeline (day &amp; week) and Sequencer. Default 6 AM – 9 PM.
+              Hours shown in Day and Week. Default 6 AM – 9 PM.
             </div>
             <div className="grid grid-cols-2 gap-2">
               <label className="flex flex-col gap-1">
@@ -504,130 +484,30 @@ export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: S
               <Bell size={12} strokeWidth={1.5} className="text-muted-foreground" />
               <span className="paper-settings-heading">Notifications</span>
             </div>
-            <div className="text-[10px] font-mono text-muted-foreground/50 mb-2">
-              5 min warning before task end + alarm at completion time
-            </div>
-            <div className="flex gap-1 bg-muted/30 border border-border/50 rounded-sm p-1">
+            <div className="flex gap-1 bg-muted/30 border border-border/50 rounded-sm p-1" role="group" aria-label="Reminders on this device">
               {([
-                { value: 'off' as NotificationLevel, label: 'Off' },
-                { value: 'important' as NotificationLevel, label: 'Important' },
-                { value: 'all' as NotificationLevel, label: 'All' },
-              ]).map(opt => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  disabled={notificationLoading}
-                  onClick={async (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-
-                    if (isNativePlatform()) {
-                      // Native flow
-                      if (opt.value === 'off') {
-                        setNotificationLevel('off');
-                        await syncTaskNotifications(useTaskStore.getState().tasks, 'off', true, false);
-                        toast.success('Notifications turned off');
-                        return;
-                      }
-
-                      setNotificationLoading(true);
-                      try {
-                        const status = await getPermissionStatus();
-                        if (status !== 'granted') {
-                          const permResult = await requestPermissionFromUserAction();
-                          if (permResult.status !== 'granted') {
-                            toast.error('Notifications blocked. Go to iPhone Settings → spaacetime → Notifications.', { duration: 6000 });
-                            return;
-                          }
-                        }
-
-                        setNotificationLevel(opt.value);
-
-                        const testResult = await scheduleTestNotification(8);
-                        console.log('[notifications] test result', testResult);
-
-                        const po = useTimezoneStore.getState().persistentOverdue;
-                        const syncResult = await syncTaskNotifications(useTaskStore.getState().tasks, opt.value, true, po);
-                        console.log('[notifications] level change sync', syncResult);
-
-                        toast.success(
-                          testResult.ok
-                            ? `Notifications set to ${opt.label}. Test alert in ~8s.`
-                            : `Notifications set to ${opt.label}.`
-                        );
-                      } catch (error) {
-                        console.error('[notifications] enable flow error', error);
-                        const msg = error instanceof Error ? error.message : String(error);
-                        toast.error(msg, { duration: 7000 });
-                      } finally {
-                        setNotificationLoading(false);
-                      }
-                    } else {
-                      // Web browser flow
-                      if (opt.value === 'off') {
-                        setNotificationLevel('off');
-                        syncWebNotifications(useTaskStore.getState().tasks, 'off');
-                        toast.success('Notifications turned off');
-                        return;
-                      }
-
-                      setNotificationLoading(true);
-                      try {
-                        const webPerm = getWebNotificationPermission();
-                        if (webPerm === 'unsupported') {
-                          toast.error('This browser does not support notifications.');
-                          return;
-                        }
-                        if (webPerm !== 'granted') {
-                          const result = await requestWebNotificationPermission();
-                          if (result !== 'granted') {
-                            const inIframe = window.self !== window.top;
-                            toast.error(
-                              inIframe
-                                ? 'Notifications are blocked in preview mode. Try on the published site.'
-                                : 'Notifications blocked. Check your browser settings.',
-                              { duration: 6000 }
-                            );
-                            return;
-                          }
-                        }
-
-                        setNotificationLevel(opt.value);
-                        syncWebNotifications(useTaskStore.getState().tasks, opt.value);
-                        toast.success(`Notifications set to ${opt.label}.`);
-                      } catch (error) {
-                        console.error('[web-notifications] enable error', error);
-                        toast.error(error instanceof Error ? error.message : String(error), { duration: 7000 });
-                      } finally {
-                        setNotificationLoading(false);
-                      }
-                    }
-                  }}
-                  className={`flex-1 py-2.5 rounded-[2px] text-[11px] font-mono tracking-wider transition-colors min-h-[44px] disabled:opacity-50 ${
-                    notificationLevel === opt.value
-                      ? 'bg-primary/10 text-primary border border-primary/20'
-                      : 'text-muted-foreground/50 hover:text-foreground hover:bg-muted/40 border border-transparent'
-                  }`}
-                >
-                  {notificationLoading && opt.value !== 'off' && opt.value === notificationLevel ? '…' : opt.label}
+                ['off', 'Off'], ['manual', 'Selected'], ['important', 'Priority'], ['all', 'All'],
+              ] as const).map(([value, label]) => (
+                <button type="button" key={value} aria-pressed={notificationLevel === value}
+                  onClick={() => setNotificationLevel(value)}
+                  className={`flex-1 rounded-sm py-2 text-[13px] ${notificationLevel === value ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'}`}>
+                  {label}
                 </button>
               ))}
             </div>
-            <div className="text-[9px] font-mono text-muted-foreground/40 mt-1.5 leading-relaxed">
-              {notificationLevel === 'off' && 'No task notifications.'}
-              {notificationLevel === 'important' && 'Notifications for FIXED and LOCK tasks only.'}
-              {notificationLevel === 'all' && 'Notifications for all scheduled tasks (FLEX, SEMI, FIXED, LOCK).'}
+            <div className="reminder-permission mt-2 text-[13px] text-muted-foreground space-y-1">
+              {notificationLevel === 'off' && <p>Task alerts are off on this device.</p>}
+              {notificationLevel === 'manual' && <p>Only reminders you set on tasks or tags.</p>}
+              {notificationLevel === 'important' && <p>Selected reminders plus end alerts for high-priority tasks{checkInsRollout && ' and tasks with due dates'}.</p>}
+              {notificationLevel === 'all' && <p>Tasks without a selected reminder get an end alert. Off on a task always mutes it.</p>}
+              {notificationLevel !== 'off' && <ReminderPermission />}
             </div>
 
-            {/* Persistent Overdue toggle — advanced */}
-            {notificationLevel !== 'off' && showAdvanced && (
+            {(notificationLevel === 'important' || notificationLevel === 'all') && showAdvanced && (
               <button
                 onClick={async () => {
                   const next = !persistentOverdue;
                   setPersistentOverdue(next);
-                  if (isNativePlatform()) {
-                    await syncTaskNotifications(useTaskStore.getState().tasks, notificationLevel, true, next);
-                  }
                   toast.success(next ? 'Persistent overdue reminders enabled' : 'Persistent overdue reminders disabled');
                 }}
                 className="w-full flex items-center justify-between bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] mt-2"
@@ -873,8 +753,8 @@ export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: S
             )}
           </div>
 
-          {/* Change Password */}
-          <div className="border-t border-border/30 pt-4">
+          {/* Account */}
+          <div ref={accountRef} className="border-t border-border/30 pt-4">
             <div className="flex items-center gap-1.5 mb-2">
               <Lock size={12} strokeWidth={1.5} className="text-muted-foreground" />
               <span className="paper-settings-heading">Account</span>
@@ -882,7 +762,16 @@ export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: S
 
             {pwMode === 'closed' && (
               <div className="space-y-2">
-                {!emailConfirmed && authProvider === 'email' && (
+                {previewMethods ? (
+                  <SignInMethods preview user={{ email: 'casey@example.com' } as User} refresh={() => {}} />
+                ) : owner && linkingEnabled() && (
+                  currentAccount ? (
+                    <SignInMethods key={owner} user={currentAccount} refresh={() => setRefreshId(n => n + 1)} />
+                  ) : accountError ? (
+                    <button onClick={() => setRefreshId(n => n + 1)}>Couldn’t load sign-in methods. Try again</button>
+                  ) : <p role="status">Checking sign-in methods…</p>
+                )}
+                {!emailConfirmed && emailLogin && (
                   <div className="bg-muted/20 border border-border/50 rounded-sm p-3 space-y-2">
                     <div className="text-[11px] font-mono text-foreground leading-relaxed">
                       Verify your email for password recovery and account security.
@@ -909,24 +798,22 @@ export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: S
                   </div>
                 )}
                 <button
+                  disabled={!currentAccount}
                   onClick={() => setPwMode('change')}
                   className="w-full flex items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
                 >
-                  Change password
+                  {currentAccount && !emailLogin ? 'Set password' : 'Change password'}
                 </button>
                 <button
                   onClick={async () => {
                     setPwLoading(true);
                     try {
-                      await supabase.auth.signOut();
-                      toast.success('Signed out. Use "Email me a code" on the sign-in screen to reset.');
-                    } catch (err: any) {
-                      toast.error(err.message || 'Failed to sign out');
+                      if (await signOut?.()) toast.success('Signed out on this device. Choose “Forgot password?” to get an email code.');
                     } finally {
                       setPwLoading(false);
                     }
                   }}
-                  disabled={pwLoading}
+                  disabled={!signOut || pwLoading}
                   className="w-full flex items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground/60 hover:text-foreground hover:bg-muted/50 transition-colors disabled:opacity-50"
                 >
                   {pwLoading ? 'Signing out…' : 'Forgot your password? Sign out and use a code'}
@@ -943,12 +830,12 @@ export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: S
                   setPwLoading(true);
                   try {
                     const { data: { session } } = await supabase.auth.getSession();
-                    if (!session) {
+                    if (!session || session.user.id !== currentAccount?.id || session.user.id !== owner) {
                       toast.error('Session expired. Please sign in again.');
                       return;
                     }
 
-                    if (authProvider === 'email' && currentPw) {
+                    if (emailLogin && currentPw) {
                       const { error: signInError } = await supabase.auth.signInWithPassword({
                         email: session.user.email!,
                         password: currentPw,
@@ -969,7 +856,7 @@ export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: S
                 }}
                 className="space-y-2"
               >
-                {authProvider === 'email' && (
+                {emailLogin && (
                   <input
                     type="password"
                     value={currentPw}
@@ -979,9 +866,9 @@ export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: S
                     className="w-full bg-muted/30 border border-border/50 rounded-sm px-3 py-2.5 text-[12px] font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:border-primary/30 min-h-[44px]"
                   />
                 )}
-                {authProvider === 'google' && (
+                {!emailLogin && currentAccount && (
                   <div className="text-[10px] font-mono text-muted-foreground/50 bg-muted/20 border border-border/30 rounded-sm p-2.5 leading-relaxed">
-                    You signed in with Google. Setting a password lets you also log in with email.
+                    Setting a password lets you also sign in by email.
                   </div>
                 )}
                 <input
@@ -1022,91 +909,12 @@ export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: S
             )}
           </div>
 
-          {/* Subscription status */}
-          <div className="border-t border-border/30 pt-4">
-            <div className="flex items-center gap-1.5 mb-2">
-              <Lock size={12} strokeWidth={1.5} className="text-muted-foreground" />
-              <span className="paper-settings-heading">Subscription</span>
+          {subscription && (
+            <div className="border-t border-border/30 pt-4">
+              <div className="paper-settings-heading mb-2">Subscription</div>
+              <PlanSettings subscription={subscription} />
             </div>
-            {(() => {
-              const sub = subscription;
-              if (!sub) return null;
-              if (sub.lifetime_access) return (
-                <div className="bg-primary/5 border border-primary/20 rounded-sm p-3">
-                  <div className="text-[12px] font-mono text-primary font-medium">Lifetime access</div>
-                  <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">No expiration</div>
-                </div>
-              );
-              if (sub.status === 'active') return (
-                <div className="space-y-2">
-                  <div className="bg-muted/30 border border-border/50 rounded-sm p-3">
-                    <div className="text-[12px] font-mono text-foreground font-medium">
-                      {sub.payment_source === 'apple_iap'
-                        ? 'Monthly plan · Apple'
-                        : (sub.plan === 'yearly' ? 'Yearly' : 'Monthly') + ' plan'}
-                    </div>
-                    <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">Active subscription</div>
-                  </div>
-                  {sub.payment_source === 'apple_iap' ? (
-                    <ManageAppleButton />
-                  ) : iosNative ? (
-                    // Stripe-managed sub viewed inside the iOS app — no portal link
-                    <div className="text-[10px] font-mono text-muted-foreground/50 px-1">
-                      Manage this subscription on the web at launchspacetime.com
-                    </div>
-                  ) : (
-                    <ManageSubscriptionButton />
-                  )}
-                </div>
-              );
-              if (sub.status === 'cancelling') return (
-                <div className="space-y-2">
-                  <div className="bg-destructive/5 border border-destructive/20 rounded-sm p-3">
-                    <div className="text-[12px] font-mono text-destructive font-medium">Cancelling</div>
-                    <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">
-                      {cancellingDaysLeft} day{cancellingDaysLeft !== 1 ? 's' : ''} remaining
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
-                    className="w-full flex items-center justify-center gap-2 bg-primary/10 border border-primary/20 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/15 transition-colors"
-                  >
-                    Resubscribe
-                  </button>
-                </div>
-              );
-              if (sub.status === 'trialing') return (
-                <div className="space-y-2">
-                  <div className="bg-muted/30 border border-border/50 rounded-sm p-3">
-                    <div className="text-[12px] font-mono text-foreground font-medium">Free trial</div>
-                    <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">
-                      {trialDaysLeft} day{trialDaysLeft !== 1 ? 's' : ''} remaining
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
-                    className="w-full flex items-center justify-center gap-2 bg-primary/10 border border-primary/20 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/15 transition-colors"
-                  >
-                    Subscribe now
-                  </button>
-                </div>
-              );
-              return (
-                <div className="space-y-2">
-                  <div className="bg-destructive/5 border border-destructive/20 rounded-sm p-3">
-                    <div className="text-[12px] font-mono text-destructive font-medium">Expired</div>
-                    <div className="text-[10px] font-mono text-muted-foreground/50 mt-0.5">Subscribe to continue</div>
-                  </div>
-                  <button
-                    onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
-                    className="w-full flex items-center justify-center gap-2 bg-primary/10 border border-primary/20 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/15 transition-colors"
-                  >
-                    Subscribe now
-                  </button>
-                </div>
-              );
-            })()}
-          </div>
+          )}
 
           {/* Admin (only for admins) */}
           {isAdmin && (
@@ -1176,7 +984,7 @@ export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: S
               <span>Recently Deleted</span>
               <span className="text-[10px] text-muted-foreground/50">→</span>
             </button>
-            {showAdvanced && (
+            {owner && signOut && (
               <button
                 onClick={() => setDeleteAccountOpen(true)}
                 className="w-full flex items-center justify-center gap-2 bg-destructive/5 border border-destructive/30 rounded-sm p-3 min-h-[44px] text-[12px] font-mono tracking-wider text-destructive hover:bg-destructive/10 transition-colors"
@@ -1200,68 +1008,8 @@ export function SettingsPanel({ open, onClose, focusSection, onFocusHandled }: S
 
     <HelpPanel open={helpOpen} onClose={() => setHelpOpen(false)} />
     <AdminPanel open={adminOpen} onClose={() => setAdminOpen(false)} />
-    <DeleteAccountModal open={deleteAccountOpen} onClose={() => setDeleteAccountOpen(false)} />
+    {owner && signOut && <DeleteAccountModal key={owner} owner={owner} email={userEmail} open={deleteAccountOpen} onClose={() => setDeleteAccountOpen(false)} />}
     <DebugPanel open={debugOpen} onClose={() => setDebugOpen(false)} />
     </>
-  );
-}
-
-function ManageSubscriptionButton() {
-  const [loading, setLoading] = useState(false);
-
-  const handleManage = async () => {
-    setLoading(true);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) { toast.error('Please sign in first'); return; }
-
-      const projectId = import.meta.env.VITE_SUPABASE_PROJECT_ID;
-      const res = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/customer-portal`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
-      const data = await res.json();
-      if (data.url) {
-        window.open(data.url, '_blank');
-      } else {
-        toast.error(data.error || 'Failed to open subscription management');
-      }
-    } catch (err) {
-      toast.error('Failed to open subscription management');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <button
-      onClick={handleManage}
-      disabled={loading}
-      className="w-full flex items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors disabled:opacity-50"
-    >
-      {loading ? 'LOADING...' : 'Manage subscription'}
-    </button>
-  );
-}
-
-function ManageAppleButton() {
-  const handleClick = () => {
-    // Apple's universal subscription management deep link.
-    // Opens the App Store Subscriptions screen on iOS, or the web equivalent elsewhere.
-    window.open('https://apps.apple.com/account/subscriptions', '_blank');
-  };
-  return (
-    <button
-      onClick={handleClick}
-      className="w-full flex items-center justify-center gap-2 bg-muted/30 border border-border/50 rounded-sm p-3 min-h-[48px] text-[12px] font-mono tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
-    >
-      Manage in Apple Subscriptions
-    </button>
   );
 }

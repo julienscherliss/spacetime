@@ -1,0 +1,43 @@
+.hunt-guide {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 12px 0;
+  color: var(--paper-ink);
+  font: 400 15px/1.4 var(--paper-font);
+  letter-spacing: -.015em;
+}
+.paper-grid .hunt-guide {
+  padding-inline: 20px;
+  border-top: 1px solid var(--paper-line);
+}
+.hunt-guide .hunt-number {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--paper-dim);
+}
+.hunt-guide button {
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.hunt-guide .hunt-skip {
+  margin-left: auto;
+  color: var(--paper-dim);
+  text-decoration: none;
+  padding: 8px 4px;
+  margin-block: -8px;
+}
+.hunt-guide button:hover { color: var(--paper-now); }
+@media (max-width: 767px) {
+  .hunt-guide { font-size: 14px; gap: 10px; }
+  .paper-grid .hunt-guide { min-height: 60px; padding: 10px 4px; align-items: center; }
+}
+
+.space-lesson-note {
+  margin: 6px 0 12px;
+  color: var(--paper-dim);
+  font: 400 14px/1.45 var(--paper-font);
+  letter-spacing: -.01em;
+}

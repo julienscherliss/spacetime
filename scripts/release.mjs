@@ -119,9 +119,26 @@ if (command === 'prepare') {
   prepared(); assert(receipt.nativeCopiesVerified);
   const archive = path.join(dir, 'Spacetime.xcarchive');
   if (!receipt.iosArchiveVerified) {
-    console.log('Archiving internal iPhone build…');
+    console.log('Archiving iPhone build…');
     run('xcodebuild', ['-project', 'ios/App/App.xcodeproj', '-scheme', 'App', '-configuration', 'Release', '-destination', 'generic/platform=iOS', '-archivePath', archive, '-derivedDataPath', path.resolve('.migration-private/ios-derived-data'), `CURRENT_PROJECT_VERSION=${config.ios}`, 'archive', '-allowProvisioningUpdates'], 'ios-archive');
     verifyIos(archive);
+  }
+} else if (command === 'verify-ios' || command === 'export-ios-beta') {
+  prepared(); assert(receipt.nativeCopiesVerified);
+  const archive = path.join(dir, 'Spacetime.xcarchive');
+  verifyIos(archive);
+  if (command === 'export-ios-beta') {
+    assert(!receipt.iosUploaded, 'Choose a fresh build for external testing.');
+    const options = path.join(dir, 'external-export.plist');
+    const output = path.join(dir, 'external');
+    // Local export only. The normal upload stage is restricted to internal testers.
+    fs.writeFileSync(options, `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>destination</key><string>export</string><key>manageAppVersionAndBuildNumber</key><false/><key>method</key><string>app-store-connect</string><key>signingStyle</key><string>automatic</string><key>teamID</key><string>Z78U44P95V</string><key>testFlightInternalTestingOnly</key><false/><key>uploadSymbols</key><false/></dict></plist>`);
+    run('xcodebuild', ['-exportArchive', '-archivePath', archive, '-exportOptionsPlist', options, '-exportPath', output], 'ios-beta-export');
+    const packages = fs.readdirSync(output).filter(name => name.endsWith('.ipa'));
+    assert.equal(packages.length, 1, 'Expected one exported iOS package.');
+    const name = packages[0];
+    receipt.externalBetaExport = { name, sha256: hash(fs.readFileSync(path.join(output, name))) };
+    save();
   }
 } else if (command === 'upload-ios') {
   prepared(); assert(receipt.iosArchiveVerified); verifyIos(path.join(dir, 'Spacetime.xcarchive'));
@@ -140,6 +157,14 @@ if (command === 'prepare') {
     const patchFile = path.join(dir, 'web.patch'); fs.writeFileSync(patchFile, patch + '\n');
     run('git', ['read-tree', base], 'web-read-tree', root, { GIT_INDEX_FILE: index });
     run('git', ['apply', '--cached', '--3way', patchFile], 'web-apply', root, { GIT_INDEX_FILE: index });
+    // Only these two pure modules are shared with the reminder worker. Replace
+    // their development re-exports in the hosting index, never in the checkout.
+    for (const name of ['taskRecurrence.ts', 'taskReminderPlan.ts']) {
+      const target = `shared/${name}`;
+      const blob = git('rev-parse', `${head}:supabase/functions/_shared/${name}`);
+      paths.push(target);
+      run('git', ['update-index', '--add', '--cacheinfo', '100644', blob, target], null, root, { GIT_INDEX_FILE: index });
+    }
     const changed = run('git', ['diff', '--cached', '--name-only', base], null, root, { GIT_INDEX_FILE: index }).split('\n');
     assert(changed.every(file => paths.some(allowed => file === allowed || file.startsWith(allowed + '/'))));
     const tree = run('git', ['write-tree'], null, root, { GIT_INDEX_FILE: index });
@@ -147,9 +172,13 @@ if (command === 'prepare') {
     const message = path.join(dir, 'web-message.txt'); fs.writeFileSync(message, `Release Spacetime ${config.mac}\n`);
     const commit = run('git', ['commit-tree', tree, '-p', base, '-F', message]);
     const candidate = path.join(dir, 'website'); fs.mkdirSync(candidate, { recursive: true });
-    run('git', ['checkout-index', '-a', '--prefix', candidate + '/'], 'web-checkout', root, { GIT_INDEX_FILE: index });
-    fs.symlinkSync(path.join(root, 'node_modules'), path.join(candidate, 'node_modules'));
-    for (const file of changed.filter(file => file.startsWith('src/') && !file.startsWith('src/test/'))) assert.equal(git('show', `${commit}:${file}`), fs.readFileSync(file, 'utf8').trim());
+    run('git', ['checkout-index', '-a', '--force', '--prefix', candidate + '/'], 'web-checkout', root, { GIT_INDEX_FILE: index });
+    const dependencies = path.join(candidate, 'node_modules');
+    if (!fs.existsSync(dependencies)) fs.symlinkSync(path.join(root, 'node_modules'), dependencies);
+    assert.equal(fs.realpathSync(dependencies), fs.realpathSync('node_modules'));
+    // Compare tree entries, including deletions and binary assets, byte for byte.
+    const sources = changed.filter(file => file.startsWith('src/') && !file.startsWith('src/test/'));
+    if (sources.length) assert.equal(git('diff', '--name-only', commit, head, '--', ...sources), '', 'Website source mismatch.');
     run('npm', ['run', 'build'], 'website-build', candidate);
     receipt.websiteFiles = inspectWeb(path.join(candidate, 'dist')); receipt.webBase = base; receipt.webCommit = commit; receipt.webChangedFiles = changed; save();
   }

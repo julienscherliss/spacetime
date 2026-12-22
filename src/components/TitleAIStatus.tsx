@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { Capacitor } from '@capacitor/core';
 import { isElectron } from '@/utils/nativePlatform';
 import { useTitlePreference } from '@/lib/taskTitle';
+import { macTitleAvailability } from '@/lib/titleCapture';
 import { browserTitleAvailability, prepareBrowserTitleModel } from '@/lib/browserTitleModel';
 
 const useDownload = create<{
@@ -38,7 +39,14 @@ const useDownload = create<{
 
 export function TitleAIStatus() {
   const enabled = useTitlePreference(s => s.enabled);
-  const native = Capacitor.getPlatform() === 'ios' || isElectron();
+  const mac = Capacitor.getPlatform() === 'electron' || isElectron();
+  const native = Capacitor.getPlatform() === 'ios' || mac;
+  const [macStatus, setMacStatus] = useState<Awaited<ReturnType<typeof macTitleAvailability>>>();
+  useEffect(() => {
+    let active = true;
+    if (mac && enabled) void macTitleAvailability().then(status => { if (active) setMacStatus(status); });
+    return () => { active = false; };
+  }, [mac, enabled]);
   const { controller, progress, failed, start, stop } = useDownload();
   const [availability, setAvailability] = useState<Awaited<ReturnType<typeof browserTitleAvailability>>>();
 
@@ -57,6 +65,12 @@ export function TitleAIStatus() {
   }, [controller, enabled, native]);
 
   if (!enabled) return <p className="px-3 py-2 text-sm" role="status">Title AI off · Settings</p>;
+  if (mac) return <p className="px-3 py-2 text-sm" role="status">{
+    macStatus === 'available' ? 'Apple Intelligence title AI ready'
+      : macStatus === 'unavailable' ? 'Title shortening · local rules'
+      : macStatus === 'unknown' ? 'Title shortening · local rules and AI when available'
+      : 'Checking local title AI…'
+  }</p>;
   if (native) return <p className="px-3 py-2 text-sm" role="status">On-device title AI · when supported</p>;
 
   if (availability === 'available' && !controller) {

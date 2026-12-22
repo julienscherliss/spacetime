@@ -1,3 +1,4 @@
+import { normalizeReminderOffsets } from "../../shared/taskReminderPlan";
 import type { Task, Priority, TaskType } from '@/store/taskStore';
 import type { Database } from '@/integrations/supabase/types';
 type TaskRow = Database['public']['Tables']['tasks']['Row'];
@@ -22,6 +23,8 @@ export function rowToTask(row: Partial<TaskRow> & Pick<TaskRow, 'id' | 'title' |
     moveCount: row.move_count ?? 0,
     originalDate: row.original_date ?? undefined,
     recurrenceExceptions: row.recurrence_exceptions ?? [],
+    reminders: row.reminders_muted ? [] : normalizeReminderOffsets(row.reminder_offsets),
+    remindersMuted: row.reminders_muted ?? false,
     recurrence: (row.recurrence ?? undefined) as Task['recurrence'],
     recurrenceParentId: row.recurrence_parent_id ?? undefined,
     isRecurrenceInstance: row.is_recurrence_instance ?? false,

@@ -1,3 +1,4 @@
+import { useScheduleMotion } from '@/hooks/useScheduleMotion';
 import { ScheduleRail } from './ScheduleRail';
 import { LimboPreview } from './LimboPreview';
 import { useWeekPosition } from '@/hooks/useWeekPosition';
@@ -48,6 +49,7 @@ export function WeekView() {
 
   const dayCount = isMobile ? 3 : 7;
   const week = useWeekDays(weekOffset, today, dayCount, dayShift);
+  const dateMotion = useScheduleMotion(week[0]?.date ?? '', 'date');
   const visibleDateList = useMemo(() => week.map((d) => d.date), [week]);
   const visibleDateSet = useMemo(() => new Set(visibleDateList), [visibleDateList]);
   const visibleTasks = tasks.filter(t =>
@@ -362,7 +364,7 @@ export function WeekView() {
       </div>
 
       {/* On desktop, only the hourly grid scrolls. Mobile retains page scrolling. */}
-      <div className="paper-timeline-scroll" data-timeline-scroll={isMobile ? undefined : ''} tabIndex={isMobile ? undefined : 0} role={isMobile ? undefined : 'region'} aria-label={isMobile ? undefined : 'Hourly timeline'}>
+      <div ref={dateMotion} className="paper-timeline-scroll" data-timeline-scroll={isMobile ? undefined : ''} tabIndex={isMobile ? undefined : 0} role={isMobile ? undefined : 'region'} aria-label={isMobile ? undefined : 'Hourly timeline'}>
       <div
         ref={scrollRef}
         className="relative"

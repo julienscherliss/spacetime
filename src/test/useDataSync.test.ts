@@ -994,7 +994,7 @@ describe('useDataSync regression guard', () => {
       expect((updateTasks.mock.calls as any[]).at(0)?.[0]).toEqual({ duration: 45 });
     });
 
-    realtimeHandlers.tasks({ eventType: 'UPDATE', new: { id: taskId }, old: { id: taskId } });
+    realtimeHandlers.tasks({ eventType: 'UPDATE', new: { ...serverRows[0], duration: 45 }, old: { id: taskId } });
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(tasksRange).toHaveBeenCalledTimes(2);
 

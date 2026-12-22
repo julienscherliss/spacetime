@@ -1,140 +1,168 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { clearLinkIntent } from '@/utils/accountLinking';
+import { useState, useRef, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { usePasswordOffer } from '@/hooks/usePasswordOffer';
+import { AccountPage } from '@/components/AccountPage';
 import { supabase, usesOwnedAuth } from '@/integrations/supabase/client';
 import { isNativePlatform, nativeGoogleSignIn } from '@/utils/nativeAuth';
+import { appleSignInMode, signInWithApple } from '@/utils/appleSignIn';
 import { sendEmailOtp, verifyEmailOtp } from '@/utils/emailOtp';
-import { Mail, Lock, User, ArrowRight, ArrowLeft } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { toast } from 'sonner';
 import { getAuthRedirectOrigin, getAuthCallbackUrl, debugLogAuthEnv } from '@/utils/authEnvironment';
 
-type Step = 'entry' | 'otp' | 'password-login';
+type Step = 'entry' | 'otp' | 'code-request' | 'confirm';
+const preview = import.meta.env.MODE === 'sample';
 
-const OTP_RESEND_COOLDOWN_SECONDS = 60;
+// A correction to a mistyped address should work immediately. Keep the
+// original deadline if the user switches back, including after backgrounding.
+function useResendCountdown(email: string) {
+  const address = email.trim().toLowerCase();
+  const [deadlines, setDeadlines] = useState(() => new Map<string, number>());
+  const deadline = deadlines.get(address) ?? 0;
+  const [now, setNow] = useState(Date.now);
+  const seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
+  const counting = seconds > 0;
+  useEffect(() => {
+    if (!counting) return;
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [deadline, counting]);
+  function start() {
+    const sentAt = Date.now();
+    setNow(sentAt);
+    setDeadlines(previous => new Map(previous).set(address, sentAt + 60000));
+  }
+  return [seconds, start] as const;
+}
 
 export default function Auth() {
   const location = useLocation();
-  const fromLanding = (location.state as any)?.plan;
+  const fromLanding = location.state?.signup || location.state?.plan;
   const [mode, setMode] = useState<'login' | 'signup'>(fromLanding ? 'signup' : 'login');
   const [email, setEmail] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [loading, setLoading] = useState(false);
   const native = isNativePlatform();
+  const showApple = preview || !!appleSignInMode();
 
-  // OTP state (mobile + web)
-  // Supabase issues alphanumeric tokens (currently 8 chars) for the
-  // signInWithOtp / magiclink flow, so we accept the full token as a single
-  // string instead of constraining it to 6 numeric digits.
-  // On native (iOS) we land on the password screen by default; OTP is the secondary path.
-  const [step, setStep] = useState<Step>(native ? 'password-login' : 'entry');
+  const [step, setStep] = useState<Step>(location.state?.code ? 'code-request' : 'entry');
   const [otpCode, setOtpCode] = useState('');
   const [otpAttempts, setOtpAttempts] = useState(0);
-  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendCooldown, startCooldown] = useResendCountdown(email);
+  const [confirmationWait, startConfirmationWait] = useResendCountdown(email);
+  const [resent, setResent] = useState(false);
   const otpInputRef = useRef<HTMLInputElement | null>(null);
-  const cooldownRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const lastOtpSendAtRef = useRef<number | null>(null);
 
-  // Cooldown timer
-  useEffect(() => {
-    if (resendCooldown <= 0) {
-      if (cooldownRef.current) clearInterval(cooldownRef.current);
-      return;
-    }
-    cooldownRef.current = setInterval(() => {
-      setResendCooldown((c) => {
-        if (c <= 1) {
-          if (cooldownRef.current) clearInterval(cooldownRef.current);
-          return 0;
-        }
-        return c - 1;
+  const confirmationRedirect = () => usesOwnedAuth ? getAuthCallbackUrl() : getAuthRedirectOrigin();
+
+  async function resendConfirmation() {
+    if (preview || loading || confirmationWait > 0) return;
+    setErrorMessage('');
+    setResent(false);
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.resend({
+        type: 'signup', email, options: { emailRedirectTo: confirmationRedirect() },
       });
-    }, 1000);
-    return () => { if (cooldownRef.current) clearInterval(cooldownRef.current); };
-  }, [resendCooldown > 0]);
+      if (error) throw error;
+      setResent(true);
+      startConfirmationWait();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Could not send the confirmation email. Please try again.');
+      if (error && typeof error === 'object' && 'status' in error && error.status === 429) startConfirmationWait();
+    } finally {
+      setLoading(false);
+    }
+  }
 
   // Auto-focus OTP input
   useEffect(() => {
     if (step === 'otp') {
-      setTimeout(() => otpInputRef.current?.focus(), 100);
+      otpInputRef.current?.focus();
     }
   }, [step]);
 
-  const sendOtp = useCallback(async (source = 'auth-screen') => {
-    if (!email) { toast.error('Enter your email first'); return; }
-    const now = Date.now();
-    if (lastOtpSendAtRef.current && now - lastOtpSendAtRef.current < 1200) {
-      console.warn('[AUTH/OTP] send blocked by debounce', {
-        source,
-        email,
-        sinceLastMs: now - lastOtpSendAtRef.current,
-      });
-      return;
-    }
+  const sendOtp = async () => {
+    if (loading) return;
+    setErrorMessage('');
+    if (preview) { setStep('otp'); return; }
+    if (!email) { setErrorMessage('Enter your email first'); return; }
     if (resendCooldown > 0) {
-      toast.error(`Please wait ${resendCooldown}s before requesting another code.`);
+      setErrorMessage(`Please wait ${resendCooldown}s before requesting another code.`);
       return;
     }
 
-    lastOtpSendAtRef.current = now;
     setLoading(true);
     try {
-      // Unified email OTP — see src/utils/emailOtp.ts for the full contract.
-      const { error } = await sendEmailOtp(email, source);
+      const { error } = await sendEmailOtp(email);
       if (error) {
         const msg = (error.message || '').toLowerCase();
         if (msg.includes('rate') || msg.includes('too many')) {
-          toast.error('Too many requests. Please wait a moment before trying again.');
+          startCooldown();
+          setErrorMessage('Too many requests. Please wait a minute before trying again.');
         } else {
-          toast.error(error.message || 'Failed to send code');
+          setErrorMessage('Couldn’t send a code. Check the email on your account and try again.');
         }
         return;
       }
       setStep('otp');
+      otpInputRef.current?.focus();
       setOtpCode('');
       setOtpAttempts(0);
-      setResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
-      toast.success('Check your email — use the newest code we sent. Older codes no longer work.');
+      startCooldown();
     } catch (err: any) {
-      toast.error(err.message || 'Network error. Check your connection and try again.');
+      setErrorMessage(err.message || 'Network error. Check your connection and try again.');
     } finally {
       setLoading(false);
     }
-  }, [email, resendCooldown]);
+  };
 
   const handleOtpChange = (value: string) => {
-    // Accept alphanumeric; strip whitespace. Do NOT uppercase/lowercase —
+    // Accept alphanumeric codes and strip whitespace. Preserve case and
     // pass token to Supabase exactly as received.
     const cleaned = value.replace(/\s+/g, '').slice(0, 12);
     setOtpCode(cleaned);
   };
 
   const handleVerifyOtp = async () => {
+    if (preview || loading) return;
+    setErrorMessage('');
     const token = otpCode.trim();
-    if (token.length < 6) { toast.error('Enter the full code from your email'); return; }
-    if (otpAttempts >= 5) { toast.error('Too many attempts. Request a new code.'); return; }
+    if (token.length < 6) { setErrorMessage('Enter the full code from your email'); return; }
+    if (otpAttempts >= 5) { setErrorMessage('Too many attempts. Request a new code.'); return; }
 
     setLoading(true);
-    setOtpAttempts((a) => a + 1);
     try {
       // Unified email OTP verification — see src/utils/emailOtp.ts.
-      const { error } = await verifyEmailOtp(email, token);
+      const { error, userId } = await verifyEmailOtp(email, token);
       if (error) {
         const msg = (error.message || '').toLowerCase();
-        if (msg.includes('expired')) {
-          toast.error('Code expired. Request a new one.');
+        setOtpAttempts(a => a + 1);
+        if (otpAttempts >= 4) {
+          setErrorMessage('Too many attempts. Request a new code.');
+        } else if (msg.includes('expired') && !msg.includes('invalid')) {
+          setErrorMessage('Code expired. Request a new one.');
         } else if (msg.includes('rate') || msg.includes('too many')) {
-          toast.error('Too many attempts. Please wait before trying again.');
+          setErrorMessage('Too many attempts. Please wait before trying again.');
         } else if (msg.includes('invalid') || msg.includes('token')) {
-          toast.error('Invalid code. Try again.');
+          setErrorMessage('Invalid code. Try again.');
         } else {
-          toast.error(error.message || 'Verification failed');
+          setErrorMessage(error.message || 'Verification failed');
         }
         return;
       }
-      // Success — onAuthStateChange in useAuth() handles routing.
+      if (userId) usePasswordOffer.setState({ userId });
     } catch (err: any) {
-      toast.error(err.message || 'Network error. Check your connection and try again.');
+      setErrorMessage(err.message || 'Network error. Check your connection and try again.');
     } finally {
       setLoading(false);
     }
@@ -142,7 +170,8 @@ export default function Auth() {
 
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !password) return;
+    if (preview || loading || !email || !password) return;
+    setErrorMessage('');
     setLoading(true);
     debugLogAuthEnv('emailAuth');
     try {
@@ -152,36 +181,60 @@ export default function Auth() {
           password,
           options: {
             data: { full_name: name },
-            emailRedirectTo: getAuthRedirectOrigin(),
+            emailRedirectTo: confirmationRedirect(),
           },
         });
         if (error) throw error;
         if (data.user && data.user.identities && data.user.identities.length === 0) {
-          toast.error('An account with this email already exists. Try signing in or resetting your password.');
+          setErrorMessage('An account with this email already exists. Try signing in or resetting your password.');
+          setPassword('');
           setMode('login');
           return;
         }
-        // Email verification is no longer required — auto-confirm is on at
-        // the backend, so signUp returns an active session. If for any
-        // reason no session came back (e.g. backend toggled), fall back to
-        // an immediate password sign-in so the user lands inside the app.
         if (!data.session) {
-          const { error: signInErr } = await supabase.auth.signInWithPassword({ email, password });
-          if (signInErr) throw signInErr;
+          startConfirmationWait();
+          setResent(false);
+          setStep('confirm');
+          setPassword('');
+          return;
         }
         toast.success('Welcome to Spacetime');
       } else {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error?.code === 'email_not_confirmed') {
+          setPassword('');
+          setResent(false);
+          setStep('confirm');
+          return;
+        }
         if (error) throw error;
       }
     } catch (err: any) {
-      toast.error(err.message || 'Authentication failed');
+      setErrorMessage(err.code === 'invalid_credentials' ? 'Check your email and password, or sign in with a code.' :
+        err.message || 'Authentication failed');
     } finally {
       setLoading(false);
     }
   };
 
+  async function handleApple() {
+    if (preview || loading) return;
+    clearLinkIntent();
+    setErrorMessage('');
+    setLoading(true);
+    try {
+      await signInWithApple();
+    } catch {
+      setErrorMessage('Couldn’t sign in with Apple. Please try again or use your usual sign-in method.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
   const handleGoogle = async () => {
+    if (preview || loading) return;
+    clearLinkIntent();
+    setErrorMessage('');
     setLoading(true);
     debugLogAuthEnv('googleSignIn');
     try {
@@ -191,7 +244,7 @@ export default function Auth() {
         } else {
           const { error } = await supabase.auth.signInWithOAuth({
             provider: 'google',
-            options: { redirectTo: getAuthCallbackUrl() },
+            options: { redirectTo: getAuthCallbackUrl(), queryParams: { prompt: 'select_account' } },
           });
           if (error) throw error;
         }
@@ -199,7 +252,7 @@ export default function Auth() {
         return;
       }
       if (native) {
-        toast.error('Google sign-in is not yet available on mobile. Please use email/password or sign in on the web app.');
+        setErrorMessage('Google sign-in is not yet available on mobile. Please use email/password or sign in on the web app.');
         setLoading(false);
         return;
       }
@@ -207,409 +260,129 @@ export default function Auth() {
       const { lovable } = await import('@/integrations/lovable/index');
       const result = await lovable.auth.signInWithOAuth('google', { redirect_uri: redirectOrigin });
       if (result.error) {
-        toast.error(result.error.message || 'Google sign-in failed');
+        setErrorMessage(result.error.message || 'Google sign-in failed');
         setLoading(false);
         return;
       }
-      if (result.redirected) return;
+      if (!result.redirected) setLoading(false);
     } catch (err: any) {
-      toast.error(err.message || 'Google sign-in failed');
+      setErrorMessage(err.message || 'Google sign-in failed');
       setLoading(false);
     }
   };
 
-  const transition = { duration: 0.35, ease: [0.22, 1, 0.36, 1] as const };
 
-  // ─── OTP code entry screen (mobile + web) ───
-  if (step === 'otp') {
-    return (
-      <div
-        className="brand-blue min-h-screen bg-background flex items-center justify-center px-4"
-        style={{
-          paddingTop: 'max(4rem, calc(env(safe-area-inset-top, 0px) + 3rem))',
-          paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
-        }}
-      >
-        <motion.div
-          key="otp"
-          initial={{ opacity: 0, x: 40 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: -40 }}
-          transition={transition}
-          className="w-full max-w-xs"
-        >
-          <button
-            onClick={() => setStep('entry')}
-            className="flex items-center gap-1 text-[10px] font-mono text-muted-foreground/50 tracking-widest mb-6 hover:text-foreground transition-colors"
-          >
-            <ArrowLeft size={10} /> BACK
-          </button>
-
-          <div className="text-center mb-6">
-            <h1 className="text-2xl font-display font-bold text-foreground tracking-tight">
-              ENTER CODE
-            </h1>
-            <p className="text-[10px] font-mono text-muted-foreground/50 tracking-wide mt-2 leading-relaxed max-w-[240px] mx-auto">
-              Enter the code from your email sent to {email}. It expires in 10 minutes.
-            </p>
-            <p className="text-[9px] font-mono text-muted-foreground/40 tracking-wide mt-2 max-w-[240px] mx-auto">
-              Use the newest code we sent. If you resend, all older codes stop working.
-            </p>
-          </div>
-
-          {/* Single alphanumeric code input — token from Supabase magiclink
-              flow is currently 8 chars, may include letters. */}
-          <div className="flex justify-center mb-6">
-            <input
-              ref={otpInputRef}
-              type="text"
-              inputMode="text"
-              autoCapitalize="characters"
-              autoCorrect="off"
-              spellCheck={false}
-              maxLength={12}
-              value={otpCode}
-              onChange={(e) => handleOtpChange(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') handleVerifyOtp(); }}
-              placeholder="CODE"
-              className="w-full h-12 text-center text-lg font-mono font-bold tracking-[0.4em] bg-muted/40 border border-border rounded-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary/30 transition-all"
-              autoComplete="one-time-code"
-            />
-          </div>
-
-          <button
-            onClick={handleVerifyOtp}
-            disabled={loading || otpCode.trim().length < 6}
-            className="w-full flex items-center justify-center gap-2 py-3 rounded-sm bg-primary text-primary-foreground font-mono text-[11px] tracking-widest hover:bg-primary/90 disabled:opacity-50 transition-colors"
-          >
-            VERIFY
-            <ArrowRight size={12} />
-          </button>
-
-          <div className="text-center mt-4">
-            <button
-              onClick={() => sendOtp('otp-resend-button')}
-              disabled={loading || resendCooldown > 0}
-              className="text-[10px] font-mono text-primary/60 hover:text-primary transition-colors disabled:opacity-30"
-            >
-              {resendCooldown > 0 ? `RESEND CODE (${resendCooldown}s)` : 'RESEND CODE'}
-            </button>
-          </div>
-
-          {otpAttempts >= 5 && (
-            <p className="text-center mt-3 text-[9px] font-mono text-destructive/80">
-              Too many attempts. Please request a new code.
-            </p>
-          )}
-        </motion.div>
-      </div>
-    );
+  const signup = mode === 'signup';
+  function switchTo(next: 'login' | 'signup', nextStep: Step = 'entry') {
+    setStep(nextStep);
+    setMode(next);
+    setErrorMessage('');
+    setPassword('');
+    setOtpCode('');
+    setOtpAttempts(0);
   }
+  const error = errorMessage && <p role="alert" className="account-error">{errorMessage}</p>;
+  const previewNote = preview && <p className="account-preview">Preview only. Sign-in and registration are disabled.</p>;
+  const emailField = (
+    <label>Email
+      <input type="email" name="email" value={preview && step === 'code-request' ? 'casey@example.invalid' : email} onChange={e => setEmail(e.target.value)}
+        autoComplete="email" autoCapitalize="none" required readOnly={preview || loading} />
+    </label>
+  );
+  const back = <div className="account-switch"><button disabled={loading} onClick={() => switchTo('login')}>Back to sign in</button></div>;
 
-  // ─── Password login screen (mobile) ───
-  if (native && step === 'password-login') {
-    return (
-      <div
-        className="brand-blue min-h-screen bg-background flex items-center justify-center px-4"
-        style={{
-          paddingTop: 'max(4rem, calc(env(safe-area-inset-top, 0px) + 3rem))',
-          paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
-        }}
-      >
-        <motion.div
-          key="pw"
-          initial={{ opacity: 0, x: 40 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: -40 }}
-          transition={transition}
-          className="w-full max-w-xs"
-        >
-          <button
-            onClick={() => setStep('entry')}
-            className="flex items-center gap-1 text-[10px] font-mono text-muted-foreground/50 tracking-widest mb-6 hover:text-foreground transition-colors"
-          >
-            <ArrowLeft size={10} /> BACK
-          </button>
-
-          <div className="text-center mb-6">
-            <h1 className="text-2xl font-display font-bold text-foreground tracking-tight">
-              SPACETIME
-            </h1>
-            <p className="text-[10px] font-mono text-muted-foreground/50 tracking-widest mt-1">
-              {mode === 'login' ? 'SIGN IN WITH PASSWORD' : 'CREATE ACCOUNT'}
-            </p>
-          </div>
-
-          <form onSubmit={handleEmailAuth} className="space-y-3">
-            {mode === 'signup' && (
-              <div className="relative">
-                <User size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground/40" />
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Name"
-                  className="w-full bg-muted/40 border border-border rounded-sm pl-8 pr-3 py-2.5 text-sm font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:ring-1 focus:ring-primary/30"
-                />
-              </div>
-            )}
-            <div className="relative">
-              <Mail size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground/40" />
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Email"
-                required
-                className="w-full bg-muted/40 border border-border rounded-sm pl-8 pr-3 py-2.5 text-sm font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:ring-1 focus:ring-primary/30"
-              />
-            </div>
-            <div className="relative">
-              <Lock size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground/40" />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Password"
-                required
-                minLength={6}
-                className="w-full bg-muted/40 border border-border rounded-sm pl-8 pr-3 py-2.5 text-sm font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:ring-1 focus:ring-primary/30"
-              />
-            </div>
-            {mode === 'login' && (
-              <div className="text-right">
-                <button
-                  type="button"
-                  onClick={() => { setStep('entry'); void sendOtp('password-login-inline-link'); }}
-                  disabled={loading}
-                  className="text-[9px] font-mono text-primary/60 hover:text-primary hover:underline transition-colors disabled:opacity-50"
-                >
-                  FORGOT? EMAIL ME A CODE
-                </button>
-              </div>
-            )}
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full flex items-center justify-center gap-2 py-2.5 rounded-sm bg-primary text-primary-foreground font-mono text-[11px] tracking-widest hover:bg-primary/90 disabled:opacity-50 transition-colors"
-            >
-              {mode === 'login' ? 'SIGN IN' : 'CREATE ACCOUNT'}
-              <ArrowRight size={12} />
-            </button>
-          </form>
-
-          <p className="text-center mt-4 text-[10px] font-mono text-muted-foreground/40">
-            {mode === 'login' ? "Don't have an account?" : 'Already have an account?'}{' '}
-            <button onClick={() => setMode(mode === 'login' ? 'signup' : 'login')} className="text-primary hover:underline">
-              {mode === 'login' ? 'Sign up' : 'Sign in'}
-            </button>
-          </p>
-        </motion.div>
+  if (step === 'confirm') return (
+    <AccountPage action={back} title="Check your email" description={<>Follow the link we sent to {email} to finish creating your account.</>}>
+      {error}
+      {resent && <p role="status">Confirmation email sent again. Check your spam folder, too.</p>}
+      <div className="account-secondary">
+        <button disabled={loading || confirmationWait > 0} onClick={resendConfirmation}>
+          {confirmationWait ? `Resend in ${confirmationWait}s` : loading ? 'Sending…' : 'Resend confirmation email'}
+        </button>
+        <button disabled={loading} onClick={() => switchTo('signup')}>Change email</button>
       </div>
-    );
-  }
-
-  // ─── Native mobile entry screen ───
-  if (native && step === 'entry') {
-    return (
-      <div
-        className="brand-blue min-h-screen bg-background flex items-center justify-center px-4"
-        style={{
-          paddingTop: 'max(4rem, calc(env(safe-area-inset-top, 0px) + 3rem))',
-          paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
-        }}
-      >
-        <motion.div
-          key="entry"
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={transition}
-          className="w-full max-w-xs"
-        >
-          <div className="text-center mb-8">
-            <h1 className="text-2xl font-display font-bold text-foreground tracking-tight">
-              SPACETIME
-            </h1>
-            <p className="text-[11px] font-mono text-muted-foreground/50 tracking-widest mt-1">
-              SIGN IN
-            </p>
-          </div>
-
-          {/* Email input */}
-          <div className="relative mb-4">
-            <Mail size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground/40" />
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Email"
-              className="w-full bg-muted/40 border border-border rounded-sm pl-8 pr-3 py-2.5 text-sm font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:ring-1 focus:ring-primary/30"
-            />
-          </div>
-
-          {/* Primary: Send code */}
-          <button
-            onClick={() => void sendOtp('entry-primary-button')}
-            disabled={loading || !email}
-            className="w-full flex items-center justify-center gap-2 py-3 rounded-sm bg-primary text-primary-foreground font-mono text-[11px] tracking-widest hover:bg-primary/90 disabled:opacity-50 transition-colors mb-3"
-          >
-            SEND ME A CODE
-            <ArrowRight size={12} />
-          </button>
-
-          {/* Secondary: Password login */}
-          <button
-            onClick={() => setStep('password-login')}
-            className="w-full py-2.5 rounded-sm border border-border text-muted-foreground font-mono text-[10px] tracking-widest hover:bg-muted/30 transition-colors"
-          >
-            SIGN IN WITH PASSWORD
-          </button>
-
-          <div className="text-center mt-6 flex items-center justify-center gap-4">
-            <a href="/privacy" className="text-[9px] font-mono text-muted-foreground/30 tracking-wider hover:text-foreground transition-colors">
-              PRIVACY
-            </a>
-            <a href="/terms" className="text-[9px] font-mono text-muted-foreground/30 tracking-wider hover:text-foreground transition-colors">
-              TERMS
-            </a>
-          </div>
-        </motion.div>
+    </AccountPage>
+  );
+  if (step === 'code-request') return (
+    <AccountPage action={back} title="Sign in with a code" description="Use the email on your Spacetime account. You can set a new password after signing in.">
+      <form onSubmit={e => { e.preventDefault(); void sendOtp(); }}>
+        {emailField}
+        {error}
+        <button className="lp-button" disabled={loading || resendCooldown > 0}>
+          {resendCooldown ? `Send again in ${resendCooldown}s` : loading ? 'Sending…' : 'Email me a code'}
+        </button>
+      </form>
+      {previewNote}
+    </AccountPage>
+  );
+  if (step === 'otp') return (
+    <AccountPage action={back} title="Check your email" description={<>Enter the newest code sent to {preview ? 'casey@example.invalid' : email}.</>}>
+      <form onSubmit={e => { e.preventDefault(); void handleVerifyOtp(); }}>
+        <label>Sign-in code
+          <input ref={otpInputRef} autoComplete="one-time-code" autoCorrect="off" autoCapitalize="none"
+            spellCheck={false} required value={otpCode} onChange={e => handleOtpChange(e.target.value)}
+            readOnly={loading || preview} />
+        </label>
+        {otpAttempts >= 5 && !errorMessage ? <p role="alert" className="account-error">Too many attempts. Request a new code.</p> : error}
+        <button className="lp-button" disabled={loading || otpAttempts >= 5 || otpCode.length < 6}>
+          {loading ? 'Checking…' : 'Sign in'}
+        </button>
+      </form>
+      <div className="account-secondary">
+        <button disabled={loading || resendCooldown > 0} onClick={() => void sendOtp()}>
+          {resendCooldown ? `Resend in ${resendCooldown}s` : 'Resend code'}
+        </button>
+        <button disabled={loading} onClick={() => switchTo('login', 'code-request')}>Change email</button>
       </div>
-    );
-  }
+      {previewNote}
+    </AccountPage>
+  );
 
-  // ─── Web (desktop) auth — unchanged ───
   return (
-    <div
-      className="brand-blue min-h-screen bg-background flex items-center justify-center px-4"
-      style={{
-        paddingTop: 'max(4rem, calc(env(safe-area-inset-top, 0px) + 3rem))',
-        paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
-      }}
-    >
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={transition}
-        className="w-full max-w-xs"
-      >
-        <div className="text-center mb-8">
-          <h1 className="text-2xl font-display font-bold text-foreground tracking-tight">
-            SPACETIME
-          </h1>
-          <p className="text-[11px] font-mono text-muted-foreground/50 tracking-widest mt-1">
-            {mode === 'login' ? 'SIGN IN' : 'CREATE ACCOUNT'}
-          </p>
-        </div>
-
-        {/* Google */}
-        <>
-          <button
-            onClick={handleGoogle}
-            disabled={loading}
-            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-sm border border-border bg-card text-foreground font-mono text-[11px] tracking-wider hover:bg-muted/50 transition-colors disabled:opacity-50 mb-4"
-          >
-            <svg viewBox="0 0 24 24" width="14" height="14">
+    <AccountPage title={signup ? 'Create an account' : 'Welcome back'}
+      description={signup ? 'Free for 30 days. No card required. You choose whether to subscribe.' : showApple ? 'Use the same sign-in method on every device to see your schedule.' : 'Use the same email on every device to see your schedule.'}
+      action={<div className="account-switch">
+        <span>{signup ? 'Already have an account?' : 'New to Spacetime?'} </span>
+        <button disabled={loading} onClick={() => switchTo(signup ? 'login' : 'signup')}>{signup ? 'Sign in' : 'Sign up'}</button>
+      </div>}>
+      {(!native || usesOwnedAuth) && <>
+        {showApple && (
+          <button type="button" className="lp-button account-apple" onClick={handleApple} disabled={loading || preview}>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+              <path d="M17.05 12.54c-.03-2.86 2.34-4.25 2.45-4.32-1.34-1.96-3.42-2.23-4.16-2.25-1.75-.18-3.45 1.05-4.34 1.05-.91 0-2.29-1.03-3.77-1-1.91.03-3.7 1.14-4.68 2.86-2.02 3.5-.51 8.65 1.42 11.48.97 1.39 2.1 2.94 3.58 2.88 1.45-.06 1.99-.92 3.74-.92 1.74 0 2.25.92 3.76.89 1.55-.03 2.53-1.4 3.46-2.8 1.12-1.59 1.57-3.16 1.59-3.24-.04-.01-3.02-1.15-3.05-4.63ZM14.2 4.1c.77-.96 1.3-2.26 1.15-3.58-1.12.05-2.53.78-3.34 1.72-.72.83-1.36 2.18-1.2 3.45 1.26.09 2.58-.64 3.39-1.59Z" />
+            </svg>
+            Continue with Apple
+          </button>
+        )}
+        <button className="lp-button account-provider" onClick={handleGoogle} disabled={loading || preview}>
+            <svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18">
               <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 01-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z"/>
               <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
               <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
               <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
             </svg>
-            Continue with Google
-          </button>
-
-          <div className="flex items-center gap-3 mb-4">
-            <div className="flex-1 h-px bg-border/50" />
-            <span className="text-[9px] font-mono text-muted-foreground/30 tracking-widest">OR</span>
-            <div className="flex-1 h-px bg-border/50" />
-          </div>
-        </>
-
-        {/* Email form */}
-        <form onSubmit={handleEmailAuth} className="space-y-3">
-          {mode === 'signup' && (
-            <div className="relative">
-              <User size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground/40" />
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Name"
-                className="w-full bg-muted/40 border border-border rounded-sm pl-8 pr-3 py-2.5 text-sm font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:ring-1 focus:ring-primary/30"
-              />
-            </div>
-          )}
-          <div className="relative">
-            <Mail size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground/40" />
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Email"
-              required
-              className="w-full bg-muted/40 border border-border rounded-sm pl-8 pr-3 py-2.5 text-sm font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:ring-1 focus:ring-primary/30"
-            />
-          </div>
-          <div className="relative">
-            <Lock size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground/40" />
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Password"
-              required
-              minLength={6}
-              className="w-full bg-muted/40 border border-border rounded-sm pl-8 pr-3 py-2.5 text-sm font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:ring-1 focus:ring-primary/30"
-            />
-          </div>
-          {mode === 'login' && (
-            <div className="text-right">
-              <button
-                type="button"
-                onClick={() => void sendOtp('password-login-text-link')}
-                disabled={loading}
-                className="text-[9px] font-mono text-primary/60 hover:text-primary hover:underline transition-colors disabled:opacity-50"
-              >
-                FORGOT? EMAIL ME A CODE
-              </button>
-            </div>
-          )}
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-sm bg-primary text-primary-foreground font-mono text-[11px] tracking-widest hover:bg-primary/90 disabled:opacity-50 transition-colors"
-          >
-            {mode === 'login' ? 'SIGN IN' : 'CREATE ACCOUNT'}
-            <ArrowRight size={12} />
-          </button>
-        </form>
-
-        {/* Email me a code instead — passwordless OTP */}
-        {mode === 'login' && (
-          <button
-            type="button"
-            onClick={() => sendOtp('entry-secondary-button')}
-            disabled={loading}
-            className="w-full mt-3 py-2.5 rounded-sm border border-border text-muted-foreground hover:text-foreground font-mono text-[10px] tracking-widest hover:bg-muted/30 transition-colors disabled:opacity-50"
-          >
-            EMAIL ME A CODE INSTEAD
-          </button>
-        )}
-
-        <p className="text-center mt-4 text-[10px] font-mono text-muted-foreground/40">
-          {mode === 'login' ? "Don't have an account?" : 'Already have an account?'}{' '}
-          <button onClick={() => setMode(mode === 'login' ? 'signup' : 'login')} className="text-primary hover:underline">
-            {mode === 'login' ? 'Sign up' : 'Sign in'}
-          </button>
-        </p>
-
-        <div className="text-center mt-6 flex items-center justify-center gap-4">
-          <a href="/privacy" className="text-[9px] font-mono text-muted-foreground/30 tracking-wider hover:text-foreground transition-colors">
-            PRIVACY
-          </a>
-          <a href="/terms" className="text-[9px] font-mono text-muted-foreground/30 tracking-wider hover:text-foreground transition-colors">
-            TERMS
-          </a>
-        </div>
-      </motion.div>
-    </div>
+          Continue with Google
+        </button>
+        <div className="account-divider">or</div>
+      </>}
+      <form onSubmit={handleEmailAuth}>
+        {signup && <label><span>Name <small>(optional)</small></span>
+          <input autoComplete="name" name="name" value={name} readOnly={preview || loading} onChange={e => setName(e.target.value)} />
+        </label>}
+        {emailField}
+        <label><span>Password {signup && <small>(6 or more characters)</small>}</span>
+          <input type="password" name="password" autoComplete={signup ? 'new-password' : 'current-password'}
+            required minLength={6} value={password} readOnly={preview || loading} onChange={e => setPassword(e.target.value)} />
+        </label>
+        {error}
+        <button className="lp-button" disabled={loading || preview}>
+          {loading ? 'Please wait…' : signup ? 'Start free trial' : 'Sign in'}<ArrowUpRight aria-hidden="true" />
+        </button>
+      </form>
+      {!signup && <div className="account-secondary">
+        <button disabled={loading} onClick={() => switchTo('login', 'code-request')}>Forgot password? Sign in with a code</button>
+      </div>}
+      {previewNote}
+    </AccountPage>
   );
 }

@@ -49,7 +49,7 @@ export const useTimezoneStore = create<TimezoneState>()(
       checkInsEnabled: true,
       checkInThreshold: 3,
       checkInsMigratedFromMobility: false,
-      notificationLevel: 'important',
+      notificationLevel: 'manual',
       persistentOverdue: false,
       showCompletedTasks: true,
       comfortMode: false,

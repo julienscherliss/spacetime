@@ -1,0 +1,25 @@
+.sign-in-methods {
+  color: var(--paper-ink);
+  font: 400 16px/1.4 var(--paper-font);
+  letter-spacing: -.02em;
+  padding: 4px 0 12px;
+  overflow-wrap: anywhere;
+}
+.sign-in-methods p, .sign-in-methods .method-status { font-size: 14px; color: var(--paper-dim); }
+.sign-in-methods .method-email { font-size: 16px; color: var(--paper-ink); margin-bottom: 3px; }
+.sign-in-methods .method-row, .sign-in-methods .method-confirm > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.sign-in-methods .method-row { min-height: 50px; border-bottom: 1px solid var(--paper-line); }
+.sign-in-methods p + .method-row { margin-top: 12px; border-top: 1px solid var(--paper-line); }
+.sign-in-methods .method-row > span:first-child { margin-right: auto; }
+.sign-in-methods button { min-height: 44px; min-width: 44px; text-align: right; font-size: 14px; }
+.sign-in-methods button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.sign-in-methods button:disabled { opacity: .55; }
+.sign-in-methods .method-confirm, .sign-in-methods .method-notice { padding: 14px 0 2px; color: var(--paper-ink); }
+.sign-in-methods .method-confirm > div { margin-top: 10px; justify-content: flex-end; gap: 20px; flex-wrap: wrap; }
+.sign-in-methods .method-confirm button:last-child {
+  padding: 0 16px; border-radius: 7px; background: var(--paper-ink); color: var(--paper-fill);
+}

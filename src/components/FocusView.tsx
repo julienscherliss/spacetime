@@ -7,8 +7,7 @@ import { useTimezoneStore } from '@/store/timezoneStore';
 import { toast } from 'sonner';
 import { canAdjustFocusTask, continueLater, extendFocusTask, FOCUS_GRACE_MINUTES, getContinueLaterSplit } from '@/lib/focusActions';
 import { scheduleLibraryItem } from '@/lib/scheduleLibraryItem';
-import { removeAttachmentFile } from '@/lib/attachmentUrl';
-import { supabase } from '@/integrations/supabase/client';
+import { uploadAttachments, attachmentMimeType } from '@/lib/attachmentFiles';
 import { useCurrentTime, timeToMinutes, minutesToTime, snapTo15, formatTime12h } from '@/hooks/useCurrentTime';
 import { ChevronUp, ChevronDown, Paperclip, ExternalLink, Pencil, Plus, Tag, Clock, CalendarDays, Check, X } from 'lucide-react';
 import { AttachmentLightbox } from '@/components/AttachmentLightbox';
@@ -883,32 +882,25 @@ function TaskDetailPanel({
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length || isUploading) return;
     setIsUploading(true);
     try {
-      const next = [...attachments];
-      for (const file of Array.from(files)) {
-        const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-        const filePath = `${task.id}/${safeName}`;
-        const { error } = await supabase.storage.from('task-attachments').upload(filePath, file);
-        if (error) throw error;
-        const uploaded = { name: file.name, url: '', type: file.type, path: filePath };
-        next.push(uploaded);
-      }
-      onUpdateTask(task.id, { attachments: next });
-    } catch (err) {
-      console.error('Upload failed:', err);
-      toast.error('Could not attach file');
+      await uploadAttachments(files, { id: task.id, kind: 'task' },
+        attachment => {
+          const current = useTaskStore.getState().tasks.find(t => t.id === task.id);
+          if (current) onUpdateTask(task.id, { attachments: [...(current.attachments || []), attachment] });
+        }, message => toast.error(message));
+    } catch {
+      toast.error('Could not attach files. Try again.');
     } finally {
       setIsUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
-  const removeAttachment = async (index: number) => {
-    const att = attachments[index];
-    await removeAttachmentFile(att);
+  // Unlink only: a transferred or recurring task can share the same file.
+  const removeAttachment = (index: number) => {
     onUpdateTask(task.id, { attachments: attachments.filter((_, i) => i !== index) });
   };
 

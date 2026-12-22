@@ -14,6 +14,12 @@ export type Database = {
   }
   public: {
     Tables: {
+      account_continuity: {
+        Row: { user_id: string; revision: number; progress: Json | null; tag_defaults: Json }
+        Insert: { user_id: string; revision?: number; progress?: Json | null; tag_defaults?: Json }
+        Update: { revision?: number; progress?: Json | null; tag_defaults?: Json }
+        Relationships: []
+      }
       audit_log: {
         Row: {
           action: string
@@ -537,6 +543,7 @@ export type Database = {
         Row: {
           archived: boolean
           created_at: string
+          parent_value: string | null
           icon: string | null
           id: string
           label: string
@@ -547,6 +554,7 @@ export type Database = {
         Insert: {
           archived?: boolean
           created_at?: string
+          parent_value?: string | null
           icon?: string | null
           id?: string
           label: string
@@ -557,6 +565,7 @@ export type Database = {
         Update: {
           archived?: boolean
           created_at?: string
+          parent_value?: string | null
           icon?: string | null
           id?: string
           label?: string
@@ -1040,6 +1049,8 @@ export type Database = {
           priority: number
           recurrence: Json | null
           recurrence_exceptions: string[]
+          reminder_offsets: number[]
+          reminders_muted: boolean
           recurrence_parent_id: string | null
           series_id: string | null
           source_calendar_id: string | null
@@ -1080,6 +1091,8 @@ export type Database = {
           priority?: number
           recurrence?: Json | null
           recurrence_exceptions?: string[]
+          reminder_offsets?: number[]
+          reminders_muted?: boolean
           recurrence_parent_id?: string | null
           series_id?: string | null
           source_calendar_id?: string | null
@@ -1120,6 +1133,8 @@ export type Database = {
           priority?: number
           recurrence?: Json | null
           recurrence_exceptions?: string[]
+          reminder_offsets?: number[]
+          reminders_muted?: boolean
           recurrence_parent_id?: string | null
           series_id?: string | null
           source_calendar_id?: string | null

@@ -1,9 +1,11 @@
+import { tagHierarchy, type TagNode } from '@/lib/tagHierarchy';
 import type { Task } from '@/store/taskStore';
 
 export const DIRECT_TAG_SUFFIX = '\u0000uncategorized';
 
-export function tagMatches(category: string | undefined, tag: string) {
+export function tagMatches(category: string | undefined, tag: string, tags?: readonly TagNode[]) {
   if (!tag) return !category;
+  if (tags) return !!category && tagHierarchy(tags).contains(tag, category);
   return category === tag || !!category?.startsWith(tag + '/');
 }
 

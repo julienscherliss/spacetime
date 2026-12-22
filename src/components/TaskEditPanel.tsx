@@ -1,5 +1,6 @@
+import { useTaskStudy } from './TaskStudy';
 import { taskTitleFields, finishTaskCapture, finishLibraryCapture } from '@/lib/titleCapture';
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useMemo, useLayoutEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTaskStore, Priority, RecurrencePattern, CustomUnit, NthWeekday, NthWeek } from '@/store/taskStore';
 import { useCheckInsStore } from '@/store/checkInsStore';
@@ -8,9 +9,8 @@ import { X, Trash2, Repeat, ChevronDown, CircleDashed, Link, Unlink, Clock, Cale
 import { GroupNamePrompt } from '@/components/GroupNamePrompt';
 import { AttachmentLightbox } from '@/components/AttachmentLightbox';
 import { AttachmentThumb } from '@/components/AttachmentThumb';
-import { removeAttachmentFile } from '@/lib/attachmentUrl';
+import { uploadAttachments, attachmentMimeType, type TaskAttachment } from '@/lib/attachmentFiles';
 import { useTimezoneStore } from '@/store/timezoneStore';
-import { supabase } from '@/integrations/supabase/client';
 import { libraryFieldsFromTask, useLibraryStore } from '@/store/libraryStore';
 import { useLibraryDuePrompt } from '@/components/LibraryDueDatePrompt';
 import { IconPicker } from '@/components/IconPicker';
@@ -24,6 +24,8 @@ import { formatTime12h } from '@/hooks/useCurrentTime';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar as CalendarPicker } from '@/components/ui/calendar';
 import { DurationPicker } from '@/components/ScrollWheelPicker';
+import { endDraft, endLabel, RepeatEnd } from './RepeatEnd';
+import { lastOccurrence } from '../../shared/taskRecurrence';
 import { format, differenceInCalendarDays } from 'date-fns';
 import { getAppClock } from '@/lib/appEntryDestination';
 import { formatMinutes } from '@/lib/analytics';
@@ -83,6 +85,11 @@ function recurrenceToType(r?: RecurrencePattern): string {
 }
 
 function recurrenceLabel(r?: RecurrencePattern): string {
+  const label = frequencyLabel(r);
+  return r?.end ? `${label} · Until ${endLabel(r.end)}` : label;
+}
+
+function frequencyLabel(r?: RecurrencePattern): string {
   if (!r) return 'No repeat';
   switch (r.type) {
     case 'daily': return 'Daily';
@@ -147,6 +154,7 @@ function getDomain(url: string): string {
 }
 
 export function TaskEditPanel() {
+  const study = useTaskStudy();
   const {
     tasks, editingTaskId, setEditingTask, updateTask, updateFutureInstances, updateLinkedSeries,
     deleteTask, deleteFutureInstances, deleteRecurrenceSeries, removeInstances,
@@ -203,6 +211,11 @@ export function TaskEditPanel() {
   // Per-priority chip color: always use the scheme's FILL color so the chip
   // matches exactly what the user picked in the theme editor.
   const getPriorityColor = (p: Priority): string => activeScheme.priorities[p].fill;
+  const root = task?.recurrenceParentId && !task.detachedFromSeries
+    ? tasks.find(t => t.id === task.recurrenceParentId) ?? task : task;
+  const start = root?.originalDate || root?.date || format(new Date(), 'yyyy-MM-dd');
+  const minEnd = task?.originalDate || task?.date || start;
+  const [ending, setEnding] = useState(() => endDraft(minEnd, root?.recurrence?.end));
   const [recurrenceType, setRecurrenceType] = useState(recurrenceToType(task?.recurrence));
   const [weeklyDays, setWeeklyDays] = useState<number[]>(() => {
     if (task?.recurrence?.type === 'weekly') return task.recurrence.days;
@@ -241,12 +254,16 @@ export function TaskEditPanel() {
   const [showDurationPicker, setShowDurationPicker] = useState(false);
   const [durationEdited, setDurationEdited] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const [attachments, setAttachments] = useState<{ name: string; url: string; type: string }[]>(
+  const [attachments, setAttachments] = useState<TaskAttachment[]>(
     task?.attachments || []
   );
   const [isUploading, setIsUploading] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
-  const [reminders, setReminders] = useState<number[]>(task?.reminders || []);
+  // Follow a reminder edited on another device until this editor has its
+  // own change. An unrelated title edit must not restore a stale offset.
+  const [reminderDraft, setReminderDraft] = useState<{ offsets: number[]; muted: boolean } | null>(null);
+  const reminders = reminderDraft?.offsets ?? task?.reminders ?? [];
+  const remindersMuted = reminderDraft?.muted ?? task?.remindersMuted ?? false;
   const [showReminderModal, setShowReminderModal] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   
@@ -283,6 +300,7 @@ export function TaskEditPanel() {
       setIsRoutine(task.isRoutine === true && task.type === 'recurring');
       setIsLinked(task.recurrence ? true : (task.linked || false));
       setRecurrenceType(recurrenceToType(task.recurrence));
+      setEnding(endDraft(minEnd, root?.recurrence?.end));
       const taskDay = task.date ? new Date(task.date + 'T12:00:00').getDay() : new Date().getDay();
       setWeeklyDays(
         task.recurrence?.type === 'weekly' ? task.recurrence.days :
@@ -319,7 +337,7 @@ export function TaskEditPanel() {
       setAttachments(task.attachments || []);
       setLightboxIndex(null);
       setIsUploading(false);
-      setReminders(task.reminders || []);
+      setReminderDraft(null);
       setShowReminderModal(false);
       seedFromText(task.title);
       hydratedTaskIdRef.current = task.id;
@@ -335,20 +353,20 @@ export function TaskEditPanel() {
     }
   }, [task?.id, isMobile]);
 
-  const buildRecurrence = (): RecurrencePattern | undefined => {
+  const pattern = useMemo((): RecurrencePattern | undefined => {
     const taskDay = task?.date ? new Date(task.date + 'T12:00:00').getDay() : new Date().getDay();
     switch (recurrenceType) {
       case 'none': return undefined;
       case 'daily': return { type: 'daily' };
       case 'weekdays': return { type: 'weekdays' };
       case 'weekly': return { type: 'weekly', days: weeklyDays.length > 0 ? weeklyDays : [taskDay] };
-      case 'monthly': return { type: 'monthly', dayOfMonth: new Date((task?.date || '') + 'T12:00:00').getDate() };
+      case 'monthly': return { type: 'monthly', dayOfMonth: new Date(start + 'T12:00:00').getDate() };
       case 'monthlyNth': {
         const positions = nthPositions.length > 0 ? nthPositions : [{ week: 1 as NthWeek, day: taskDay }];
         return { type: 'monthlyNth', positions };
       }
       case 'yearly': {
-        const d = new Date((task?.date || '') + 'T12:00:00');
+        const d = new Date(start + 'T12:00:00');
         return { type: 'yearly', month: d.getMonth(), dayOfMonth: d.getDate() };
       }
       case 'custom': {
@@ -364,10 +382,30 @@ export function TaskEditPanel() {
       }
       default: return undefined;
     }
+  }, [recurrenceType, task?.date, start, weeklyDays, nthPositions, customInterval, customUnit]);
+
+  const until = useMemo(() => pattern && ending.mode === 'after'
+    ? lastOccurrence(pattern, start, Number(ending.count)) : ending.date, [pattern, start, ending]);
+  const invalidEnd = !!pattern && ending.mode !== 'never' &&
+    (!until || !/^\d{4}-\d{2}-\d{2}$/.test(until) || until < minEnd);
+  const end = !invalidEnd && ending.mode !== 'never' && until
+    ? { on: until, ...(ending.mode === 'after' ? { after: Number(ending.count) } : {}) } : undefined;
+  const recurrence = pattern && end ? { ...pattern, end } : pattern;
+
+  const chooseFrequency = (frequency: string) => {
+    setRecurrenceType(frequency);
+    if (frequency === 'none') {
+      setIsRoutine(false);
+      setIsLinked(false);
+      setEnding(endDraft(minEnd));
+      setShowRecurrence(false);
+    } else if (frequency === 'weekly' && task?.date) {
+      const day = new Date(task.date + 'T12:00:00').getDay();
+      if (!weeklyDays.includes(day)) setWeeklyDays([day]);
+    }
   };
 
   const getUpdates = (overrideSubtasks?: Subtask[]) => {
-    const recurrence = buildRecurrence();
     const parentId = task?.recurrenceParentId || task?.id;
     const seriesId = task?.seriesId || parentId;
     const finalSubtasks = overrideSubtasks ?? subtasks;
@@ -393,7 +431,8 @@ export function TaskEditPanel() {
       ...(live.duration !== undefined ? { duration: live.duration } : {}),
       ...(live.time && !task?.inWaitingRoom ? { time: live.time } : {}),
       icon: taskIcon || undefined,
-      reminders: reminders.length > 0 ? reminders : undefined,
+      reminders: remindersMuted ? [] : reminders,
+      remindersMuted,
       attachments: attachments.length > 0 ? attachments : undefined,
     };
   };
@@ -419,6 +458,12 @@ export function TaskEditPanel() {
   };
 
   const handleSave = () => {
+    if (invalidEnd) {
+      setShowSettings(true);
+      setShowRecurrence(true);
+      toast.error('Check when this repeat ends.');
+      return false;
+    }
     if (!task) return;
     if (hydratedTaskIdRef.current !== task.id) return;
     // Flush any text the user typed in the "add subtask" field but never pressed Enter on.
@@ -432,7 +477,6 @@ export function TaskEditPanel() {
     const parentId = task.recurrenceParentId || task.id;
     const hadRecurrence = !!task.recurrence;
     const hasRecurrence = !!updates.recurrence;
-    const hasRecurrenceChange = JSON.stringify(task.recurrence) !== JSON.stringify(updates.recurrence);
     const wasLinked = task.linked !== false;
 
     // Linked + recurring → propagate edits to all future occurrences automatically.
@@ -443,9 +487,10 @@ export function TaskEditPanel() {
       // too) — not just future ones — so a new alert is reflected across
       // every event in the series unless an instance is unlinked.
       const remindersChanged =
-        JSON.stringify(task.reminders || []) !== JSON.stringify(updates.reminders || []);
+        JSON.stringify(task.reminders || []) !== JSON.stringify(updates.reminders || []) ||
+        !!task.remindersMuted !== !!updates.remindersMuted;
       if (remindersChanged) {
-        updateLinkedSeries(task.id, { reminders: updates.reminders });
+        updateLinkedSeries(task.id, { reminders: updates.reminders, remindersMuted: updates.remindersMuted });
       }
     } else {
       updateTask(task.id, updates);
@@ -461,17 +506,13 @@ export function TaskEditPanel() {
       return;
     }
 
-    if (hasRecurrence) {
-      if (!task.isRecurrenceInstance && hasRecurrenceChange) {
-        removeInstances(parentId);
-      }
-      syncUpcomingInstances();
-    }
+    if (hasRecurrence) syncUpcomingInstances();
   };
 
   const handleClose = (explicit = false) => {
+    if (isUploading) { toast.info('Wait for the attachment to finish uploading.'); return; }
     if (!explicit && Date.now() - openedAtRef.current < 350) return;
-    handleSave();
+    if (handleSave() === false) return;
     showSaveConfirmation();
     // Start optional native generation after dismissal so even a fast response
     // cannot race this editor. Discard it if another save replaced the draft.
@@ -535,36 +576,31 @@ export function TaskEditPanel() {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [task?.id, isGroup, showReminderModal, showRecurrence, lightboxIndex, showGroupPrompt]);
 
-  const MAX_FILE_SIZE = 25 * 1024 * 1024; // 25MB
-
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0 || !task) return;
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length || isUploading || !task) return;
     setIsUploading(true);
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Not authenticated');
-      for (const file of Array.from(files)) {
-        if (file.size > MAX_FILE_SIZE) {
-          toast.error(`${file.name} exceeds 25MB limit`);
-          continue;
-        }
-        const filePath = `${user.id}/${task.id}/${Date.now()}-${file.name}`;
-        const { error } = await supabase.storage.from('task-attachments').upload(filePath, file);
-        if (error) throw error;
-        setAttachments(prev => [...prev, { name: file.name, url: '', type: file.type, path: filePath } as any]);
-      }
-    } catch (err) {
-      console.error('Upload failed:', err);
+      await uploadAttachments(files, { id: task.id, kind: 'task' },
+        attachment => {
+          const store = useTaskStore.getState();
+          const current = store.tasks.find(t => t.id === task.id);
+          if (!current) return;
+          store.updateTask(task.id, { attachments: [...(current.attachments || []), attachment] });
+          if (hydratedTaskIdRef.current === task.id && store.editingTaskId === task.id) {
+            setAttachments(prev => [...prev, attachment]);
+          }
+        }, message => toast.error(message));
+    } catch {
+      toast.error('Could not attach files. Try again.');
     } finally {
       setIsUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
-  const removeAttachment = async (index: number) => {
-    const att = attachments[index];
-    await removeAttachmentFile(att as any);
+  // Unlink only: a transferred or recurring task can share the same file.
+  const removeAttachment = (index: number) => {
     setAttachments(prev => prev.filter((_, i) => i !== index));
   };
 
@@ -639,7 +675,10 @@ export function TaskEditPanel() {
     ...(!isMobile || dueDate ? [<button key="due" data-active={panel === 'due'} aria-expanded={panel === 'due'} aria-label="Edit due date" title={dueDate ? describeDue(dueDate, new Date(today + 'T12:00:00')).sentence : 'Due date'} className="paper-meta" data-state-tone={dueDays !== null && dueDays < 0 ? 'warning' : dueDate ? 'set' : 'empty'} onClick={()=>togglePanel('due')}><CalendarCheck strokeWidth={1.5}/>{dueDate ? dueLabel : 'Due'}</button>] : []),
     ...(!dueDate && task?.linkedParentLibraryId && task.parentDueDate ? [<span key="parent-due" className="paper-meta" title={`Parent due date: ${task.parentDueDate}`}><CalendarCheck strokeWidth={1.5}/>Parent due {describeDue(task.parentDueDate, new Date(today + 'T12:00:00')).text}</span>] : []),
     ...(!isMobile || taskCategory ? [<button key="tag" data-active={panel === 'tag'} aria-expanded={panel === 'tag'} aria-label="Edit tag" title={tagPath || undefined} className={`paper-meta ${!taskCategory?'missing-tag':''}`} data-state-tone={taskCategory ? 'set' : 'empty'} onClick={()=>togglePanel('tag')}><Tag strokeWidth={1.5}/>{tagLabel || 'Tag'}</button>] : []),
-    ...(reminders.length ? [<button key="reminders" className="paper-meta" data-state-tone="set" aria-label="Edit reminders" title="Reminders" onClick={()=>setShowReminderModal(true)}><Bell strokeWidth={1.5}/>{reminders.length > 1 ? reminders.length : ''}</button>] : []),
+    ...(study && task ? [
+      <study.Controls key={task.id} task={{ ...task, category: taskCategory, reminders, remindersMuted }}
+        onChange={(offsets, muted) => setReminderDraft({ offsets, muted })} />
+    ] : (reminders.length || remindersMuted) ? [<button key="reminders" className="paper-meta" data-state-tone="set" aria-label="Edit reminders" title="Reminders" onClick={()=>setShowReminderModal(true)}><Bell strokeWidth={1.5}/>{reminders.length > 1 ? reminders.length : ''}</button>] : []),
     ...(taskIcon ? [
       <Popover key="icon" open={showAttrIconPicker} onOpenChange={setShowAttrIconPicker}>
         <PopoverTrigger asChild>
@@ -650,7 +689,7 @@ export function TaskEditPanel() {
         </PopoverContent>
       </Popover>
     ] : []),
-    ...(priority ? [
+    ...(!study && priority ? [
       <Popover key="priority" open={showAttrPriorityPicker} onOpenChange={setShowAttrPriorityPicker}>
         <PopoverTrigger asChild>
           <button className="paper-meta" data-state-tone="set" aria-label="Edit priority"><Flag strokeWidth={1.5}/>{PRIORITY_LABELS[priority]}</button>
@@ -660,9 +699,219 @@ export function TaskEditPanel() {
         </PopoverContent>
       </Popover>
     ] : []),
-    ...(recurrenceType !== 'none' ? [<button key="repeat" className="paper-meta" data-state-tone="set" aria-label="Edit repeat" onClick={()=>openSetting(()=>setShowRecurrence(true))}><Repeat strokeWidth={1.5}/>{recurrenceLabel(buildRecurrence())}</button>] : []),
+    ...(recurrenceType !== 'none' ? [<button key="repeat" className="paper-meta" data-state-tone="set" aria-label="Edit repeat" onClick={()=>openSetting(()=>setShowRecurrence(true))}><Repeat strokeWidth={1.5}/>{recurrenceLabel(recurrence)}</button>] : []),
     ...(isRoutine && recurrenceType !== 'none' ? [<button key="routine" className="paper-meta" data-state-tone="set" aria-label="Turn off routine" onClick={()=>setIsRoutine(false)}><ListChecks strokeWidth={1.5}/>Routine</button>] : []),
   ];
+  const repeatPanel = (
+    <AnimatePresence>
+      {showRecurrence && (
+        <motion.div
+          initial={{ height: 0, opacity: 0 }}
+          animate={{ height: 'auto', opacity: 1 }}
+          exit={{ height: 0, opacity: 0 }}
+          transition={{ duration: 0.15 }}
+          data-task-setting-overlay className="task-editor-recurrence overflow-hidden mb-4"
+        >
+          <div className="space-y-1 pl-3 border-l-2 border-border/30">
+            {recurrenceType === 'none' ? RECURRENCE_OPTIONS.map(opt => (
+              <button key={opt.value} type="button" onClick={() => chooseFrequency(opt.value)}
+                className="block w-full text-left py-1.5 px-2 rounded-sm hover:bg-muted/30">
+                {opt.label}
+              </button>
+            )) : (
+              <select aria-label="Repeat frequency" value={recurrenceType}
+                className="w-full bg-transparent" onChange={e => chooseFrequency(e.target.value)}>
+                {RECURRENCE_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+              </select>
+            )}
+
+            {recurrenceType === 'weekly' && (
+              <div className="pt-2">
+                <div className="flex gap-1">
+                  {DAY_LABELS.map((label, i) => (
+                    <button
+                      key={i}
+                      onClick={() => {
+                        setWeeklyDays(prev =>
+                          prev.includes(i)
+                            ? prev.length > 1 ? prev.filter(d => d !== i) : prev
+                            : [...prev, i]
+                        );
+                      }}
+                      className={`w-7 h-7 rounded-sm text-[8px] font-mono transition-colors ${
+                        weeklyDays.includes(i)
+                          ? 'bg-primary/10 text-primary border border-primary/20'
+                          : 'text-muted-foreground/40 border border-border hover:border-border'
+                      }`}
+                    >
+                      {label[0]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {recurrenceType === 'monthlyNth' && (
+              <div className="pt-2 space-y-2">
+                <div className="text-[8px] font-mono tracking-wider text-muted-foreground/50">
+                  PICK ONE OR MORE
+                </div>
+                {NTH_WEEK_LABELS.map((wk) => (
+                  <div key={wk.value} className="flex items-center gap-1.5">
+                    <span className="w-7 text-[8px] font-mono tracking-wider text-muted-foreground/60">
+                      {wk.label}
+                    </span>
+                    <div className="flex gap-0.5 flex-1">
+                      {DAY_LABELS.map((label, dayIdx) => {
+                        const isOn = nthPositions.some(
+                          (p) => p.week === wk.value && p.day === dayIdx,
+                        );
+                        return (
+                          <button
+                            key={dayIdx}
+                            onClick={() => {
+                              setNthPositions((prev) => {
+                                const exists = prev.some(
+                                  (p) => p.week === wk.value && p.day === dayIdx,
+                                );
+                                if (exists) {
+                                  const next = prev.filter(
+                                    (p) => !(p.week === wk.value && p.day === dayIdx),
+                                  );
+                                  return next.length > 0 ? next : prev;
+                                }
+                                return [...prev, { week: wk.value, day: dayIdx }];
+                              });
+                            }}
+                            className={`flex-1 h-6 rounded-sm text-[8px] font-mono transition-colors ${
+                              isOn
+                                ? 'bg-primary/10 text-primary border border-primary/20'
+                                : 'text-muted-foreground/40 border border-border hover:border-border'
+                            }`}
+                          >
+                            {label[0]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {recurrenceType === 'custom' && (
+              <div className="pt-2 space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    value={customInterval}
+                    onChange={(e) => setCustomInterval(Math.max(1, Number(e.target.value)))}
+                    min={1}
+                    className="w-12 bg-muted/50 border border-border rounded-sm px-2 py-1.5 text-[10px] font-mono text-foreground text-center focus:outline-none"
+                  />
+                  <div className="flex gap-0.5">
+                    {UNIT_OPTIONS.map((u) => (
+                      <button
+                        key={u.value}
+                        onClick={() => setCustomUnit(u.value)}
+                        className={`px-2 py-1.5 rounded-sm text-[8px] font-mono tracking-wider border transition-colors ${
+                          customUnit === u.value
+                            ? 'text-foreground bg-muted/60 border-border'
+                            : 'text-muted-foreground/40 border-transparent hover:text-foreground'
+                        }`}
+                      >
+                        {u.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {customUnit === 'weeks' && (
+                  <div className="flex gap-1">
+                    {DAY_LABELS.map((label, i) => (
+                      <button
+                        key={i}
+                        onClick={() => {
+                          setWeeklyDays(prev =>
+                            prev.includes(i)
+                              ? prev.length > 1 ? prev.filter(d => d !== i) : prev
+                              : [...prev, i]
+                          );
+                        }}
+                        className={`w-7 h-7 rounded-sm text-[8px] font-mono transition-colors ${
+                          weeklyDays.includes(i)
+                            ? 'bg-primary/10 text-primary border border-primary/20'
+                            : 'text-muted-foreground/40 border border-border hover:border-border'
+                        }`}
+                      >
+                        {label[0]}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {pattern && <RepeatEnd value={ending} change={setEnding} min={minEnd}
+              end={end} invalid={invalidEnd} />}
+
+            {/* Settings already has dedicated Routine and Unlink rows. */}
+            {!showSettings && recurrenceType !== 'none' && (
+              <div className="pt-2 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[9px] font-mono tracking-wider text-muted-foreground/50">Routine</span>
+                  <button
+                    onClick={() => setIsRoutine(!isRoutine)}
+                    className={`relative w-7 h-4 rounded-full transition-colors ${isRoutine ? 'bg-primary/30' : 'bg-muted'}`}
+                  >
+                    <span className={`absolute top-0.5 w-3 h-3 rounded-full transition-all ${isRoutine ? 'left-3.5 bg-primary' : 'left-0.5 bg-muted-foreground/40'}`} />
+                  </button>
+                </div>
+                {isLinked && (
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <Link size={10} className="text-primary/50" />
+                      <span className="text-[9px] font-mono tracking-wider text-muted-foreground/50">Linked</span>
+                    </div>
+                    <button
+                      onClick={() => {
+                        setIsLinked(false);
+                        setRecurrenceType('none');
+                        if (task) {
+                          updateTask(task.id, {
+                            linked: false,
+                            linkedGroupId: undefined,
+                            recurrence: undefined,
+                            type: 'one-time',
+                            isRecurrenceInstance: false,
+                            recurrenceParentId: undefined,
+                            seriesId: undefined,
+                            detachedFromSeries: true,
+                            isRoutine: false,
+                          });
+                        }
+                        if (navigator.vibrate) navigator.vibrate(15);
+                      }}
+                      className="text-[8px] font-mono tracking-wider text-destructive/50 hover:text-destructive/80 transition-colors"
+                    >
+                      UNLINK
+                    </button>
+                  </div>
+                )}
+                {!isLinked && task?.recurrenceParentId && (
+                  <div className="flex items-center gap-1.5">
+                    <Unlink size={10} className="text-muted-foreground/30" />
+                    <span className="text-[9px] font-mono tracking-wider text-muted-foreground/35">Unlinked</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
   const settingControls = (<div className={`task-editor-controls ${showSettings?'settings-controls':'quick-controls'}`} hidden={!showSettings && !editingDetails && !showDurationPicker && !showDuePicker && !showCatPicker && !showIconPicker && !showPriorityPicker && !showRecurrence}>
               {/* Duration */}
               <Popover open={showDurationPicker} onOpenChange={setShowDurationPicker}>
@@ -762,7 +1011,7 @@ export function TaskEditPanel() {
               </Popover>
 
               {/* Repeat */}
-              <button data-setting="repeat" aria-label="Repeat" title="Repeat"
+              <button data-setting="repeat" aria-expanded={showRecurrence} aria-label="Repeat" title="Repeat"
                 onClick={() => setShowRecurrence(!showRecurrence)}
                 className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
                   recurrenceType !== 'none'
@@ -771,8 +1020,10 @@ export function TaskEditPanel() {
                 }`}
               >
                 <Repeat size={10} strokeWidth={1.5} />
-                <span>{recurrenceType !== 'none' ? recurrenceLabel(buildRecurrence()) : 'No repeat'}</span>
+                <span>{recurrenceType !== 'none' ? recurrenceLabel(recurrence) : 'No repeat'}</span>
               </button>
+
+              {showSettings && repeatPanel}
 
               {/* Routine chip — visible when task is recurring */}
               {recurrenceType !== 'none' && (
@@ -892,7 +1143,7 @@ export function TaskEditPanel() {
               )}
 
               {/* Reminder chip */}
-              <button data-setting="reminder" aria-label="Reminders" title="Reminders"
+              {!study && <button data-setting="reminder" aria-label="Reminders" title="Reminders"
                 onClick={() => setShowReminderModal(true)}
                 className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wide transition-colors ${
                   reminders.length > 0
@@ -901,8 +1152,8 @@ export function TaskEditPanel() {
                 }`}
               >
                 <Bell size={10} strokeWidth={1.5} />
-                <span>{reminders.length > 0 ? `${reminders.length} reminder${reminders.length === 1 ? '' : 's'}` : 'None'}</span>
-              </button>
+                <span>{remindersMuted ? 'Muted' : reminders.length > 0 ? `${reminders.length} reminder${reminders.length === 1 ? '' : 's'}` : 'None'}</span>
+              </button>}
 
               {/* Attachment chip — paperclip only */}
               <button data-setting="attachment" aria-label="Add attachment"
@@ -951,6 +1202,7 @@ export function TaskEditPanel() {
             style={{maxHeight:isMobile && viewport ? Math.max(0,Math.min(viewport.height-24,window.innerHeight>600?window.innerHeight*.68:viewport.height-24)) : undefined}}
             onClick={(e) => e.stopPropagation()}
           >
+            <input ref={fileInputRef} type="file" multiple className="hidden" aria-label="Choose attachment files" onChange={handleFileUpload} />
             <div className="task-editor-header">
               <div className="task-editor-header-left">
                 {showSettings
@@ -981,7 +1233,7 @@ export function TaskEditPanel() {
                     <Menu strokeWidth={1.5}/>
                   </button>
                 )}
-                <button aria-label="Done editing task" onClick={() => handleClose(true)}
+                <button aria-label="Done editing task" disabled={isUploading} onClick={() => handleClose(true)}
                   className="text-[11px] font-mono tracking-wider text-foreground/60 hover:text-foreground transition-colors">
                   Done
                 </button>
@@ -1011,6 +1263,14 @@ export function TaskEditPanel() {
                         <X size={14} strokeWidth={1.5} />
                       </button>
                     </div>
+                    {import.meta.env.VITE_TASK_REMINDER_SCHEMA === '1' && <div className="px-4 pt-3">
+                      <button type="button" aria-pressed={remindersMuted}
+                        className="text-[11px] font-mono text-muted-foreground"
+                        onClick={() => setReminderDraft({ muted: !remindersMuted, offsets: [] })}>
+                        {remindersMuted ? 'Unmute this task' : 'Mute this task'}
+                      </button>
+                    </div>}
+                    <div className="px-4 pt-2 text-[10px] text-muted-foreground">Reminders are relative to the scheduled start.</div>
                     <div className="p-4 flex flex-wrap gap-2">
                       {REMINDER_OPTIONS.map((opt) => {
                         const isSelected = reminders.includes(opt.value);
@@ -1018,11 +1278,12 @@ export function TaskEditPanel() {
                           <button
                             key={opt.value}
                             onClick={() => {
-                              setReminders(prev =>
-                                isSelected
-                                  ? prev.filter(v => v !== opt.value)
-                                  : [...prev, opt.value].sort((a, b) => a - b)
-                              );
+                              setReminderDraft({
+                                muted: false,
+                                offsets: isSelected
+                                  ? reminders.filter(v => v !== opt.value)
+                                  : [...reminders, opt.value].sort((a, b) => a - b),
+                              });
                             }}
                             className={`px-3 py-2 rounded-full text-[11px] font-mono tracking-wide transition-colors border ${
                               isSelected
@@ -1030,7 +1291,7 @@ export function TaskEditPanel() {
                                 : 'border-border/50 bg-muted/30 text-muted-foreground/60 hover:bg-muted/50 hover:text-foreground/70'
                             }`}
                           >
-                            {opt.label}
+                            {opt.value === 0 ? opt.label : opt.label + ' before'}
                           </button>
                         );
                       })}
@@ -1038,7 +1299,7 @@ export function TaskEditPanel() {
                     {reminders.length > 0 && (
                       <div className="px-4 pb-3">
                         <button
-                          onClick={() => setReminders([])}
+                          onClick={() => setReminderDraft({ muted: false, offsets: [] })}
                           className="text-[10px] font-mono text-muted-foreground/40 hover:text-destructive/60 transition-colors"
                         >
                           Clear all
@@ -1155,223 +1416,7 @@ export function TaskEditPanel() {
                 {settingControls}
               </div>
 
-              {/* ─── Recurrence expanded ─── */}
-              <AnimatePresence>
-                {showRecurrence && (
-                  <motion.div
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: 'auto', opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration: 0.15 }}
-                    data-task-setting-overlay className="task-editor-recurrence overflow-hidden mb-4"
-                  >
-                    <div className="space-y-1 pl-3 border-l-2 border-border/30">
-                      {RECURRENCE_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.value}
-                          onClick={() => {
-                            setRecurrenceType(opt.value);
-                             if (opt.value === 'none') { setIsRoutine(false); setIsLinked(false); }
-                             // Switching from none → recurring no longer auto-enables routine.
-                             // User must explicitly toggle the ROUTINE chip.
-                            if (opt.value === 'weekly' && task?.date) {
-                              const taskDay = new Date(task.date + 'T12:00:00').getDay();
-                              if (!weeklyDays.includes(taskDay)) setWeeklyDays([taskDay]);
-                            }
-                            if (opt.value !== 'custom' && opt.value !== 'monthlyNth') setShowRecurrence(false);
-                          }}
-                          className={`block w-full text-left text-[10px] font-mono tracking-wider py-1.5 px-2 rounded-sm transition-colors ${
-                            recurrenceType === opt.value
-                              ? 'text-foreground bg-muted/50'
-                              : 'text-muted-foreground/50 hover:text-foreground hover:bg-muted/30'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-
-                      {recurrenceType === 'weekly' && (
-                        <div className="pt-2">
-                          <div className="flex gap-1">
-                            {DAY_LABELS.map((label, i) => (
-                              <button
-                                key={i}
-                                onClick={() => {
-                                  setWeeklyDays(prev =>
-                                    prev.includes(i)
-                                      ? prev.length > 1 ? prev.filter(d => d !== i) : prev
-                                      : [...prev, i]
-                                  );
-                                }}
-                                className={`w-7 h-7 rounded-sm text-[8px] font-mono transition-colors ${
-                                  weeklyDays.includes(i)
-                                    ? 'bg-primary/10 text-primary border border-primary/20'
-                                    : 'text-muted-foreground/40 border border-border hover:border-border'
-                                }`}
-                              >
-                                {label[0]}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {recurrenceType === 'monthlyNth' && (
-                        <div className="pt-2 space-y-2">
-                          <div className="text-[8px] font-mono tracking-wider text-muted-foreground/50">
-                            PICK ONE OR MORE
-                          </div>
-                          {NTH_WEEK_LABELS.map((wk) => (
-                            <div key={wk.value} className="flex items-center gap-1.5">
-                              <span className="w-7 text-[8px] font-mono tracking-wider text-muted-foreground/60">
-                                {wk.label}
-                              </span>
-                              <div className="flex gap-0.5 flex-1">
-                                {DAY_LABELS.map((label, dayIdx) => {
-                                  const isOn = nthPositions.some(
-                                    (p) => p.week === wk.value && p.day === dayIdx,
-                                  );
-                                  return (
-                                    <button
-                                      key={dayIdx}
-                                      onClick={() => {
-                                        setNthPositions((prev) => {
-                                          const exists = prev.some(
-                                            (p) => p.week === wk.value && p.day === dayIdx,
-                                          );
-                                          if (exists) {
-                                            const next = prev.filter(
-                                              (p) => !(p.week === wk.value && p.day === dayIdx),
-                                            );
-                                            return next.length > 0 ? next : prev;
-                                          }
-                                          return [...prev, { week: wk.value, day: dayIdx }];
-                                        });
-                                      }}
-                                      className={`flex-1 h-6 rounded-sm text-[8px] font-mono transition-colors ${
-                                        isOn
-                                          ? 'bg-primary/10 text-primary border border-primary/20'
-                                          : 'text-muted-foreground/40 border border-border hover:border-border'
-                                      }`}
-                                    >
-                                      {label[0]}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {recurrenceType === 'custom' && (
-                        <div className="pt-2 space-y-2.5">
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="number"
-                              value={customInterval}
-                              onChange={(e) => setCustomInterval(Math.max(1, Number(e.target.value)))}
-                              min={1}
-                              className="w-12 bg-muted/50 border border-border rounded-sm px-2 py-1.5 text-[10px] font-mono text-foreground text-center focus:outline-none"
-                            />
-                            <div className="flex gap-0.5">
-                              {UNIT_OPTIONS.map((u) => (
-                                <button
-                                  key={u.value}
-                                  onClick={() => setCustomUnit(u.value)}
-                                  className={`px-2 py-1.5 rounded-sm text-[8px] font-mono tracking-wider border transition-colors ${
-                                    customUnit === u.value
-                                      ? 'text-foreground bg-muted/60 border-border'
-                                      : 'text-muted-foreground/40 border-transparent hover:text-foreground'
-                                  }`}
-                                >
-                                  {u.label}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          {customUnit === 'weeks' && (
-                            <div className="flex gap-1">
-                              {DAY_LABELS.map((label, i) => (
-                                <button
-                                  key={i}
-                                  onClick={() => {
-                                    setWeeklyDays(prev =>
-                                      prev.includes(i)
-                                        ? prev.length > 1 ? prev.filter(d => d !== i) : prev
-                                        : [...prev, i]
-                                    );
-                                  }}
-                                  className={`w-7 h-7 rounded-sm text-[8px] font-mono transition-colors ${
-                                    weeklyDays.includes(i)
-                                      ? 'bg-primary/10 text-primary border border-primary/20'
-                                      : 'text-muted-foreground/40 border border-border hover:border-border'
-                                  }`}
-                                >
-                                  {label[0]}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Routine + Link toggles */}
-                      {recurrenceType !== 'none' && (
-                        <div className="pt-2 space-y-2">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[9px] font-mono tracking-wider text-muted-foreground/50">Routine</span>
-                            <button
-                              onClick={() => setIsRoutine(!isRoutine)}
-                              className={`relative w-7 h-4 rounded-full transition-colors ${isRoutine ? 'bg-primary/30' : 'bg-muted'}`}
-                            >
-                              <span className={`absolute top-0.5 w-3 h-3 rounded-full transition-all ${isRoutine ? 'left-3.5 bg-primary' : 'left-0.5 bg-muted-foreground/40'}`} />
-                            </button>
-                          </div>
-                          {isLinked && (
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-1.5">
-                                <Link size={10} className="text-primary/50" />
-                                <span className="text-[9px] font-mono tracking-wider text-muted-foreground/50">Linked</span>
-                              </div>
-                              <button
-                                onClick={() => {
-                                  setIsLinked(false);
-                                  setRecurrenceType('none');
-                                  if (task) {
-                                    updateTask(task.id, {
-                                      linked: false,
-                                      linkedGroupId: undefined,
-                                      recurrence: undefined,
-                                      type: 'one-time',
-                                      isRecurrenceInstance: false,
-                                      recurrenceParentId: undefined,
-                                      seriesId: undefined,
-                                      detachedFromSeries: true,
-                                      isRoutine: false,
-                                    });
-                                  }
-                                  if (navigator.vibrate) navigator.vibrate(15);
-                                }}
-                                className="text-[8px] font-mono tracking-wider text-destructive/50 hover:text-destructive/80 transition-colors"
-                              >
-                                UNLINK
-                              </button>
-                            </div>
-                          )}
-                          {!isLinked && task?.recurrenceParentId && (
-                            <div className="flex items-center gap-1.5">
-                              <Unlink size={10} className="text-muted-foreground/30" />
-                              <span className="text-[9px] font-mono tracking-wider text-muted-foreground/35">Unlinked</span>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+              {!showSettings && repeatPanel}
 
               {/* ─── Subtasks ─── */}
               <div className="task-editor-subtasks mb-4" hidden={showSettings}>
@@ -1382,10 +1427,10 @@ export function TaskEditPanel() {
               {attachments.length > 0 && (
                 <div className="mb-3">
                   {/* Image thumbnails */}
-                  {attachments.some(a => a.type.startsWith('image/')) && (
+                  {attachments.some(a => attachmentMimeType(a).startsWith('image/')) && (
                     <div className="flex flex-wrap gap-2 mb-2">
                       {attachments.map((att, i) => {
-                        if (!att.type.startsWith('image/')) return null;
+                        if (!attachmentMimeType(att).startsWith('image/')) return null;
                         return (
                           <div key={i} className="relative group">
                             <AttachmentThumb att={att as any} onClick={() => setLightboxIndex(i)} />
@@ -1401,7 +1446,7 @@ export function TaskEditPanel() {
                     </div>
                   )}
                   {/* Non-image files */}
-                  {attachments.filter(a => !a.type.startsWith('image/')).map((att, i) => {
+                  {attachments.filter(a => !attachmentMimeType(a).startsWith('image/')).map((att, i) => {
                     const realIndex = attachments.indexOf(att);
                     return (
                       <div key={i} className="flex items-center gap-2 py-1.5 group">
@@ -1421,13 +1466,7 @@ export function TaskEditPanel() {
                   })}
                 </div>
               )}
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={handleFileUpload}
-              />
+
               </div>
 
               {task.inWaitingRoom && (task.waitingRoomCount ?? 0) > 1 && (
@@ -1452,7 +1491,7 @@ export function TaskEditPanel() {
                     onClick={(e) => {
                       e.stopPropagation();
                       if (!task) return;
-                      handleSave();
+                      if (handleSave() === false) return;
                       updateTask(task.id, { inWaitingRoom: true, time: undefined });
                       setEditingTask(null);
                       if (!task.title.trim()) void finishTaskCapture(task.id);
@@ -1469,7 +1508,7 @@ export function TaskEditPanel() {
                       if (!task) return;
                       // Save the draft (including pending checklist text) even if
                       // the user dismisses the subsequent date picker.
-                      handleSave();
+                      if (handleSave() === false) return;
                       const saved = useTaskStore.getState().tasks.find(t => t.id === task.id);
                       if (!saved) return;
                       setEditingTask(null);
@@ -1579,7 +1618,7 @@ export function TaskEditPanel() {
         onCancel={() => setShowGroupPrompt(false)}
         onConfirm={(name) => {
           if (!task) return;
-          handleSave();
+          if (handleSave() === false) return;
           const groupId = convertTaskToGroup(task.id, name);
           setShowGroupPrompt(false);
           if (groupId) {

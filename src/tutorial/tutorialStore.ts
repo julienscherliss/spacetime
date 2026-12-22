@@ -1,52 +1,160 @@
+import { createContext } from 'react';
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { finishedLessons, isLesson, readLessons, startLessons, type LessonProgress } from './spaceLessons';
 
-export type TutorialPart = 'part1';
+interface Account { id: string; createdAt: string; preview?: boolean }
+export const TutorialAccountContext = createContext<Account | null>(null);
 
-interface TutorialState {
-  active: boolean;
-  part: TutorialPart;
-  stepIndex: number;
-  completedParts: Record<TutorialPart, boolean>;
-  dismissed: boolean; // user paused — can resume from Help
-  start: (part?: TutorialPart) => void;
-  advance: () => void;
-  jumpTo: (index: number) => void;
-  dismiss: () => void;
-  resume: () => void;
-  finishPart: (part: TutorialPart) => void;
-  reset: () => void;
+export const WELCOME = 'practice:welcome';
+export const MOVE = 'practice:move';
+export const practiceTitles = { [WELCOME]: 'Welcome to Spacetime', [MOVE]: 'Move me' };
+export const isPractice = (id?: string | null): id is keyof typeof practiceTitles =>
+  id === WELCOME || id === MOVE;
+
+export interface Progress {
+  step: number;
+  dismissed: boolean;
+  completions: string[];
+  recordPractice: boolean;
+  lessons: LessonProgress | null;
 }
 
-export const useTutorialStore = create<TutorialState>()(
-  persist(
-    (set, get) => ({
-      active: false,
-      part: 'part1',
-      stepIndex: 0,
-      completedParts: { part1: false },
-      dismissed: false,
-      start: (part = 'part1') =>
-        set({ active: true, part, stepIndex: 0, dismissed: false }),
-      advance: () => set((s) => ({ stepIndex: s.stepIndex + 1 })),
-      jumpTo: (index) => set({ stepIndex: Math.max(0, index) }),
-      dismiss: () => set({ active: false, dismissed: true }),
-      resume: () => set({ active: true, dismissed: false }),
-      finishPart: (part) =>
-        set((s) => ({
-          active: false,
-          dismissed: false,
-          completedParts: { ...s.completedParts, [part]: true },
-        })),
-      reset: () =>
-        set({
-          active: true,
-          part: 'part1',
-          stepIndex: 0,
-          dismissed: false,
-          completedParts: { part1: false },
-        }),
-    }),
-    { name: 'tutorial-state-v1' }
-  )
-);
+// Session-only link between a Space lesson and the calendar row created
+// by its drop. No tutorial metadata goes into a synced task.
+export interface LessonPlacement {
+  id: string;
+  taskId: string;
+  duration: number;
+  accountKey: string | null;
+  start: string;
+  replay: number;
+  guided: boolean;
+}
+
+interface TutorialState extends Progress {
+  key: string | null;
+  replay: number;
+  active: boolean;
+  movedTo: string | null;
+  placement: LessonPlacement | null;
+  justFinished: boolean;
+  applyPlacement: (placement: LessonPlacement, placed: boolean) => void;
+  initialize: (account: Account | null, empty: boolean) => void;
+  reset: () => void;
+  dismiss: () => void;
+  skipPractice: () => void;
+  completePractice: (id: keyof typeof practiceTitles) => void;
+  move: (id: string, from: string | null | undefined, to: string) => void;
+  finishMove: () => void;
+  scheduledFromSpace: (tomorrow: boolean) => void;
+  plannedTomorrow: () => void;
+  toggleLessons: () => void;
+  revealLesson: (id: string) => void;
+  finishLesson: (id: string) => void;
+}
+
+export function parseProgress(value: unknown): Progress | null {
+    const p = value as Partial<Progress> | null;
+    if (p && typeof p.step === 'number' && Number.isInteger(p.step) && p.step >= 0 && p.step <= 4 &&
+        typeof p.dismissed === 'boolean' && typeof p.recordPractice === 'boolean' &&
+        Array.isArray(p.completions) && p.completions.length <= 2 &&
+        p.completions.every((v: unknown) => typeof v === 'string' && Number.isFinite(Date.parse(v)))) {
+      return { step: p.step, dismissed: p.dismissed, completions: p.completions, recordPractice: p.recordPractice, lessons: readLessons(p.lessons) };
+    }
+  return null;
+}
+
+function readProgress(key: string): Progress | null {
+  try { return parseProgress(JSON.parse(localStorage.getItem(key) || 'null')); }
+  catch { /* Storage can be unavailable. */ }
+  return null;
+}
+
+const initial = { key: null, replay: 0, active: false, step: 0, dismissed: true, completions: [],
+  movedTo: null, recordPractice: false, lessons: null, placement: null, justFinished: false };
+
+export const useTutorialStore = create<TutorialState>((set, get) => {
+  function save(update: Partial<Progress>) {
+    const { key, step, dismissed, completions, recordPractice, lessons } = get();
+    const next = { step, dismissed, completions, recordPractice, lessons, ...update };
+    if (key) {
+      try {
+        const value = JSON.stringify(next);
+        if (localStorage.getItem(key) !== value) {
+          localStorage.setItem(key, value);
+          window.dispatchEvent(new CustomEvent('continuity:edited', { detail: key }));
+        }
+      } catch { /* Session only. */ }
+    }
+    set({ ...next, active: !next.dismissed && next.step < 4,
+      justFinished: update.step === undefined ? get().justFinished : get().active && next.step === 4,
+      movedTo: update.step !== undefined || next.dismissed ? null : get().movedTo });
+  }
+  function advance(expected: number, next = expected + 1) {
+    const { active, step, completions, recordPractice } = get();
+    if (!active || step !== expected) return;
+    save({ step: next, completions: recordPractice && step < 2
+      ? [...completions, new Date().toISOString()] : completions });
+  }
+  return {
+    ...initial,
+    initialize(account, empty) {
+      set(initial);
+      if (!account) return;
+      const key = account.preview ? null : 'spacetime:hunt:v1:' + account.id;
+      const progress = key && readProgress(key);
+      const age = Date.now() - Date.parse(account.createdAt);
+      const fresh = empty && age >= 0 && age < 24 * 60 * 60 * 1000;
+      set({ key });
+      if (progress) save(progress);
+      else if (fresh) save({ dismissed: false, recordPractice: true, lessons: startLessons() });
+    },
+    reset() {
+      set({ replay: get().replay + 1, placement: null });
+      save({ step: 0, dismissed: false, recordPractice: false });
+    },
+    skipPractice: () => save({ step: 2 }),
+    dismiss: () => save({ dismissed: true }),
+    toggleLessons() {
+      const { lessons } = get();
+      set({ placement: null });
+      save({ lessons: lessons && !finishedLessons(lessons) ? { ...lessons, enabled: !lessons.enabled } : startLessons() });
+    },
+    applyPlacement(placement, placed) {
+      const { lessons, key, replay, active, step } = get();
+      if (!lessons || key !== placement.accountKey || lessons.start !== placement.start) return;
+      const finished = lessons.finished.filter(id => id !== placement.id);
+      if (placed) finished.push(placement.id);
+      const guided = placement.guided && active && replay === placement.replay;
+      // Only rewind the pending tomorrow prompt. Never restart a skipped
+      // or completed walkthrough, or overwrite unrelated lesson progress.
+      save({
+        lessons: { ...lessons, finished },
+        ...(guided && !placed && step === 3 ? { step: 2 } : {}),
+        ...(guided && placed && step === 2 ? { step: 3 } : {}),
+      });
+      if (placed && lessons.enabled && replay === placement.replay) set({ placement });
+      else if (get().placement?.taskId === placement.taskId) set({ placement: null });
+    },
+    revealLesson(id) {
+      const { lessons } = get();
+      if (lessons?.enabled && isLesson(id) && !lessons.revealed.includes(id)) {
+        save({ lessons: { ...lessons, revealed: [...lessons.revealed, id] } });
+      }
+    },
+    finishLesson(id) {
+      const { lessons } = get();
+      if (lessons?.enabled && isLesson(id) && !lessons.finished.includes(id)) {
+        save({ lessons: { ...lessons, finished: [...lessons.finished, id] } });
+      }
+    },
+    completePractice: id => advance(id === WELCOME ? 0 : 1),
+    move(id, from, to) {
+      const { active, step, movedTo } = get();
+      if (active && step === 1 && !movedTo && id === MOVE && from && to !== from) set({ movedTo: to });
+    },
+    finishMove: () => { if (get().movedTo) advance(1); },
+    scheduledFromSpace: tomorrow => advance(2, tomorrow ? 4 : 3),
+    plannedTomorrow: () => advance(3),
+  };
+});

@@ -1,3 +1,6 @@
+import type { ResizeEdge, ResizeStart } from './TaskResizeEdge';
+import { isPractice, practiceTitles, useTutorialStore } from '@/tutorial/tutorialStore';
+import { showTimelineTask } from '@/lib/timelineMotion';
 import { calendarEventCategory } from '@/lib/calendarEventTags';
 import { taskTitleFields, finishTaskCapture } from '@/lib/titleCapture';
 import { useNaturalTitleMeta } from '@/hooks/useNaturalTitleMeta';
@@ -409,13 +412,15 @@ export function TimelineColumn({
 
   const [resizing, setResizing] = useState<{
     id: string;
-    edge: 'top' | 'bottom';
+    edge: ResizeEdge;
     startY: number;
     origTime: string;
     origDuration: number;
   } | null>(null);
 
   const [resizePreview, setResizePreview] = useState<{
+    edge: 'top' | 'bottom';
+    edgeOffsetPx: number;
     time: string;
     duration: number;
   } | null>(null);
@@ -725,9 +730,10 @@ export function TimelineColumn({
   // Resize — completely silent, no dialogs.
   // LOCKED tasks are allowed to resize via the timing handles (duration only);
   // this never triggers the Reflection prompt because resizeTask bypasses it.
-  const handleResizeStart = useCallback((e: React.MouseEvent | React.TouchEvent, task: Task, edge: 'top' | 'bottom') => {
-    e.preventDefault();
+  const handleResizeStart = useCallback<ResizeStart>((e, task, edge) => {
     e.stopPropagation();
+    if (useCarryStore.getState().carried || ('touches' in e ? e.touches.length !== 1 : e.button !== 0)) return;
+    if (!('touches' in e)) e.preventDefault();
     didDragRef.current = true;
     const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
     resizeCommitRef.current = null;
@@ -766,11 +772,26 @@ export function TimelineColumn({
       });
       const origStartMin = timeToMinutes(resizing.origTime);
       const origEndMin = origStartMin + resizing.origDuration;
-      const bounds = clampResize(resizing.id, resizing.edge, origStartMin, origEndMin, occupiedSlots, 0, 24 * 60);
+      // Re-evaluate from the original press, so crossing back over it
+      // switches ends without moving or shrinking the original block.
+      const auto = resizing.edge === 'auto';
+      const edge = resizing.edge === 'auto' ? (deltaY < 0 ? 'top' : 'bottom') : resizing.edge;
+      const bounds = clampResize(resizing.id, edge, origStartMin, origEndMin, occupiedSlots, 0, 24 * 60);
       const stepSnap = isGroupChild ? (m: number) => Math.round(m / 5) * 5 : snapTo15;
       const minDur = isGroupChild ? 5 : 15;
 
-      if (resizing.edge === 'bottom') {
+      if (auto) {
+        const upward = edge === 'top';
+        const room = Math.max(0, upward ? origStartMin - bounds.minStart : bounds.maxEnd - origEndMin);
+        const extension = Math.min(room, stepSnap(Math.abs(deltaMinutes)));
+        const visual = Math.min(room, Math.abs(deltaMinutes));
+        const time = upward ? minutesToTime(origStartMin - extension) : resizing.origTime;
+        resizeCommitRef.current = { time, duration: resizing.origDuration + extension };
+        setResizePreview({
+          ...resizeCommitRef.current, edge,
+          edgeOffsetPx: (visual - extension) * (upward ? -1 : 1) * HOUR_HEIGHT / 60,
+        });
+      } else if (edge === 'bottom') {
         const newDuration = stepSnap(resizing.origDuration + deltaMinutes);
         const clamped = Math.max(minDur, newDuration);
         // Clamp end to not exceed next task
@@ -778,7 +799,8 @@ export function TimelineColumn({
         const clampedEnd = Math.min(newEnd, bounds.maxEnd);
         const finalDuration = Math.max(minDur, clampedEnd - origStartMin);
         resizeCommitRef.current = { time: resizing.origTime, duration: finalDuration };
-        setResizePreview(resizeCommitRef.current);
+        const visualEnd = Math.max(origStartMin + minDur, Math.min(bounds.maxEnd, origEndMin + deltaMinutes));
+        setResizePreview({ ...resizeCommitRef.current, edge, edgeOffsetPx: (visualEnd - origStartMin - finalDuration) * HOUR_HEIGHT / 60 });
       } else {
         const origStart = timeToMinutes(resizing.origTime);
         const newStart = stepSnap(origStart + deltaMinutes);
@@ -787,16 +809,25 @@ export function TimelineColumn({
         const newDuration = resizing.origDuration + (origStart - clampedStart);
         if (newDuration >= minDur) {
           resizeCommitRef.current = { time: minutesToTime(clampedStart), duration: newDuration };
-          setResizePreview(resizeCommitRef.current);
+          const visualStart = Math.min(origEndMin - minDur, Math.max(bounds.minStart, origStart + deltaMinutes));
+          setResizePreview({ ...resizeCommitRef.current, edge, edgeOffsetPx: (visualStart - clampedStart) * HOUR_HEIGHT / 60 });
         }
       }
     };
     const handleMouseMove = (e: MouseEvent) => handleMove(e.clientY);
-    const handleTouchMove = (e: TouchEvent) => { e.preventDefault(); handleMove(e.touches[0].clientY); };
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return handleCancel();
+      e.preventDefault();
+      handleMove(e.touches[0].clientY);
+    };
+    const handleCancel = () => {
+      resizeCommitRef.current = null;
+      handleUp();
+    };
     const handleUp = () => {
       const commit = resizeCommitRef.current;
       resizeCommitRef.current = null;
-      if (commit) {
+      if (commit && (commit.time !== resizing.origTime || commit.duration !== resizing.origDuration)) {
         resizeTask(resizing.id, commit.time, commit.duration);
         useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(timeToMinutes(commit.time), commit.duration);
       }
@@ -808,13 +839,17 @@ export function TimelineColumn({
     window.addEventListener('mouseup', handleUp);
     window.addEventListener('touchmove', handleTouchMove, { passive: false });
     window.addEventListener('touchend', handleUp);
+    window.addEventListener('touchcancel', handleCancel);
+    window.addEventListener('blur', handleCancel);
     return () => {
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleUp);
       window.removeEventListener('touchmove', handleTouchMove);
       window.removeEventListener('touchend', handleUp);
+      window.removeEventListener('touchcancel', handleCancel);
+      window.removeEventListener('blur', handleCancel);
     };
-  }, [resizing, resizeTask, HOUR_HEIGHT, date]);
+  }, [resizing, resizeTask, HOUR_HEIGHT, date, routinesEnabled]);
 
   // Drag-to-create: mouse handlers
   const handleCreateMouseDown = useCallback((e: React.MouseEvent) => {
@@ -1048,6 +1083,7 @@ export function TimelineColumn({
       category,
       dueDate,
     });
+    showTimelineTask(id, 'create');
     void finishTaskCapture(id);
     incrementEntryCount();
     setNewTaskInput(null);
@@ -1135,11 +1171,14 @@ export function TimelineColumn({
     // Perform the drop
     const dropped = useCarryStore.getState().drop();
     if (!dropped) return;
+    if (isPractice(dropped.taskId)) {
+      if (date === dropped.fromDate) useTutorialStore.getState().move(dropped.taskId, dropped.fromTime, newTime);
+      return;
+    }
 
     if (dropped.fromLibrary && dropped.libraryItemId) {
       if (!scheduleLibraryItem(dropped.libraryItemId, date, newTime, dropDuration)) return;
       useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, dropDuration);
-      window.dispatchEvent(new CustomEvent('tutorial:task-scheduled'));
     } else if (dropped.fromWaitingRoom) {
       const task = allTasks.find(task => task.id === dropped.taskId);
       if (!task || !isLimboTask(task)) return;
@@ -1387,6 +1426,15 @@ export function TimelineColumn({
         if (visibleHours && Array.from(document.querySelectorAll<HTMLElement>('[data-timeline-pane] [data-timeline-column]'))
           .some(col => col !== colRef.current && isInsideTimelineViewport(col, e.clientX, e.clientY))) return;
         useScheduledDragStore.getState().cancel();
+        return;
+      }
+
+      if (isPractice(state.taskId)) {
+        if (state.targetDate !== date) return;
+        useScheduledDragStore.getState().endDrag();
+        if (!state.blocked && !state.bundleTargetId && !state.dropTargetGroupId) {
+          useTutorialStore.getState().move(state.taskId, state.originalTime, minutesToTime(state.currentMinutes));
+        }
         return;
       }
 
@@ -1700,7 +1748,7 @@ export function TimelineColumn({
         >
           <div
             data-blocked={!dragValid || undefined}
-            className={`paper-create-preview h-full rounded-[2px] border border-dashed ${dragValid ? 'border-primary/40 bg-primary/[0.06]' : 'border-destructive/40 bg-destructive/[0.04]'}`}
+            className={`paper-create-preview paper-drop-slot h-full rounded-[2px] border border-solid ${dragValid ? 'border-primary/40 bg-primary/[0.06]' : 'border-destructive/40 bg-destructive/[0.04]'}`}
           >
             <div className="py-1" style={{ paddingLeft: 'var(--ui-space-md)', paddingRight: 'var(--ui-space-md)' }}>
               <span className={`paper-create-meta text-[10px] font-mono tracking-wider ${dragValid ? 'text-primary/50' : 'text-destructive/60'}`}>
@@ -1724,7 +1772,7 @@ export function TimelineColumn({
         >
           <div
             data-budget-block-pulse={touchDropPreview.overBudgetGoalIds.length > 0 ? 'active' : undefined}
-            className="paper-create-preview h-full rounded-[2px] border border-dashed border-primary/40 bg-primary/[0.06]"
+            className="paper-create-preview paper-drop-slot h-full rounded-[2px] border border-solid border-primary/40 bg-primary/[0.06]"
           >
             <div className="py-1" style={{ paddingLeft: 'var(--ui-space-md)', paddingRight: 'var(--ui-space-md)' }}>
               <span className="paper-create-meta text-[10px] font-mono text-primary/50">
@@ -1749,7 +1797,7 @@ export function TimelineColumn({
           <div
             data-blocked={libraryDropPreview.blocked || undefined}
             data-budget-block-pulse={libraryDropPreview.overBudget ? 'active' : undefined}
-            className={`paper-drop-preview h-full rounded-[3px] border-2 border-dashed flex items-start gap-1.5 py-1 backdrop-blur-sm ${
+            className={`paper-drop-preview h-full rounded-[3px] border border-solid flex items-start gap-1.5 py-1 backdrop-blur-sm ${
               libraryDropPreview.blocked
                 ? 'border-destructive/60 bg-destructive/[0.08]'
                 : 'border-primary/70 bg-primary/[0.12]'
@@ -1855,12 +1903,15 @@ export function TimelineColumn({
 
           // Single tasks — render normally
           return cluster.tasks.map((savedTask) => {
-            const task = resizing?.id === savedTask.id && resizePreview ? { ...savedTask, ...resizePreview } : savedTask;
+            const task = resizing?.id === savedTask.id && resizePreview
+              ? { ...savedTask, time: resizePreview.time, duration: resizePreview.duration } : savedTask;
             if (!task.time) return null;
             const taskMinutes = timeToMinutes(task.time);
-            const top = ((taskMinutes - START_HOUR * 60) / 60) * HOUR_HEIGHT;
+            // The label and commit use snapped values. Only the edge tracks between them.
+            const offset = resizing?.id === task.id && task.type !== 'group' ? resizePreview?.edgeOffsetPx ?? 0 : 0;
+            const top = ((taskMinutes - START_HOUR * 60) / 60) * HOUR_HEIGHT + (resizePreview?.edge === 'top' ? offset : 0);
             const height = resizing?.id === task.id && resizePreview
-              ? (resizePreview.duration / 60) * HOUR_HEIGHT
+              ? (resizePreview.duration / 60) * HOUR_HEIGHT + (resizePreview.edge === 'top' ? -offset : offset)
               : cluster.displayHeightPx ?? ((task.duration || 30) / 60) * HOUR_HEIGHT;
             const isActive = task.id === activeTaskId;
             const isResizingThis = resizing?.id === task.id;
@@ -1950,12 +2001,14 @@ export function TimelineColumn({
                     </button>
                     {groupChildren.map((child) => {
                       const isResizingChild = resizing?.id === child.id;
-                      const activeChild = isResizingChild && resizePreview ? { ...child, ...resizePreview } : child;
+                      const activeChild = isResizingChild && resizePreview
+                        ? { ...child, time: resizePreview.time, duration: resizePreview.duration } : child;
                       const childStartMin = activeChild.time ? timeToMinutes(activeChild.time) : (taskMinutes + fallbackOffset);
                       const childDur = activeChild.duration || 15;
                       fallbackOffset += child.duration || 15;
-                      const childTop = ((childStartMin - START_HOUR * 60) / 60) * HOUR_HEIGHT;
-                      const childHeight = (childDur / 60) * HOUR_HEIGHT;
+                      const edge = isResizingChild ? resizePreview?.edgeOffsetPx ?? 0 : 0;
+                      const childTop = ((childStartMin - START_HOUR * 60) / 60) * HOUR_HEIGHT + (resizePreview?.edge === 'top' ? edge : 0);
+                      const childHeight = (childDur / 60) * HOUR_HEIGHT + (resizePreview?.edge === 'top' ? -edge : edge);
                       const childHasConflict = routineConflictIds.has(child.id) || calendarConflictIds.has(child.id);
                       return (
                         <TimelineTaskBlock
@@ -2037,7 +2090,7 @@ export function TimelineColumn({
                 iconOnly={iconOnly}
                 isCompact={cluster.titleFits === false}
                 budgetPulseMode={isResizingThis && resizingOverBudgetGoalIds.length > 0 ? 'active' : undefined}
-                onZoomIn={cluster.titleFits === false && onZoomToCluster ? () => {
+                onZoomIn={!visibleHours && cluster.titleFits === false && onZoomToCluster ? () => {
                   const viewportH = window.innerHeight * 0.7;
                   const singleCluster: TaskCluster = {
                     type: 'single',
@@ -2274,6 +2327,7 @@ export function TimelineColumn({
         const draggedSourceTask = scheduledDragTaskId
           ? allStoreTasks.find((t) => t.id === scheduledDragTaskId)
           : undefined;
+        const previewTitle = isPractice(scheduledDragTaskId) ? practiceTitles[scheduledDragTaskId] : draggedSourceTask?.title;
         const previewDuration = dropGroup ? (dropGroup.duration || 30) : (scheduledDragDuration || 30);
         const previewTop = ((scheduledDragMinutes - START_HOUR * 60) / 60) * HOUR_HEIGHT;
         const previewHeight = (previewDuration / 60) * HOUR_HEIGHT;
@@ -2298,6 +2352,30 @@ export function TimelineColumn({
             duration: scheduledDragDuration || draggedSourceTask.duration || 30,
             excludeTaskId: scheduledDragCopyMode ? undefined : draggedSourceTask.id,
           }).length > 0;
+        // Ordinary moves use the exact same snapped start as the drop handler.
+        // Keep the explicit instructions for copy, linked moves and conflicts.
+        const moving = ordinaryMove && !scheduledDragCopyMode && !scheduledDragIsLinked;
+        if (moving) {
+          const current = isToday && !draggedSourceTask?.completed &&
+            nowMinutes >= scheduledDragMinutes && nowMinutes < scheduledDragMinutes + previewDuration;
+          return (
+            <div
+              data-timeline-preview
+              data-scheduled-drag-fragment
+              data-drag-task-id={scheduledDragTaskId ?? undefined}
+              data-current={current || undefined}
+              className="absolute right-1 z-[25] pointer-events-none"
+              style={{ ...fragment, left: showTimeLabels ? '3.25rem' : '2px' }}
+            >
+              <div className="paper-drag-target paper-moving-task"
+                data-compact={fragment.height < 40 || undefined}
+                data-budget-block-pulse={scheduledOverBudget ? 'active' : undefined}>
+                {previewTitle && <span className="paper-label">{previewTitle}</span>}
+                <span className="paper-moving-time">{formatTime12h(scheduledDragMinutes)}</span>
+              </div>
+            </div>
+          );
+        }
         return (
         <div
           data-timeline-preview
@@ -2312,7 +2390,7 @@ export function TimelineColumn({
         >
           <div
             data-budget-block-pulse={scheduledOverBudget ? 'active' : undefined}
-            className={`paper-drag-target h-full rounded-[2px] border-2 border-dashed transition-colors duration-200 relative ${splitPreview ? 'paper-split-drag-target overflow-hidden' : ''} ${
+            className={`paper-drag-target h-full rounded-[2px] border border-solid transition-colors duration-200 relative ${splitPreview ? 'paper-split-drag-target overflow-hidden' : ''} ${
               scheduledDragBlocked
                 ? 'border-destructive/50 bg-destructive/[0.12]'
                 : scheduledDragBundleTargetId || dropGroup
@@ -2325,7 +2403,7 @@ export function TimelineColumn({
                     ? 'border-destructive/60 bg-destructive/[0.04]'
                     : scheduledDragIsLinked
                       ? 'border-primary/50 bg-primary/[0.06]'
-                      : 'paper-drag-neutral border-muted-foreground/30 bg-muted/[0.06]'
+                      : ''
             }`}
             style={!scheduledDragBlocked && (scheduledDragBundleTargetId || dropGroup) ? {
               borderColor: 'var(--paper-now)',
@@ -2335,7 +2413,7 @@ export function TimelineColumn({
             <div className={`flex ${splitPreview ? 'flex-col items-start content-start overflow-hidden' : 'flex-wrap content-center items-center'} gap-x-1.5 gap-y-0 h-full py-1 ${
               scheduledDragBlocked ? 'justify-center flex-col' : scheduledDragRelinkMode || scheduledDragBundleTargetId || dropGroup ? 'justify-center flex-col' : ''
             }`} style={{ paddingLeft: 'var(--ui-space-md)', paddingRight: !scheduledDragBlocked && !scheduledDragRelinkMode && !scheduledDragBundleTargetId && !dropGroup ? '24px' : 'var(--ui-space-md)' }}>
-              {splitPreview && draggedSourceTask && <span className="paper-split-drag-title paper-label">{draggedSourceTask.title}</span>}
+              {splitPreview && previewTitle && <span className="paper-split-drag-title paper-label">{previewTitle}</span>}
               {(!splitPreview || fragment.height >= 42 || scheduledDragCopyMode) && <span className={`paper-create-meta text-[10px] leading-none whitespace-nowrap font-mono transition-colors duration-200 ${
                 scheduledDragBlocked
                   ? 'text-destructive/70'

@@ -1,3 +1,4 @@
+import { showTimelineTask } from '@/lib/timelineMotion';
 import { taskTitleFields, finishTaskCapture } from '@/lib/titleCapture';
 import { useNaturalTitleMeta } from '@/hooks/useNaturalTitleMeta';
 import { NaturalMetaChips } from '@/components/NaturalMetaChips';
@@ -85,6 +86,7 @@ export function AddTaskModal() {
       category: category || split.category || undefined,
       icon: icon || undefined,
     });
+    showTimelineTask(id, 'create');
     void finishTaskCapture(id);
     incrementEntryCount();
     setTitle('');

@@ -1,3 +1,5 @@
+import { isLesson, spaceLessons } from '@/tutorial/spaceLessons';
+import { useTutorialStore } from '@/tutorial/tutorialStore';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Ellipsis } from 'lucide-react';
@@ -32,7 +34,11 @@ export function ScheduleRail({start, end, previous, next, today, shift, shifted}
   const {getFilteredItems, dueHorizon, panelOpen, setPanelOpen, setSidebarMode, filters} = useLibraryStore();
   const openFullLibrary = () => { setSidebarMode(false); setPanelOpen(true); };
   const { dateStr } = useCurrentTime(60000);
-  const items = getFilteredItems().filter(item => isWithinLibraryDueHorizon(item.dueDate, dueHorizon, parseLocalDate(dateStr)));
+  const lessons = spaceLessons(useTutorialStore(s => s.lessons));
+  // Keep personal tasks ahead of tutorials in the six available preview slots.
+  const items = getFilteredItems(lessons)
+    .filter(item => isLesson(item.id) || isWithinLibraryDueHorizon(item.dueDate, dueHorizon, parseLocalDate(dateStr)))
+    .sort((a, b) => Number(isLesson(a.id)) - Number(isLesson(b.id)));
   const first = parseLocalDate(start);
   const last = end ? parseLocalDate(end) : first;
   const across = first.getMonth() !== last.getMonth();

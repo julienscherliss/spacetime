@@ -1,121 +1,118 @@
-import { Capacitor } from '@capacitor/core';
+import { clearLinkIntent, confirmLink, linkMessage, methodsChanged, pendingLink } from './accountLinking';
 import { Browser } from '@capacitor/browser';
 import { App as CapApp } from '@capacitor/app';
+import { toast } from 'sonner';
 import { supabase, usesOwnedAuth } from '@/integrations/supabase/client';
+import { isElectron, isNativePlatform as isCapacitor } from './nativePlatform';
+import { NATIVE_SCHEME_CALLBACK } from './authEnvironment';
 
-/** Custom URL scheme registered in iOS Info.plist */
-const NATIVE_SCHEME = 'com.spacetimelabs.spacetime';
-const NATIVE_CALLBACK = `${NATIVE_SCHEME}://auth/callback`;
-
-/** HTTPS callback bridge for native handoff; `native=1` prevents Safari from consuming the login */
-const HTTPS_CALLBACK = 'https://launchspacetime.com/auth/callback?native=1';
-
-/** True when running inside a native Capacitor shell (iOS / Android) */
-export function isNativePlatform(): boolean {
-  return Capacitor.isNativePlatform();
-}
-
-/**
- * Open Google OAuth via the Lovable OAuth proxy in the in-app browser.
- *
- * The native app can't use supabase.auth.signInWithOAuth directly because
- * Google OAuth secrets are managed by the Lovable proxy, not set in Supabase.
- * Instead, we hit the /~oauth/initiate endpoint on the production domain,
- * which handles the full OAuth flow and redirects back to our HTTPS callback.
- */
-export async function nativeGoogleSignIn(): Promise<void> {
-  if (usesOwnedAuth) {
-    const { data, error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: NATIVE_CALLBACK, skipBrowserRedirect: true },
-    });
-    if (error) throw error;
-    if (!data.url) throw new Error('Google sign-in did not return a login URL');
-    await Browser.open({ url: data.url, windowName: '_self' });
-    return;
+declare global {
+  interface Window {
+    spacetimeGoogle?: {
+      open: (url: string) => Promise<void>;
+      subscribe: (receive: (url: string) => void) => () => void;
+    };
   }
-  console.debug('[nativeAuth] starting Google sign-in via Lovable proxy');
-
-  // Build the OAuth initiate URL through the Lovable proxy
-  const redirectUri = encodeURIComponent(HTTPS_CALLBACK);
-  const oauthUrl = `https://launchspacetime.com/~oauth/initiate?provider=google&redirect_uri=${redirectUri}`;
-
-  console.debug('[nativeAuth] opening OAuth URL in browser:', oauthUrl);
-  await Browser.open({ url: oauthUrl, windowName: '_self' });
 }
 
-/**
- * Listen for deep-link callbacks after the bridge page redirects
- * to com.spacetimelabs.spacetime://auth/callback?code=...
- *
- * Call once on app startup. Returns a cleanup function.
- */
+export function isNativePlatform() {
+  return isCapacitor() || isElectron();
+}
+
+export async function nativeGoogleSignIn(): Promise<void> {
+  if (!usesOwnedAuth) throw new Error('Google sign-in is unavailable in this build.');
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: { redirectTo: NATIVE_SCHEME_CALLBACK, skipBrowserRedirect: true, queryParams: { prompt: 'select_account' } },
+  });
+  if (error || !data.url) throw new Error('Couldn’t start Google sign-in. Please try again.');
+  if (isElectron()) {
+    if (!window.spacetimeGoogle) throw new Error('Update Spacetime to use Google sign-in on this Mac.');
+    await window.spacetimeGoogle.open(data.url);
+  } else {
+    await Browser.open({ url: data.url });
+  }
+}
+
+// Capacitor can deliver the same URL through both getLaunchUrl and appUrlOpen.
+// Only the initiating app holds the PKCE verifier. Never accept tokens from a
+// link on the owned backend, and never log login URLs, codes or identities.
 export function setupDeepLinkListener(): () => void {
-  console.debug('[nativeAuth] registering deep-link listener');
-
-  const handle = CapApp.addListener('appUrlOpen', async ({ url }) => {
-    console.debug('[nativeAuth] appUrlOpen fired');
-
-    if (!url.startsWith(`${NATIVE_SCHEME}://auth/callback`)) {
-      console.debug('[nativeAuth] ignoring non-auth deep link');
+  const desktop = isElectron();
+  let active = true;
+  let lastUrl: string | undefined;
+  async function receive(url: string) {
+    if (!active || !url || url === lastUrl) return;
+    let callback: URL;
+    try { callback = new URL(url); } catch { return; }
+    if (callback.href.split(/[?#]/)[0] !== NATIVE_SCHEME_CALLBACK) return;
+    lastUrl = url;
+    const link = pendingLink();
+    if (link) clearLinkIntent();
+    if (!desktop) {
+      try { await Browser.close(); } catch { /* Browser already dismissed. */ }
+    }
+    const params = callback.searchParams;
+    const hash = new URLSearchParams(callback.hash.slice(1));
+    if (link) {
+      const failure = params.get('error_code') || hash.get('error_code') || params.get('error') || hash.get('error');
+      const code = params.get('code');
+      try {
+        const { data, error } = await supabase.auth.getSession();
+        if (error || data.session?.user.id !== link.owner) {
+          toast.error(linkMessage(link.provider, 'changed'));
+          return;
+        }
+        if (failure) {
+          toast.message(await confirmLink(link, failure));
+        } else if (code && params.getAll('code').length === 1 && !callback.hash && !params.has('error_description')) {
+          const result = await supabase.auth.exchangeCodeForSession(code);
+          if (result.data.session && result.data.session.user.id !== link.owner) {
+            toast.error(linkMessage(link.provider, 'changed'));
+            return;
+          }
+          toast.message(await confirmLink(link, result.error?.code));
+        } else {
+          toast.error(linkMessage(link.provider));
+        }
+      } catch {
+        toast.error(linkMessage(link.provider));
+      } finally {
+        window.dispatchEvent(new Event(methodsChanged));
+      }
       return;
     }
-
-    // Close the in-app browser
-    try {
-      await Browser.close();
-      console.debug('[nativeAuth] browser closed');
-    } catch (_) {
-      console.debug('[nativeAuth] browser already closed or failed to close');
+    if (params.has('error') || params.has('error_description') || hash.has('error')) {
+      toast.error('Sign-in wasn’t completed. Please try again.');
+      return;
     }
-
-    // Extract code from query params
+    const code = params.get('code');
     try {
-      const parsed = new URL(url);
-      const code = parsed.searchParams.get('code');
-      const error_desc = parsed.searchParams.get('error_description');
-
-      if (error_desc) {
-        console.error('[nativeAuth] OAuth error:', error_desc);
-        return;
-      }
-
-      if (code) {
-        console.debug('[nativeAuth] code received, exchanging for session...');
+      if (code && params.getAll('code').length === 1) {
         const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-        if (error) {
-          console.error('[nativeAuth] exchangeCodeForSession error:', error.message);
-        } else {
-          console.debug('[nativeAuth] session established, user:', data.session?.user?.email);
-          // Verify session is available
-          const { data: sessionData } = await supabase.auth.getSession();
-          console.debug('[nativeAuth] getSession confirms:', !!sessionData.session);
-        }
-        return;
-      }
-
-      console.warn('[nativeAuth] no code found in callback URL');
-    } catch (e) {
-      console.error('[nativeAuth] error parsing callback URL:', e);
-    }
-
-    // Implicit flow fallback: tokens in hash fragment
-    const hashPart = url.split('#')[1];
-    if (hashPart) {
-      const params = new URLSearchParams(hashPart);
-      const access_token = params.get('access_token');
-      const refresh_token = params.get('refresh_token');
-      if (access_token && refresh_token) {
-        console.debug('[nativeAuth] setting session from hash tokens');
-        const { error } = await supabase.auth.setSession({ access_token, refresh_token });
-        if (error) {
-          console.error('[nativeAuth] setSession error:', error.message);
+        if (!error && data.session) return;
+      } else if (!usesOwnedAuth) {
+        const access_token = hash.get('access_token');
+        const refresh_token = hash.get('refresh_token');
+        if (access_token && refresh_token) {
+          const { error } = await supabase.auth.setSession({ access_token, refresh_token });
+          if (!error) return;
         }
       }
-    }
-  });
+    } catch { /* Show a retry message without exposing the provider response. */ }
+    toast.error('Couldn’t finish sign-in. Start again in Spacetime.');
+  }
 
+  if (desktop) {
+    const unsubscribe = window.spacetimeGoogle?.subscribe(receive);
+    return () => { active = false; unsubscribe?.(); };
+  }
+  const listener = CapApp.addListener('appUrlOpen', ({ url }) => { void receive(url); });
+  void CapApp.getLaunchUrl().then(result => {
+    if (result?.url) void receive(result.url);
+  }).catch(() => { /* The live listener remains available. */ });
   return () => {
-    handle.then((h) => h.remove());
+    active = false;
+    void listener.then(handle => handle.remove());
   };
 }

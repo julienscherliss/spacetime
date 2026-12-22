@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 460" width="780" height="460">
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      circle { animation: float 6s ease-in-out infinite; }
+      /* Keep the ends anchored while the dip reaches each row in turn. */
+      path {
+        transform-box: fill-box;
+        transform-origin: center top;
+        animation: dip 6s ease-in-out infinite;
+      }
+      path:nth-child(1) { animation-delay: .16s; }
+      path:nth-child(2) { animation-delay: .23s; }
+      path:nth-child(3) { animation-delay: .30s; }
+      path:nth-child(4) { animation-delay: .37s; }
+      path:nth-child(5) { animation-delay: .44s; }
+      path:nth-child(6) { animation-delay: .51s; }
+      path:nth-child(7) { animation-delay: .58s; }
+      @keyframes float { 50% { transform: translateY(14px); } }
+      @keyframes dip { 50% { transform: scaleY(1.1); } }
+    }
+  </style>
+  <circle cx="390" cy="143" r="50" fill="#e85823"/>
+  <g fill="none" stroke="#191917" stroke-linecap="round" stroke-dasharray="0 16">
+    <path pathLength="768" stroke-width="6.5" d="M36 171 C235 171 250 291 390 291 S545 171 744 171"/>
+    <path pathLength="736" stroke-width="6" opacity=".81" d="M48 193 C235 193 250 307 390 307 S545 193 732 193"/>
+    <path pathLength="704" stroke-width="5.5" opacity=".63" d="M60 215 C235 215 250 323 390 323 S545 215 720 215"/>
+    <path pathLength="672" stroke-width="5" opacity=".48" d="M72 237 C235 237 250 339 390 339 S545 237 708 237"/>
+    <path pathLength="640" stroke-width="4.5" opacity=".34" d="M84 259 C235 259 250 355 390 355 S545 259 696 259"/>
+    <path pathLength="608" stroke-width="4" opacity=".22" d="M96 281 C235 281 250 371 390 371 S545 281 684 281"/>
+    <path pathLength="576" stroke-width="3.5" opacity=".13" d="M108 303 C235 303 250 387 390 387 S545 303 672 303"/>
+  </g>
+</svg>

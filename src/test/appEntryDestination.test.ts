@@ -15,13 +15,13 @@ describe('app opening destination', () => {
     expect(choose([task({ subtasks: [subtask] })], true, timezone, now))
       .toEqual({ view: 'focus', date, panel: 'detail', taskId: 'task' });
   });
-  it('opens the upper Focus day list without subtasks, including an empty checklist', () => {
+  it('opens the main Focus timer without subtasks, including an empty checklist', () => {
     for (const subtasks of [undefined, []]) expect(choose([task({ subtasks })], true, timezone, now))
-      .toMatchObject({ view: 'focus', panel: 'completed' });
+      .toMatchObject({ view: 'focus', panel: 'main' });
   });
-  it('still opens details when all subtasks are checked', () => {
+  it('returns to the timer when all subtasks are checked', () => {
     expect(choose([task({ subtasks: [{ ...subtask, completed: true }] })], true, timezone, now))
-      .toMatchObject({ panel: 'detail' });
+      .toMatchObject({ panel: 'main' });
   });
   it('opens Day when nothing is active, without selecting a future or remembered task', () => {
     expect(choose([task({ time: '11:00' })], true, timezone, now)).toEqual({ view: 'day', date, reason: 'idle' });

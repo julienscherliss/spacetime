@@ -1,3 +1,5 @@
+import { ScheduleRows } from './ScheduleRows';
+import { useScheduleMotion } from '@/hooks/useScheduleMotion';
 import { useTaskRowPress } from '@/hooks/useTaskRowPress';
 import { useWeekPosition } from '@/hooks/useWeekPosition';
 /**
@@ -9,7 +11,7 @@ import { useWeekPosition } from '@/hooks/useWeekPosition';
  * weekly review at a glance.
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 import { useTaskStore, Task } from '@/store/taskStore';
 import { useCarryStore } from '@/store/carryStore';
 import { useDragHandoffStore } from '@/store/dragHandoffStore';
@@ -50,6 +52,7 @@ function timeStrToMinutes(time: string): number {
 }
 
 export function WeekListView() {
+  const reduced = useReducedMotion();
   const {
     tasks, routinesEnabled, generateRecurringInstances,
     setEditingTask, setDaySubMode, setWeekSubMode, setNavigateToDate, setViewMode,
@@ -72,6 +75,7 @@ export function WeekListView() {
     }
   }
   const rangeStart = weekDays[0];
+  const dateMotion = useScheduleMotion(rangeStart, 'date');
   const rangeEnd = weekDays[weekDays.length - 1];
 
   useEffect(() => {
@@ -254,7 +258,7 @@ export function WeekListView() {
           right-aligned at the top of the section. Tasks indent under the number
           column so the date stays visually dominant. Empty days still appear
           (faded) so the week's rhythm is preserved. */}
-      <div className="paper-list pt-6 pb-12">
+      <div ref={dateMotion} className="paper-list pt-6 pb-12">
         {weekDays.map((date, dayIdx) => {
           const dayTasks = tasksFor(date);
           const isToday = date === today;
@@ -265,9 +269,9 @@ export function WeekListView() {
           return (
             <motion.section
               key={date}
-              initial={{ opacity: 0, y: 4 }}
+              initial={reduced ? false : { opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: dayIdx * 0.02 }}
+              transition={reduced ? { duration: 0 } : { delay: dayIdx * 0.02 }}
             >
               {/* "Wed 9", with Week's orange dot for today. */}
               <button
@@ -281,8 +285,8 @@ export function WeekListView() {
 
               {/* Task rows — indented under the date number, kept compact */}
               {!isEmpty && (
-                <div className="paper-list-rows">
-                  {dayTasks.map((task) => renderRow(task, date))}
+                <div className="paper-list-rows relative">
+                  <ScheduleRows>{dayTasks.map((task) => renderRow(task, date))}</ScheduleRows>
                 </div>
               )}
             </motion.section>

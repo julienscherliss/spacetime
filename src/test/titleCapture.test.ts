@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Capacitor } from '@capacitor/core';
 import { captureTitle, suggestTitle, useTitlePreference } from '@/lib/taskTitle';
-import { editingLibraryItem, finishLibraryCapture, finishTaskCapture } from '@/lib/titleCapture';
+import { editingLibraryItem, finishLibraryCapture, finishTaskCapture, macTitleAvailability } from '@/lib/titleCapture';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useTaskStore, type Task } from '@/store/taskStore';
 import { prepareBrowserTitleModel, resetBrowserTitleSessionForTests, shortenWithBrowserModel } from '@/lib/browserTitleModel';
@@ -202,4 +202,18 @@ it('uses Chrome on the ordinary web app and preserves original wording', async (
   await finishLibraryCapture(id);
   expect(prompt).toHaveBeenCalledWith(input, expect.anything());
   expect(useLibraryStore.getState().items[0]).toMatchObject({ title: 'Poem book', note: notes + '\n\n' + input });
+});
+
+it('uses conservative local rules on a Mac without Apple Intelligence, retaining full input', async () => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('electron');
+  expect(await macTitleAvailability()).toBe('unavailable');
+  const title = 'work on spacetime app';
+  const id = useLibraryStore.getState().addFromSchedule({ title, note: notes });
+  await finishLibraryCapture(id);
+  expect(useLibraryStore.getState().items.find(i => i.id === id)).toMatchObject({
+    title: 'Work on Spacetime', note: notes + '\n\n' + title,
+  });
+  const other = useLibraryStore.getState().addFromSchedule({ title: long, note: notes });
+  await finishLibraryCapture(other);
+  expect(useLibraryStore.getState().items.find(i => i.id === other)).toMatchObject({ title: long, note: notes });
 });

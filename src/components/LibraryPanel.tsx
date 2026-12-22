@@ -1,7 +1,12 @@
+import { tagHierarchy } from '@/lib/tagHierarchy';
+import { isLesson, spaceLessons } from '@/tutorial/spaceLessons';
+import { useTutorialStore } from '@/tutorial/tutorialStore';
+import { SpaceHuntHint } from '@/tutorial/HuntGuide';
+import { ScheduleRows } from './ScheduleRows';
 import { editingLibraryItem } from '@/lib/titleCapture';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { useNaturalEntryHint, hintPlaceholder, incrementEntryCount, markNaturalChipDismissed, recordNaturalEntryUse } from '@/hooks/useEntryHint';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
   useLibraryStore,
   isWithinLibraryDueHorizon,
@@ -12,14 +17,15 @@ import {
 } from '@/store/libraryStore';
 import {
   X, Plus, Check, Clock, AlertTriangle, Trash2,
-  ArrowDownAZ, CalendarClock, Tag, ChevronDown, ChevronRight, GripVertical, CalendarDays,
+  ArrowDownAZ, CalendarClock, Tag, ChevronDown, ChevronRight, CalendarDays,
   PanelLeftClose, PanelLeftOpen, AlignLeft, Eye,
 } from 'lucide-react';
-import { TagAutocomplete, isSubtagOf, hasSubtags, getParentValue } from '@/components/TagAutocomplete';
+import { TagAutocomplete } from '@/components/TagAutocomplete';
 import { DateAutocomplete } from '@/components/DateAutocomplete';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useCarryStore } from '@/store/carryStore';
 import { useScheduleSourceDrag } from '@/hooks/useScheduleSourceDrag';
+import { useTaskTap } from '@/hooks/useTaskTap';
 import { ScheduleDragGhost } from '@/components/ScheduleDragGhost';
 import { useTaskStore } from '@/store/taskStore';
 import { InlineLibraryDetails, LibraryExpandButton, useInlineLibraryDraft } from '@/components/InlineLibraryDetails';
@@ -33,18 +39,7 @@ import { NaturalMetaChips } from '@/components/NaturalMetaChips';
 import { commitQuickEntry } from '@/lib/quickEntryCommit';
 import { TagManagerPanel } from '@/components/TagManagerPanel';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { useLibraryDuePrompt } from '@/components/LibraryDueDatePrompt';
-import { IconPicker } from '@/components/IconPicker';
 import { getIconByName } from '@/lib/iconLibrary';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
 import { formatLocalDate, parseLocalDate } from '@/lib/dateOnly';
 import { formatMinutes } from '@/lib/analytics';
 import { describeDue, relativeDay } from '@/lib/dueLabel';
@@ -86,6 +81,15 @@ export function incrementPlaceCount() {
 
 export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { compact?: boolean; item: LibraryTask; isMobile: boolean; showDetails: boolean; onEdit: () => void }) {
   const { completeItem } = useLibraryStore();
+  const lesson = isLesson(item.id);
+  const lessonDate = lesson && item.dueDate && item.dueDate >= formatLocalDate(new Date())
+    ? relativeDay(item.dueDate) : null;
+  const [expanded, setExpanded] = useState(showDetails);
+  useEffect(() => { if (lesson) setExpanded(showDetails); }, [lesson, showDetails]);
+  const open = lesson ? () => setExpanded(value => !value) : onEdit;
+  const complete = lesson ? () => useTutorialStore.getState().finishLesson(item.id) : () => completeItem(item.id);
+  const tap = useTaskTap(item.id, open, lesson ? complete : undefined);
+  const showNote = lesson ? expanded : showDetails;
   const [isHovered, setIsHovered] = useState(false);
   const showHoldHint = !isMobile && isHovered && getPlaceCount() < 10;
 
@@ -112,11 +116,11 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
 
   const { dragGhost, onPointerDown } = useScheduleSourceDrag({
     item: dragItem,
-    onTap: onEdit,
+    onTap: tap,
     onHold: () => {
       pickUp();
       const library = useLibraryStore.getState();
-      library.setReopenAfterCarryDrop(!compact);
+      library.setReopenAfterCarryDrop(!compact && !lesson);
       library.setPanelOpen(false);
     },
     pickUpForDrop: pickUp,
@@ -131,13 +135,17 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
   return (
     <>
     {compact ? (
+      <>
       <button type="button" className="rail-item" onPointerDown={onPointerDown}
-        data-due={railDueState(item.dueDate)}
-        onClick={e => { if (e.detail === 0) onEdit(); }}
-        title={[item.title, item.dueDate && describeDue(item.dueDate).sentence, item.note].filter(Boolean).join('\n')}>
+        aria-expanded={lesson ? expanded : undefined}
+        data-due={lesson ? undefined : railDueState(item.dueDate)}
+        onClick={e => { if (e.detail === 0) open(); }}
+        title={[item.title, item.dueDate && (lesson ? lessonDate : describeDue(item.dueDate).sentence), item.note].filter(Boolean).join('\n')}>
         <span>{title}</span>
-        <span>{formatMinutes(item.defaultDuration)}</span>
+        <span>{lesson ? 'Tutorial' : formatMinutes(item.defaultDuration)}</span>
       </button>
+      {lesson && expanded && <p className="space-lesson-note">{item.note}</p>}
+      </>
     ) : (
     <div
       
@@ -152,7 +160,14 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
 
       <div className="flex-1 min-w-0">
         <div className={`font-mono text-foreground font-medium leading-tight flex items-center gap-2 ${isMobile ? 'text-[15px]' : 'text-[13px]'}`}>
-          <span className="break-words min-w-0" title={title !== item.title ? item.title : undefined}>{title}</span>
+          {lesson ? (
+            <button type="button" aria-expanded={showNote} className="flex items-center gap-1 text-left"
+              onClick={e => { if (e.detail === 0) open(); }}>
+              {title}
+              <ChevronDown size={14} strokeWidth={1.5} aria-hidden
+                className={`shrink-0 text-muted-foreground ${expanded ? 'rotate-180' : ''}`} />
+            </button>
+          ) : <span className="break-words min-w-0" title={title !== item.title ? item.title : undefined}>{title}</span>}
           <AnimatePresence>
             {showHoldHint && (
               <motion.span
@@ -173,7 +188,9 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
               {catLabel}
             </span>
           )}
-          {dueBadge && (
+          {lesson ? (
+            <span>Tutorial{lessonDate && ` · ${lessonDate}`}</span>
+          ) : dueBadge && (
             <span data-due={railDueState(item.dueDate)} className={`font-mono tracking-wider ${isMobile ? 'text-[10px]' : 'text-[9px]'} ${
               dueBadge.urgent ? 'text-destructive/70' : 'text-muted-foreground/50'
             }`}>
@@ -181,7 +198,7 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
             </span>
           )}
         </div>
-        {showDetails && item.note?.trim() && (
+        {showNote && item.note?.trim() && (
           <p data-library-description className={`mt-2 font-mono text-muted-foreground leading-relaxed whitespace-pre-wrap break-words ${isMobile ? 'text-[14px]' : 'text-[12px]'}`}>
             {item.note}
           </p>
@@ -201,8 +218,7 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
         onPointerUp={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation();
-          completeItem(item.id);
-          window.dispatchEvent(new CustomEvent('tutorial:task-completed'));
+          complete();
         }}
         data-touch-ignore
         aria-label={`Complete ${item.title}`}
@@ -222,6 +238,7 @@ function Chip({ active, label, onClick, onLongPress }: { active: boolean; label:
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressFired = useRef(false);
 
+  useEffect(() => () => { if (longPressTimer.current) clearTimeout(longPressTimer.current); }, []);
   const handlePointerDown = useCallback(() => {
     if (!onLongPress) return;
     longPressFired.current = false;
@@ -233,8 +250,7 @@ function Chip({ active, label, onClick, onLongPress }: { active: boolean; label:
 
   const handlePointerUp = useCallback(() => {
     if (longPressTimer.current) { clearTimeout(longPressTimer.current); longPressTimer.current = null; }
-    if (!longPressFired.current) onClick();
-  }, [onClick]);
+  }, []);
 
   const handlePointerMove = useCallback(() => {
     if (longPressTimer.current) { clearTimeout(longPressTimer.current); longPressTimer.current = null; }
@@ -245,7 +261,11 @@ function Chip({ active, label, onClick, onLongPress }: { active: boolean; label:
       onPointerDown={onLongPress ? handlePointerDown : undefined}
       onPointerUp={onLongPress ? handlePointerUp : undefined}
       onPointerMove={onLongPress ? handlePointerMove : undefined}
-      onClick={onLongPress ? undefined : onClick}
+      onPointerCancel={onLongPress ? handlePointerUp : undefined}
+      onClick={e => {
+        if (!longPressFired.current || e.detail === 0) onClick();
+        longPressFired.current = false;
+      }}
       className={`paper-tag-pill shrink-0 px-3 py-1.5 rounded-full text-[10px] font-mono tracking-wider transition-colors min-h-[32px] border select-none ${
         active
           ? 'border-foreground/25 bg-foreground/8 text-foreground font-medium'
@@ -259,9 +279,7 @@ function Chip({ active, label, onClick, onLongPress }: { active: boolean; label:
 }
 
 /* ── Vertical tag chip (desktop sidebar) ── */
-function VerticalTagChip({ active, label, onClick, onLongPress, hasChildren, onDrilldown, iconName, catValue, suggestFor }: { active: boolean; label: string; onClick: () => void; onLongPress?: () => void; hasChildren?: boolean; onDrilldown?: () => void; iconName?: string | null; catValue?: string; suggestFor?: string }) {
-  const setCategoryIcon = useLibraryStore((s) => s.setCategoryIcon);
-  const [iconOpen, setIconOpen] = useState(false);
+function VerticalTagChip({ active, label, onClick, onLongPress, hasChildren, onDrilldown, iconName, catValue }: { active: boolean; label: string; onClick: () => void; onLongPress?: () => void; hasChildren?: boolean; onDrilldown?: () => void; iconName?: string | null; catValue?: string; }) {
   const TagIcon = getIconByName(iconName);
   return (
     <button
@@ -274,36 +292,7 @@ function VerticalTagChip({ active, label, onClick, onLongPress, hasChildren, onD
       }`}
     >
       <span className="flex items-center gap-2 min-w-0">
-        {catValue ? (
-          <Popover open={iconOpen} onOpenChange={setIconOpen}>
-            <PopoverTrigger asChild>
-              <span
-                role="button"
-                tabIndex={0}
-                onClick={(e) => { e.stopPropagation(); setIconOpen(true); }}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); setIconOpen(true); } }}
-                className="p-0.5 rounded-sm text-muted-foreground/60 hover:text-foreground hover:bg-muted/40 transition-colors shrink-0 cursor-pointer"
-                aria-label="Change tag icon"
-              >
-                {TagIcon ? <TagIcon size={15} strokeWidth={1.6} /> : <Tag size={15} strokeWidth={1.6} className="opacity-50" />}
-              </span>
-            </PopoverTrigger>
-            <PopoverContent
-              align="start"
-              side="right"
-              className="p-0 w-auto z-[80]"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <IconPicker
-                value={iconName ?? null}
-                suggestFor={suggestFor || label}
-                clearLabel="No icon"
-                onChange={(name) => setCategoryIcon(catValue, name)}
-                onClose={() => setIconOpen(false)}
-              />
-            </PopoverContent>
-          </Popover>
-        ) : null}
+        {catValue && (TagIcon ? <TagIcon size={15} strokeWidth={1.6} /> : <Tag size={15} strokeWidth={1.6} className="opacity-50" />)}
         <span className="truncate">{label}</span>
       </span>
       {hasChildren && (
@@ -317,35 +306,6 @@ function VerticalTagChip({ active, label, onClick, onLongPress, hasChildren, onD
         </span>
       )}
     </button>
-  );
-}
-
-/* ── Jiggle chip for edit mode (drag to reorder) ── */
-function JiggleChip({ label, catValue, onDelete, isDragging }: {
-  label: string; catValue: string; onDelete: () => void;
-  isDragging: boolean;
-}) {
-  return (
-    <motion.div
-      data-cat-value={catValue}
-      animate={isDragging ? { scale: 1.12, rotate: 0, opacity: 0.6 } : { rotate: [0, -2, 2, -2, 0] }}
-      transition={isDragging ? { duration: 0.15 } : { duration: 0.4, repeat: Infinity, repeatDelay: 0.1 }}
-      className="relative shrink-0 select-none touch-none"
-      style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' } as React.CSSProperties}
-    >
-      <div className={`paper-tag-pill px-3 py-1.5 rounded-full text-[10px] font-mono tracking-wider border text-muted-foreground/60 min-h-[32px] flex items-center ${
-        isDragging ? 'border-primary/40 bg-primary/10' : 'border-border/50'
-      }`}>
-        {label}
-      </div>
-      <button
-        data-delete-btn
-        onClick={(e) => { e.stopPropagation(); onDelete(); }}
-        className="absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-destructive flex items-center justify-center shadow-sm"
-      >
-        <X size={10} className="text-destructive-foreground" />
-      </button>
-    </motion.div>
   );
 }
 
@@ -432,12 +392,13 @@ export function QuickDuePicker({
 }
 
 export function LibraryPanel() {
+  const reduced = useReducedMotion();
   const {
-    panelOpen, setPanelOpen, renameCategory,
+    panelOpen, setPanelOpen,
     sortMode, setSortMode,
     filters, setFilter,
     getFilteredItems,
-    categories, addCategory, removeCategory,
+    categories,
   } = useLibraryStore();
 
   const [input, setInput] = useState('');
@@ -448,23 +409,24 @@ export function LibraryPanel() {
   const { parsed, dismissSpan, resetIgnored, reparse } = useNaturalTitleMeta(input, categories, { allowHide: hideAvailable });
   const [showSort, setShowSort] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
-  const [showNewCat, setShowNewCat] = useState(false);
-  const [newCatName, setNewCatName] = useState('');
   const [editingItem, setEditingItem] = useState<LibraryTask | null>(null);
-  const [tagEditMode, setTagEditMode] = useState(false);
-  const [tagModalOpen, setTagModalOpen] = useState(false);
-  const [draggingTag, setDraggingTag] = useState<string | null>(null);
+  const [tagManager, setTagManager] = useState<{ initialTag?: string; startCreating?: boolean } | null>(null);
+  const showTags = (tag?: string | null, startCreating = false) => {
+    setTagManager({ initialTag: tag ?? undefined, startCreating });
+  };
   const [drilldownParent, setDrilldownParent] = useState<string | null>(null);
   // Work is a virtual folder: one row above the personal tags that filters to
   // every Work task, and opens to show clients, projects and other Work tags.
   const [workOpen, setWorkOpen] = useState(false);
   const { tree: workTree, folders: workFolders } = useWorkData();
   const workTags = workTree.tags;
+  const hierarchy = tagHierarchy(categories);
+  const isSubtagOf = (child: string, parent: string) => child !== parent && hierarchy.contains(parent, child);
+  useEffect(() => {
+    if (drilldownParent && categories.some(c => c.value === drilldownParent && c.archived)) setDrilldownParent(null);
+  }, [categories, drilldownParent]);
   const hasWork = workFolders.clients.length > 0 || workFolders.loose.length > 0;
   
-  const [deletingTag, setDeletingTag] = useState<{ value: string; label: string; count: number } | null>(null);
-  const [editingTagValue, setEditingTagValue] = useState<string | null>(null);
-  const [editingTagLabel, setEditingTagLabel] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const isMobile = useIsMobile();
   const { hint: entryHint } = useNaturalEntryHint();
@@ -475,10 +437,12 @@ export function LibraryPanel() {
   const setShowDetails = useLibraryStore((s) => s.setShowDetails);
   const dueHorizon = useLibraryStore((s) => s.dueHorizon);
   const setDueHorizon = useLibraryStore((s) => s.setDueHorizon);
+  const lessonProgress = useTutorialStore(s => s.lessons);
+  const lessons = spaceLessons(lessonProgress);
   const [today, setToday] = useState(() => formatLocalDate(new Date()));
   // Refresh an open filtered view across midnight or when resuming the app.
   useEffect(() => {
-    if (!panelOpen || dueHorizon === 'all') return;
+    if (!panelOpen || (dueHorizon === 'all' && !lessonProgress?.enabled)) return;
     const refresh = () => setToday(formatLocalDate(new Date()));
     refresh();
     const interval = setInterval(refresh, 60_000);
@@ -489,7 +453,7 @@ export function LibraryPanel() {
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [panelOpen, dueHorizon]);
+  }, [panelOpen, dueHorizon, lessonProgress?.enabled]);
   const detailsToggle = (
     <button
       aria-label={showDetails ? 'Hide Space details' : 'Show Space details'}
@@ -520,6 +484,9 @@ export function LibraryPanel() {
     },
   };
   const currentHorizon = horizonMeta[dueHorizon];
+  // A filter change replaces the result set immediately. Only edits within
+  // the same result set should animate rows entering or leaving.
+  const listKey = JSON.stringify([dueHorizon, filters, sortMode, today]);
 
   const futureToggle = (
     <button
@@ -547,7 +514,6 @@ export function LibraryPanel() {
         setSidebarMode(false);
       }
       preserveModeOnReopen.current = false;
-      window.dispatchEvent(new CustomEvent('tutorial:library-opened'));
     }
     prevPanelOpen.current = panelOpen;
   }, [panelOpen, setSidebarMode]);
@@ -587,9 +553,10 @@ export function LibraryPanel() {
     return () => window.removeEventListener('library:open-fullscreen', handler);
   }, [setPanelOpen, setSidebarMode]);
 
-  const matchingItems = getFilteredItems();
+  const matchingItems = getFilteredItems(lessons);
   const baseDate = parseLocalDate(today);
-  const items = matchingItems.filter(item => isWithinLibraryDueHorizon(item.dueDate, dueHorizon, baseDate));
+  // Lesson dates are suggestions. A deliberate “Show now” wins over the horizon.
+  const items = matchingItems.filter(item => isLesson(item.id) || isWithinLibraryDueHorizon(item.dueDate, dueHorizon, baseDate));
   const hiddenCount = matchingItems.length - items.length;
   const hiddenSummary = dueHorizon !== 'all' && hiddenCount > 0 ? (
     <p role="status" className="px-3 py-3 text-center font-mono text-[10px] text-muted-foreground/60">
@@ -597,66 +564,17 @@ export function LibraryPanel() {
     </p>
   ) : null;
   const allItems = useLibraryStore((s) => s.items);
-  const totalCount = allItems.filter((i) => !i.completed && !i.deletedAt).length;
+  const totalCount = lessons.length + allItems.filter((i) => !i.completed && !i.deletedAt).length;
   // Hide until: one collapsed section at the bottom, under the same filters.
-  const hiddenSection = <HiddenSection onEdit={(item) => setEditingItem(editingLibraryItem(item))} />;
+  const hiddenItems = useLibraryStore.getState().getHiddenItems(lessons)
+    .filter(item => hideAvailable || isLesson(item.id));
+  const hiddenSection = <HiddenSection hidden={hiddenItems} onEdit={(item) => setEditingItem(editingLibraryItem(item))} />;
 
   const activeFilterCount = [
     filters.category !== 'all',
     filters.urgency !== 'all',
     filters.hasDueDate !== null,
   ].filter(Boolean).length;
-
-  // Exit tag edit mode on tap outside
-  useEffect(() => {
-    if (!tagEditMode) return;
-    const handler = (e: PointerEvent) => {
-      const target = e.target as HTMLElement;
-      if (!target.closest('[data-tag-edit-zone]')) {
-        setTagEditMode(false);
-      }
-    };
-    document.addEventListener('pointerdown', handler);
-    return () => document.removeEventListener('pointerdown', handler);
-  }, [tagEditMode]);
-
-  // Handle tag drag via pointermove + elementFromPoint
-  const lastDragTarget = useRef<string | null>(null);
-  useEffect(() => {
-    if (!draggingTag) { lastDragTarget.current = null; return; }
-    let rafId = 0;
-    let lastX = 0, lastY = 0;
-
-    const handleMove = (e: PointerEvent) => {
-      lastX = e.clientX;
-      lastY = e.clientY;
-      if (!rafId) {
-        rafId = requestAnimationFrame(() => {
-          rafId = 0;
-          const el = document.elementFromPoint(lastX, lastY);
-          const chip = el?.closest('[data-cat-value]') as HTMLElement | null;
-          const targetVal = chip?.dataset.catValue || null;
-          if (targetVal && targetVal !== draggingTag && targetVal !== lastDragTarget.current) {
-            lastDragTarget.current = targetVal;
-            useLibraryStore.getState().moveCategory(draggingTag, targetVal);
-          }
-        });
-      }
-    };
-    const handleEnd = () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      setDraggingTag(null);
-    };
-    document.addEventListener('pointermove', handleMove, { passive: true });
-    document.addEventListener('pointerup', handleEnd);
-    document.addEventListener('pointercancel', handleEnd);
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      document.removeEventListener('pointermove', handleMove);
-      document.removeEventListener('pointerup', handleEnd);
-      document.removeEventListener('pointercancel', handleEnd);
-    };
-  }, [draggingTag]);
 
   const handleAdd = (overrides?: { dueDate?: string; category?: string; title?: string }) => {
     const sourceText = overrides?.title ?? input;
@@ -676,9 +594,6 @@ export function LibraryPanel() {
       scheduledTime: split.time,
       durationTouched: addDetails.durationTouched,
       parsedDuration: split.duration,
-      expanded: addDetails.expanded,
-      anchor: inputRef.current,
-      promptSide: 'top',
     });
     incrementEntryCount();
     setInput('');
@@ -687,30 +602,6 @@ export function LibraryPanel() {
     resetIgnored();
     addDetails.reset();
     inputRef.current?.focus();
-  };
-
-  const handleAddCategory = () => {
-    if (!newCatName.trim()) return;
-    addCategory(newCatName.trim());
-    setNewCatName('');
-    setShowNewCat(false);
-  };
-
-  const handleDeleteTag = (catValue: string) => {
-    const cat = categories.find(c => c.value === catValue);
-    if (!cat) return;
-    const count = allItems.filter(i => i.category === catValue).length;
-    if (count > 0) {
-      setDeletingTag({ value: catValue, label: cat.label, count });
-    } else {
-      removeCategory(catValue);
-    }
-  };
-
-  const confirmDeleteTag = () => {
-    if (!deletingTag) return;
-    removeCategory(deletingTag.value);
-    setDeletingTag(null);
   };
 
   // Desktop 3-panel vs mobile full-screen
@@ -738,7 +629,7 @@ export function LibraryPanel() {
             initial={{ opacity: 0, x: isDesktop && sidebarMode ? -40 : 0 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: isDesktop && sidebarMode ? -40 : 0 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: reduced ? 0 : isDesktop && sidebarMode ? 0.2 : 0.12 }}
             data-tutorial="library-panel"
             data-library-panel
             data-library-mode={isDesktop && sidebarMode ? 'sidebar' : 'fullscreen'}
@@ -810,23 +701,19 @@ export function LibraryPanel() {
                     </div>
 
                     {/* Category tags — vertical list */}
-                    <div className="px-3 py-2 flex-1 space-y-1" data-tag-edit-zone>
-                      <span className="paper-rail-heading font-mono text-muted-foreground/40 px-3 mb-1 block">Tags</span>
-
-                      {tagEditMode ? (
-                        <>
-                          {categories.filter(c => !c.archived).map((cat) => (
-                            <JiggleChip
-                              key={cat.value}
-                              label={cat.label}
-                              catValue={cat.value}
-                              isDragging={draggingTag === cat.value}
-                              onDelete={() => handleDeleteTag(cat.value)}
-                            />
-                          ))}
-                        </>
-                      ) : (
-                        <>
+                    <div className="px-3 py-2 flex-1 space-y-1">
+                      <div className="flex items-center">
+                        <button type="button" onClick={() => showTags(drilldownParent)}
+                          className="paper-rail-action paper-rail-heading flex flex-1 items-center gap-2 px-3">
+                          Tags <ChevronRight size={14} />
+                        </button>
+                        {(!drilldownParent || hierarchy.depth(drilldownParent) < 4) && (
+                          <button type="button" className="paper-rail-action px-3" aria-label={drilldownParent ? 'New subtag' : 'New tag'}
+                            onClick={() => showTags(drilldownParent, true)}>
+                            <Plus size={15} strokeWidth={1.5} />
+                          </button>
+                        )}
+                      </div>
                           {drilldownParent ? (
                             <>
                               <button
@@ -839,19 +726,20 @@ export function LibraryPanel() {
                                 active={filters.category === drilldownParent}
                                 label={categories.find(c => c.value === drilldownParent)?.label || drilldownParent}
                                 catValue={drilldownParent}
+                                onLongPress={() => showTags(drilldownParent)}
                                 iconName={categories.find(c => c.value === drilldownParent)?.icon}
                                 onClick={() => setFilter({ category: filters.category === drilldownParent ? 'all' : drilldownParent })}
                               />
                               {categories.filter(c => isSubtagOf(c.value, drilldownParent) && !c.archived).map((cat) => {
-                                const subLabel = cat.label.includes(' / ') ? cat.label.split(' / ').slice(1).join(' / ') : cat.label;
+                                const subLabel = cat.label.includes(' / ') ? cat.label.split(' / ').slice(hierarchy.depth(drilldownParent)).join(' / ') : cat.label;
                                 return (
                                   <VerticalTagChip
                                     key={cat.value}
                                     active={filters.category === cat.value}
                                     label={subLabel}
                                     catValue={cat.value}
+                                    onLongPress={() => showTags(cat.value)}
                                     iconName={cat.icon}
-                                    suggestFor={cat.label}
                                     onClick={() => setFilter({ category: filters.category === cat.value ? 'all' : cat.value })}
                                   />
                                 );
@@ -886,8 +774,8 @@ export function LibraryPanel() {
                                           {projects.map(value => {
                                             const cat = categories.find(c => c.value === value)!;
                                             return (
-                                              <VerticalTagChip key={value} active={filters.category === value} label={cat.label} catValue={value}
-                                                iconName={cat.icon} suggestFor={cat.label}
+                                              <VerticalTagChip key={value} onLongPress={() => showTags(value)} active={filters.category === value} label={cat.label} catValue={value}
+                                                iconName={cat.icon}
                                                 hasChildren={categories.some(c => isSubtagOf(c.value, value))}
                                                 onDrilldown={() => setDrilldownParent(value)}
                                                 onClick={() => setFilter({ category: filters.category === value ? 'all' : value })} />
@@ -898,8 +786,8 @@ export function LibraryPanel() {
                                       {workFolders.loose.map(value => {
                                         const cat = categories.find(c => c.value === value)!;
                                         return (
-                                          <VerticalTagChip key={value} active={filters.category === value} label={cat.label} catValue={value}
-                                            iconName={cat.icon} suggestFor={cat.label}
+                                          <VerticalTagChip key={value} onLongPress={() => showTags(value)} active={filters.category === value} label={cat.label} catValue={value}
+                                            iconName={cat.icon}
                                             hasChildren={categories.some(c => isSubtagOf(c.value, value))}
                                             onDrilldown={() => setDrilldownParent(value)}
                                             onClick={() => setFilter({ category: filters.category === value ? 'all' : value })} />
@@ -910,7 +798,7 @@ export function LibraryPanel() {
                                 </>
                               )}
                               {categories
-                                .filter(c => !c.value.includes('/') && !c.archived && !workTags.has(c.value))
+                                .filter(c => !hierarchy.parent(c.value) && !c.archived && !workTags.has(c.value))
                                 .map((cat) => {
                                   const catHasChildren = categories.some(c => isSubtagOf(c.value, cat.value));
                                   return (
@@ -920,46 +808,17 @@ export function LibraryPanel() {
                                       label={cat.label}
                                       catValue={cat.value}
                                       iconName={cat.icon}
-                                      suggestFor={cat.label}
                                       hasChildren={catHasChildren}
                                       onDrilldown={() => setDrilldownParent(cat.value)}
                                       onClick={() => {
                                         setFilter({ category: filters.category === cat.value ? 'all' : cat.value });
                                       }}
-                                      onLongPress={() => setTagModalOpen(true)}
+                                      onLongPress={() => showTags(cat.value)}
                                     />
                                   );
                                 })}
-                              {showNewCat ? (
-                                <input
-                                  value={newCatName}
-                                  onChange={(e) => setNewCatName(e.target.value)}
-                                  onKeyDown={(e) => { if (e.key === 'Enter') handleAddCategory(); if (e.key === 'Escape') setShowNewCat(false); }}
-                                  onBlur={handleAddCategory}
-                                  placeholder="Name…"
-                                  className="paper-rail-action w-full bg-transparent font-mono text-foreground placeholder:text-muted-foreground/40 focus:outline-none border-b border-primary/40 px-3 py-1.5"
-                                  autoFocus
-                                />
-                              ) : (
-                                <button
-                                  onClick={() => setShowNewCat(true)}
-                                  className="paper-rail-action w-full text-left flex items-center gap-2 px-3 py-1.5 font-mono text-primary/50 hover:text-primary transition-colors"
-                                >
-                                  <Tag size={14} />
-                                  Add tag
-                                </button>
-                              )}
-                              <button
-                                onClick={() => setTagModalOpen(true)}
-                                className="paper-rail-action w-full text-left flex items-center gap-2 px-3 py-1.5 font-mono text-muted-foreground/40 hover:text-foreground transition-colors"
-                              >
-                                <GripVertical size={14} />
-                                Manage tags
-                              </button>
                             </>
                           )}
-                        </>
-                      )}
 
                       {/* Urgency / Due filters */}
                       <div className="pt-3 mt-2 border-t border-border/20 space-y-1">
@@ -995,6 +854,7 @@ export function LibraryPanel() {
                   <div className="flex-1 flex flex-col min-w-0">
                     {/* Add input */}
                     <div data-tutorial="library-add" className="px-4 py-3 border-b border-border/40">
+                      <SpaceHuntHint hasLesson={items.some(item => isLesson(item.id))} />
                       <div className="relative flex items-center gap-2.5">
                         <button onClick={() => handleAdd()} className="p-1 text-muted-foreground/40 hover:text-foreground transition-colors shrink-0"><Plus size={16} /></button>
                         <div className="relative flex-1">
@@ -1061,7 +921,7 @@ export function LibraryPanel() {
 
                     {/* Task list */}
                     <div data-tutorial="library-list" className="flex-1 overflow-y-auto px-3 py-2" style={{ WebkitOverflowScrolling: 'touch' }}>
-                      {items.length === 0 ? (
+                      {items.length === 0 && hiddenItems.length === 0 ? (
                         <div className="text-center py-16 px-6">
                           <CalendarClock size={28} className="mx-auto text-muted-foreground/15 mb-4" />
                           {totalCount === 0 ? (
@@ -1080,8 +940,8 @@ export function LibraryPanel() {
                           )}
                         </div>
                       ) : (
-                        <div className="space-y-1.5">
-                          {items.map((item) => (
+                        <div className="relative space-y-1.5">
+                          <ScheduleRows key={listKey}>{items.map((item) => (
                             <LibraryItem
                               key={item.id}
                               item={item}
@@ -1089,7 +949,7 @@ export function LibraryPanel() {
                               showDetails={showDetails}
                               onEdit={() => setEditingItem(editingLibraryItem(item))}
                             />
-                          ))}
+                          ))}</ScheduleRows>
                         </div>
                       )}
                       {hiddenSummary}
@@ -1129,6 +989,7 @@ export function LibraryPanel() {
 
                 {/* Add input */}
                 <div data-tutorial="library-add" className="px-4 py-3 border-b border-border/40">
+                  <SpaceHuntHint hasLesson={items.some(item => isLesson(item.id))} />
                   <div className="relative flex items-center gap-2.5">
                     <button onClick={() => handleAdd()} className="p-1 text-muted-foreground/40 hover:text-foreground transition-colors shrink-0"><Plus size={16} /></button>
                     <div className="relative flex-1">
@@ -1238,106 +1099,36 @@ export function LibraryPanel() {
                         Clear filters
                       </button>
                     )}
-                    {tagEditMode && (
-                      <button
-                        onClick={() => setTagEditMode(false)}
-                        className="text-[9px] font-mono tracking-wider text-foreground/60 hover:text-foreground ml-auto"
-                      >
-                        Done
-                      </button>
-                    )}
+                    <button type="button" className="paper-rail-action ml-auto flex items-center gap-1"
+                      onClick={() => showTags(drilldownParent)}>Tags <ChevronRight size={14} /></button>
                   </div>
 
-                  {(showFilters || tagEditMode) && (
-                  <div data-tag-edit-zone className="space-y-2">
+                  {showFilters && (
+                  <div className="space-y-2">
                     <div
                       className="flex items-center gap-2 overflow-x-auto pb-0.5 scrollbar-hide"
-                      onPointerDown={tagEditMode ? (e) => {
-                        const target = e.target as HTMLElement;
-                        if (target.closest('[data-delete-btn]')) return;
-                        const chip = target.closest('[data-cat-value]') as HTMLElement | null;
-                        if (chip?.dataset.catValue) {
-                          e.preventDefault();
-                          setDraggingTag(chip.dataset.catValue);
-                        }
-                      } : undefined}
                     >
-                      {tagEditMode ? (
-                        <>
-                          {categories.filter(c => !c.archived).map((cat) => (
-                            <JiggleChip
-                              key={cat.value}
-                              label={cat.label}
-                              catValue={cat.value}
-                              isDragging={draggingTag === cat.value}
-                              onDelete={() => handleDeleteTag(cat.value)}
-                            />
-                          ))}
-                        </>
-                      ) : (
-                        <>
                           {drilldownParent ? (
                             <>
                               <Chip active={false} label="← Back" onClick={() => { setDrilldownParent(null); setFilter({ category: 'all' }); }} />
                               <Chip
                                 active={filters.category === drilldownParent}
                                 label={categories.find(c => c.value === drilldownParent)?.label || drilldownParent}
+                                onLongPress={() => showTags(drilldownParent)}
                                 onClick={() => setFilter({ category: filters.category === drilldownParent ? 'all' : drilldownParent })}
                               />
                               {categories.filter(c => isSubtagOf(c.value, drilldownParent) && !c.archived).map((cat) => {
-                                const subLabel = cat.label.includes(' / ') ? cat.label.split(' / ').slice(1).join(' / ') : cat.label;
+                                const subLabel = cat.label.includes(' / ') ? cat.label.split(' / ').slice(hierarchy.depth(drilldownParent)).join(' / ') : cat.label;
                                 return (
                                   <Chip
                                     key={cat.value}
                                     active={filters.category === cat.value}
                                     label={subLabel}
                                     onClick={() => setFilter({ category: filters.category === cat.value ? 'all' : cat.value })}
-                                    onLongPress={() => setTagModalOpen(true)}
+                                    onLongPress={() => showTags(cat.value)}
                                   />
                                 );
                               })}
-                              {showNewCat ? (
-                                <input
-                                  value={newCatName}
-                                  onChange={(e) => setNewCatName(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                      if (newCatName.trim()) {
-                                        const parentCat = categories.find(c => c.value === drilldownParent);
-                                        const parentLabel = parentCat?.label || drilldownParent;
-                                        const subValue = `${drilldownParent}/${newCatName.trim().toLowerCase().replace(/\s+/g, '-')}`;
-                                        const subLabel = `${parentLabel} / ${newCatName.trim()}`;
-                                        addCategory(subLabel, subValue);
-                                      }
-                                      setNewCatName('');
-                                      setShowNewCat(false);
-                                    }
-                                    if (e.key === 'Escape') setShowNewCat(false);
-                                  }}
-                                  onBlur={() => {
-                                    if (newCatName.trim()) {
-                                      const parentCat = categories.find(c => c.value === drilldownParent);
-                                      const parentLabel = parentCat?.label || drilldownParent;
-                                      const subValue = `${drilldownParent}/${newCatName.trim().toLowerCase().replace(/\s+/g, '-')}`;
-                                      const subLabel = `${parentLabel} / ${newCatName.trim()}`;
-                                      addCategory(subLabel, subValue);
-                                    }
-                                    setNewCatName('');
-                                    setShowNewCat(false);
-                                  }}
-                                  placeholder="Subtag…"
-                                  className="shrink-0 w-20 bg-transparent text-[10px] font-mono text-foreground placeholder:text-muted-foreground/40 focus:outline-none border-b border-primary/40 px-1 py-1"
-                                  autoFocus
-                                />
-                              ) : (
-                                <button
-                                  onClick={() => setShowNewCat(true)}
-                                  className="paper-tag-pill shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wider text-primary/50 hover:text-primary border border-dashed border-primary/25 hover:border-primary/50 transition-colors min-h-[32px]"
-                                >
-                                  <Plus size={10} />
-                                  Add
-                                </button>
-                              )}
                             </>
                           ) : (
                             <>
@@ -1359,12 +1150,12 @@ export function LibraryPanel() {
                                 />
                               )}
                               {hasWork && workOpen && [...workFolders.clients.flatMap(c => c.projects), ...workFolders.loose].map(value => (
-                                <Chip key={value} active={filters.category === value}
+                                <Chip key={value} onLongPress={() => showTags(value)} active={filters.category === value}
                                   label={categories.find(c => c.value === value)?.label ?? value}
                                   onClick={() => setFilter({ category: filters.category === value ? 'all' : value })} />
                               ))}
                               {categories
-                                .filter(c => !c.value.includes('/') && !c.archived && !workTags.has(c.value))
+                                .filter(c => !hierarchy.parent(c.value) && !c.archived && !workTags.has(c.value))
                                 .map((cat) => (
                                   <Chip
                                     key={cat.value}
@@ -1377,32 +1168,11 @@ export function LibraryPanel() {
                                         setFilter({ category: cat.value });
                                       }
                                     }}
-                                    onLongPress={() => setTagModalOpen(true)}
+                                    onLongPress={() => showTags(cat.value)}
                                   />
                                 ))}
-                              {showNewCat ? (
-                                <input
-                                  value={newCatName}
-                                  onChange={(e) => setNewCatName(e.target.value)}
-                                  onKeyDown={(e) => { if (e.key === 'Enter') handleAddCategory(); if (e.key === 'Escape') setShowNewCat(false); }}
-                                  onBlur={handleAddCategory}
-                                  placeholder="Name…"
-                                  className="shrink-0 w-20 bg-transparent text-[10px] font-mono text-foreground placeholder:text-muted-foreground/40 focus:outline-none border-b border-primary/40 px-1 py-1"
-                                  autoFocus
-                                />
-                              ) : (
-                                <button
-                                  onClick={() => setShowNewCat(true)}
-                                  className="paper-tag-pill shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-mono tracking-wider text-primary/50 hover:text-primary border border-dashed border-primary/25 hover:border-primary/50 transition-colors min-h-[32px]"
-                                >
-                                  <Tag size={10} />
-                                  Add
-                                </button>
-                              )}
                             </>
                           )}
-                        </>
-                      )}
                     </div>
 
                     <div className="flex items-center gap-2 overflow-x-auto pb-0.5 scrollbar-hide">
@@ -1429,7 +1199,7 @@ export function LibraryPanel() {
 
                 {/* Items list */}
                 <div className="flex-1 overflow-y-auto overscroll-contain px-3 py-2" style={{ WebkitOverflowScrolling: 'touch' }}>
-                  {items.length === 0 ? (
+                  {items.length === 0 && hiddenItems.length === 0 ? (
                     <div className="text-center py-16 px-6">
                       <CalendarClock size={28} className="mx-auto text-muted-foreground/15 mb-4" />
                       {totalCount === 0 ? (
@@ -1448,10 +1218,10 @@ export function LibraryPanel() {
                       )}
                     </div>
                   ) : (
-                    <div data-tutorial="library-list" className="space-y-1.5">
-                      {items.map((item) => (
+                    <div data-tutorial="library-list" className="relative space-y-1.5">
+                      <ScheduleRows key={listKey}>{items.map((item) => (
                         <LibraryItem key={item.id} item={item} isMobile={isMobile} showDetails={showDetails} onEdit={() => setEditingItem(editingLibraryItem(item))} />
-                      ))}
+                      ))}</ScheduleRows>
                     </div>
                   )}
                   {hiddenSummary}
@@ -1472,24 +1242,19 @@ export function LibraryPanel() {
         />
       )}
 
-      {/* Delete tag confirmation dialog */}
-      <Dialog open={!!deletingTag} onOpenChange={() => setDeletingTag(null)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="font-mono text-sm">Delete tag "{deletingTag?.label}"?</DialogTitle>
-            <DialogDescription className="text-xs font-mono text-muted-foreground/60">
-              {deletingTag?.count} item{deletingTag?.count !== 1 ? 's' : ''} will lose this tag.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={() => setDeletingTag(null)} className="font-mono text-xs">Cancel</Button>
-            <Button variant="destructive" size="sm" onClick={confirmDeleteTag} className="font-mono text-xs">Delete</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <TagManagerPanel open={tagModalOpen} onClose={() => setTagModalOpen(false)} />
+      {tagManager && <TagManagerPanel open {...tagManager} onClose={() => setTagManager(null)} />}
     </>
+  );
+}
+
+function HiddenTitle({ item, expanded, open }: { item: LibraryTask; expanded?: boolean; open: () => void }) {
+  const tap = useTaskTap(item.id, open, isLesson(item.id)
+    ? () => useTutorialStore.getState().finishLesson(item.id) : undefined);
+  return (
+    <button type="button" className="min-w-0 flex-1 text-left text-[13px] text-foreground/80 hover:text-foreground touch-manipulation"
+      aria-expanded={expanded} onClick={event => event.detail === 0 ? open() : tap()}>
+      {item.title}
+    </button>
   );
 }
 
@@ -1497,15 +1262,11 @@ export function LibraryPanel() {
  * Tasks hidden until a later day (Hide until), soonest first. Collapsed by
  * default; each can be opened, or shown now. They come back on their own.
  */
-function HiddenSection({ onEdit }: { onEdit: (item: LibraryTask) => void }) {
+function HiddenSection({ onEdit, hidden }: { onEdit: (item: LibraryTask) => void; hidden: LibraryTask[] }) {
+  const [reading, setReading] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
-  // Subscribe to the inputs getHiddenItems reads, so the list follows edits and filters.
-  useLibraryStore((s) => s.items);
-  useLibraryStore((s) => s.filters);
-  const hideAvailable = useLibraryStore((s) => s.hideAvailable);
-  const hidden = useLibraryStore.getState().getHiddenItems();
   const setHiddenUntil = useLibraryStore((s) => s.setHiddenUntil);
-  if (!hideAvailable || hidden.length === 0) return null;
+  if (hidden.length === 0) return null;
   const today = new Date();
   return (
     <section className="paper-library-hidden mt-6 px-1" aria-label="Hidden tasks">
@@ -1517,20 +1278,25 @@ function HiddenSection({ onEdit }: { onEdit: (item: LibraryTask) => void }) {
       </button>
       {open && (
         <ul className="pb-2">
-          {hidden.map((item) => (
-            <li key={item.id} className="group flex items-center gap-3 border-t border-border/30 py-2">
-              <button type="button" className="min-w-0 flex-1 truncate text-left text-[13px] text-foreground/80 hover:text-foreground" onClick={() => onEdit(item)}>
-                {item.title}
-              </button>
-              <span className="shrink-0 font-mono text-[10px] text-muted-foreground/70">
-                {hideUntilLabel(item.hiddenUntil!, today).replace('Hidden until ', 'Until ')}
-              </span>
-              <button type="button" className="shrink-0 text-[11px] text-muted-foreground/70 hover:text-foreground transition-colors"
-                onClick={() => setHiddenUntil(item.id, null)}>
-                Show now
-              </button>
-            </li>
-          ))}
+          {hidden.map(item => {
+            const lesson = isLesson(item.id);
+            return (
+              <li key={item.id} className="border-t border-border/30 py-2">
+                <div className="flex items-center gap-3">
+                  <HiddenTitle item={item} expanded={lesson ? reading === item.id : undefined}
+                    open={() => lesson ? setReading(current => current === item.id ? null : item.id) : onEdit(item)} />
+                  <span className="shrink-0 font-mono text-[10px] text-muted-foreground/70">
+                    {hideUntilLabel(item.hiddenUntil!, today).replace('Hidden until ', 'Until ')}
+                  </span>
+                  <button type="button" className="shrink-0 text-[11px] text-muted-foreground/70 hover:text-foreground transition-colors"
+                    onClick={() => lesson ? useTutorialStore.getState().revealLesson(item.id) : setHiddenUntil(item.id, null)}>
+                    Show now
+                  </button>
+                </div>
+                {lesson && reading === item.id && <p className="space-lesson-note">{item.note}</p>}
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>

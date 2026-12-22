@@ -2,6 +2,7 @@ import { toast } from 'sonner';
 import { useTaskStore, type Task } from '@/store/taskStore';
 import { useLibraryStore, type LibraryTask, type CategoryDef } from '@/store/libraryStore';
 import { useCheckInsStore } from '@/store/checkInsStore';
+import { useTutorialStore, type LessonPlacement } from '@/tutorial/tutorialStore';
 
 /*
  * Ctrl+Z / ⌘Z undo for tasks, Library items and tags.
@@ -18,6 +19,7 @@ import { useCheckInsStore } from '@/store/checkInsStore';
 
 type Change<T> = { id: string; before?: T; after?: T };
 interface Step {
+  placements?: LessonPlacement[];
   tasks: Change<Task>[];
   items: Change<LibraryTask>[];
   categories: Change<CategoryDef>[];
@@ -47,6 +49,14 @@ export function clearHistory() {
 
 export function canUndo() {
   return undoStack.length > 0;
+}
+
+// Associate only with the exact creation already captured by the task
+// subscriber. A later resize, edit or completion must not revive the lesson.
+export function recordLessonPlacement(placement: LessonPlacement) {
+  const step = undoStack[undoStack.length - 1];
+  if (quiet || !step?.tasks.some(c => c.id === placement.taskId && !c.before && c.after)) return;
+  (step.placements ??= []).push(placement);
 }
 
 function diff<T>(prev: T[], next: T[], key: (row: T) => string): Change<T>[] {
@@ -131,6 +141,9 @@ function apply(step: Step, side: 'before' | 'after') {
         items: restore(s.items, step.items, side, (i) => i.id, (i) => ({ ...i, deletedAt: archived })),
         categories: restore(s.categories, step.categories, side, (c) => c.value, (c) => ({ ...c, archived: true })),
       }));
+    }
+    for (const placement of step.placements ?? []) {
+      useTutorialStore.getState().applyPlacement(placement, side === 'after');
     }
   });
 }

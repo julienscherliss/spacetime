@@ -1,51 +1,37 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { isNativePlatform } from '@/utils/nativePlatform';
-import { useTaskStore } from '@/store/taskStore';
+import { useTaskStore, type Task } from '@/store/taskStore';
 import { useTimezoneStore } from '@/store/timezoneStore';
-import { syncTaskNotifications, getCurrentSyncFingerprint } from '@/utils/notificationService';
-import type { Task } from '@/store/taskStore';
-import type { NotificationLevel } from '@/utils/notificationService';
+import { syncTaskNotifications, getPermissionStatus } from '@/utils/notificationService';
 
-function notificationFingerprint(tasks: Task[], level: NotificationLevel, persistentOverdue: boolean): string {
-  if (level === 'off') return 'off';
-  const today = new Date().toISOString().split('T')[0];
-  const parts = tasks
-    .filter(t => t.date === today && t.time && !t.completed && !t.archivedAt && !t.inWaitingRoom)
-    .map(t => `${t.id}:${t.date}:${t.time}:${t.duration}:${t.priority}:${t.title}:${t.completed}:${t.archivedAt || ''}:${t.inWaitingRoom || false}`)
-    .sort();
-  return `${level}:${persistentOverdue}:${parts.join('|')}`;
-}
-
-export function useNativeNotifications() {
-  const tasks = useTaskStore((s) => s.tasks);
-  const level = useTimezoneStore((s) => s.notificationLevel);
-  const persistentOverdue = useTimezoneStore((s) => s.persistentOverdue);
-  const lastFpRef = useRef('');
-  const timerRef = useRef<ReturnType<typeof setTimeout>>();
-  const mountedRef = useRef(false);
+export function useNativeNotifications(tasks: Task[]) {
+  const level = useTimezoneStore(s => s.notificationLevel);
+  const persistent = useTimezoneStore(s => s.persistentOverdue);
+  const timezone = useTimezoneStore(s => s.timezone);
+  const routines = useTaskStore(s => s.routinesEnabled);
 
   useEffect(() => {
-    if (!isNativePlatform()) return;
-
-    const fp = notificationFingerprint(tasks, level, persistentOverdue);
-    if (fp === lastFpRef.current) return;
-
-    const serviceFp = getCurrentSyncFingerprint();
-    if (fp === serviceFp) {
-      lastFpRef.current = fp;
-      return;
-    }
-
-    lastFpRef.current = fp;
-
-    const delay = !mountedRef.current ? 1500 : 500;
-    mountedRef.current = true;
-
-    clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => {
-      void syncTaskNotifications(tasks, level, false, persistentOverdue);
-    }, delay);
-
-    return () => clearTimeout(timerRef.current);
-  }, [tasks, level, persistentOverdue]);
+    if (!isNativePlatform() || import.meta.env.MODE === 'sample') return;
+    // The service compares fingerprints after the debounce. Never mark a
+    // cancelled render as scheduled, especially during startup hydration.
+    let disposed = false;
+    const sync = (force = false) => {
+      if (!disposed) void syncTaskNotifications(tasks, level, force, persistent);
+    };
+    const resume = () => {
+      if (document.visibilityState === 'visible') void getPermissionStatus(true).then(() => sync(true));
+    };
+    const granted = () => sync(true);
+    window.addEventListener('reminders:granted', granted);
+    const timer = setTimeout(() => sync(), 250);
+    const roll = setInterval(() => sync(true), 60 * 60_000);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      disposed = true;
+      window.removeEventListener('reminders:granted', granted);
+      clearTimeout(timer);
+      clearInterval(roll);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [tasks, level, persistent, timezone, routines]);
 }

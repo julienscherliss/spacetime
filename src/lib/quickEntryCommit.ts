@@ -9,31 +9,22 @@ import { formatTimeBadge } from '@/lib/titleMeta';
 import { useLibraryStore, type LibraryDraft } from '@/store/libraryStore';
 import { useTaskStore } from '@/store/taskStore';
 import { getTodayInTz, useTimezoneStore } from '@/store/timezoneStore';
-import { useLibraryDuePrompt } from '@/components/LibraryDueDatePrompt';
 
 interface CommitQuickEntryArgs {
   title: string;
   fields: Omit<LibraryDraft, 'title' | 'category' | 'dueDate'>;
   category?: string;
   dueDate: string;
-  /** "hide until Friday": saved straight to the Library, hidden until that day. */
   hiddenUntil?: string;
   scheduledTime?: string;
   durationTouched: boolean;
   parsedDuration?: number;
-  expanded: boolean;
-  anchor: HTMLElement | null;
-  promptSide: 'top' | 'bottom';
   onScheduled?: () => void;
   onLibrarySaved?: () => void;
-  onDuePromptOpened?: () => void;
 }
 
-/**
- * Commit a Quick Add / Library capture. When a scheduled start time is present,
- * schedules onto the timeline directly; otherwise stores in Library (or hands
- * off to the due-date prompt when neither a due date nor expanded details exist).
- */
+// A new capture is committed on Enter. Date prompts are reserved for
+// transfers, where cancelling leaves the original task in place.
 export function commitQuickEntry({
   title,
   fields,
@@ -43,12 +34,8 @@ export function commitQuickEntry({
   scheduledTime,
   durationTouched,
   parsedDuration,
-  expanded,
-  anchor,
-  promptSide,
   onScheduled,
   onLibrarySaved,
-  onDuePromptOpened,
 }: CommitQuickEntryArgs): void {
   const duration = !durationTouched && parsedDuration ? parsedDuration : fields.duration;
 
@@ -77,19 +64,9 @@ export function commitQuickEntry({
 
   const captured = libraryTitleFields(title, fields.note);
   const libraryDraft = { ...fields, duration, ...captured, category: category || undefined };
-  if (dueDate || expanded || hiddenUntil) {
-    // A task hidden until later needs no due-date prompt now.
-    const id = useLibraryStore.getState().addFromSchedule({ ...libraryDraft, dueDate: dueDate || null, ...(hiddenUntil ? { hiddenUntil } : {}) });
-    void finishLibraryCapture(id);
-    onLibrarySaved?.();
-  } else {
-    onDuePromptOpened?.();
-    useLibraryDuePrompt.getState().request({
-      ...libraryDraft,
-      onCommit: finishLibraryCapture,
-      anchor,
-      side: promptSide,
-      align: 'start',
-    });
-  }
+  const id = useLibraryStore.getState().addFromSchedule({
+    ...libraryDraft, dueDate: dueDate || null, ...(hiddenUntil ? { hiddenUntil } : {}),
+  });
+  void finishLibraryCapture(id);
+  onLibrarySaved?.();
 }

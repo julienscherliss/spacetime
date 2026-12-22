@@ -1,10 +1,11 @@
+import { tagHierarchy } from '@/lib/tagHierarchy';
 import { calendarEventCategory } from '@/lib/calendarEventTags';
 import { calendarEventKey, convertedCalendarEventKeys } from '@/lib/calendarConversion';
 import { tagMatches, taskTotals } from '@/lib/analytics';
 import { useCurrentTime } from './useCurrentTime';
 import { useMemo } from 'react';
 import { useTaskStore, Task } from '@/store/taskStore';
-import { useLibraryStore } from '@/store/libraryStore';
+import { useLibraryStore, type CategoryDef } from '@/store/libraryStore';
 import { useCalendarStore } from '@/store/calendarStore';
 import {
   startOfWeek, endOfWeek, startOfMonth, endOfMonth,
@@ -77,11 +78,11 @@ function getPreviousPeriodRange(start: Date, end: Date): { start: Date; end: Dat
   return { start: subDays(start, days), end: subDays(start, 1) };
 }
 
-function filterTasks(tasks: Task[], filters: AnalyticsFilters, start: Date, end: Date): Task[] {
+function filterTasks(tasks: Task[], filters: AnalyticsFilters, categories: CategoryDef[], start: Date, end: Date): Task[] {
   return tasks.filter(t => {
     const d = parseISO(t.date);
     if (!isWithinInterval(d, { start, end })) return false;
-    if (filters.tags.length > 0 && !filters.tags.some(tag => tagMatches(t.category, tag))) return false;
+    if (filters.tags.length > 0 && !filters.tags.some(tag => tagMatches(t.category, tag, categories))) return false;
     if (filters.completedOnly && !t.completed) return false;
     if (filters.incompleteOnly && t.completed) return false;
     if (filters.routinesOnly && !t.isRoutine) return false;
@@ -91,6 +92,7 @@ function filterTasks(tasks: Task[], filters: AnalyticsFilters, start: Date, end:
 }
 
 export interface TagBreakdown {
+  path?: string[];
   tag: string;
   label: string;
   scheduledMinutes: number;
@@ -205,22 +207,20 @@ export function useAnalyticsData(filters: AnalyticsFilters): AnalyticsData {
       ? { start: parseISO(filters.compareStart), end: parseISO(filters.compareEnd) }
       : getPreviousPeriodRange(range.start, range.end);
 
-    const tasks = filterTasks(combinedTasks, filters, range.start, range.end);
-    const prevTasks = filterTasks(combinedTasks, filters, prevRange.start, prevRange.end);
+    const tasks = filterTasks(combinedTasks, filters, categories, range.start, range.end);
+    const prevTasks = filterTasks(combinedTasks, filters, categories, prevRange.start, prevRange.end);
 
     const allTags = [...new Set(combinedTasks.map(t => t.category || '').filter(Boolean))];
 
     // Tag breakdown
     const tagMap = new Map<string, TagBreakdown>();
-    const labels = new Map(categories.map(c => [c.value, c.label]));
-    const labelFor = (tag: string) => tag === 'untagged' ? 'Untagged' : tag.split('/').map((part, i, path) => {
-      const label = labels.get(path.slice(0, i + 1).join('/'));
-      return label?.split('/').pop()?.trim() || part;
-    }).join(' / ');
+    const hierarchy = tagHierarchy(categories);
+    const labelFor = (tag: string) => tag === 'untagged' ? 'Untagged' : hierarchy.label(tag);
     tasks.forEach(t => {
       const tag = t.category || 'untagged';
       const existing = tagMap.get(tag) || {
         tag,
+        path: hierarchy.path(tag),
         label: labelFor(tag),
         scheduledMinutes: 0, completedMinutes: 0, taskCount: 0, completedCount: 0,
       };
@@ -240,7 +240,7 @@ export function useAnalyticsData(filters: AnalyticsFilters): AnalyticsData {
 
     // Heatmap (last 12 weeks)
     const heatmapStart = startOfWeek(subDays(range.end, 77), { weekStartsOn: 1 });
-    const heatmapTasks = filterTasks(combinedTasks, filters, heatmapStart, range.end);
+    const heatmapTasks = filterTasks(combinedTasks, filters, categories, heatmapStart, range.end);
     const heatmapDays = eachDayOfInterval({ start: heatmapStart, end: range.end });
     const heatmapByDate = new Map<string, Task[]>();
     for (const t of heatmapTasks) {

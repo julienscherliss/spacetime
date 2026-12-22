@@ -1,16 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { CalendarView } from '@/components/CalendarView';
-import { useTaskStore } from '@/store/taskStore';
+import { normalizeTaskPreferences, useTaskStore } from '@/store/taskStore';
+import { useCalendarStore, type CalendarEvent } from '@/store/calendarStore';
 import { useTimezoneStore } from '@/store/timezoneStore';
 import { useCarryStore } from '@/store/carryStore';
 import { useDragHandoffStore } from '@/store/dragHandoffStore';
 
 const original = useTaskStore.getState();
+const originalCalendar = useCalendarStore.getState();
 const originalTimezone = useTimezoneStore.getState().timezone;
 const originalShowCompleted = useTimezoneStore.getState().showCompletedTasks;
 beforeEach(() => {
   vi.useFakeTimers();
+  useCalendarStore.setState({ connected: false, events: [], calendars: [], deletedEventIds: [], completedEventIds: [], editingEventId: null });
   // UTC has advanced to October 11, but it is still October 10 in Los Angeles.
   vi.setSystemTime(new Date('2026-10-11T02:30:00Z'));
   useTimezoneStore.setState({ timezone: 'America/Los_Angeles' });
@@ -19,6 +22,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   useTaskStore.setState(original);
+  useCalendarStore.setState(originalCalendar);
   useTimezoneStore.setState({ timezone: originalTimezone, showCompletedTasks: originalShowCompleted });
   useCarryStore.getState().cancel();
   useDragHandoffStore.getState().setHandoff(null);
@@ -27,6 +31,54 @@ afterEach(() => {
 });
 
 describe('view entry defaults', () => {
+  it('migrates saved Sequencer preferences to Split Day and keeps List as the alternate', () => {
+    expect(normalizeTaskPreferences({ daySubMode: 'sequencer', dayToggleTarget: 'sequencer' }))
+      .toMatchObject({ daySubMode: 'timeline', dayToggleTarget: 'list' });
+    expect(normalizeTaskPreferences({ daySubMode: 'list' }).daySubMode).toBe('list');
+    useTaskStore.getState().setDaySubMode('sequencer');
+    useTaskStore.getState().setDayToggleTarget('sequencer');
+    expect(useTaskStore.getState()).toMatchObject({ daySubMode: 'timeline', dayToggleTarget: 'list' });
+  });
+
+  it('shows visible external events separately, without counting converted or hidden events twice', () => {
+    const base: CalendarEvent = { id: 'shoot', calendarId: 'visible', title: 'Film shoot',
+      date: '2026-10-10', endDate: null, time: '13:00', duration: 60, isAllDay: false,
+      location: null, description: null, color: null };
+    const events = [
+      base,
+      { ...base, id: 'trip', title: 'Trip', endDate: '2026-10-11', time: null, duration: 1440, isAllDay: true },
+      { ...base, id: 'hidden', title: 'Hidden calendar', calendarId: 'hidden' },
+      { ...base, id: 'deleted', title: 'Hidden event' },
+      { ...base, id: 'converted', title: 'Converted event' },
+    ];
+    const fetchEvents = vi.fn(async () => {});
+    useCalendarStore.setState({ connected: true, fetchEvents, events, deletedEventIds: ['deleted'],
+      calendars: [
+        { id: '1', google_calendar_id: 'visible', name: 'Visible', visible: true, color: null },
+        { id: '2', google_calendar_id: 'hidden', name: 'Hidden', visible: false, color: null },
+      ],
+    });
+    useTaskStore.setState({ daySubMode: 'list', tasks: [{
+      id: 'converted-task', title: 'Converted task', date: '2026-10-10', time: '10:00',
+      duration: 30, priority: 0, originalPriority: 0, type: 'one-time',
+      createdAt: '2026-10-01T12:00:00Z', completed: false, moveCount: 0,
+      sourceCalendarId: 'visible', sourceCalendarEventId: 'converted',
+    }] });
+    render(<CalendarView />);
+    expect(fetchEvents).toHaveBeenCalledWith('2026-09-28', '2026-11-08');
+    const day = screen.getByRole('button', { name: 'Saturday, October 10, 1 task, 2 calendar events' });
+    expect(screen.getByRole('button', { name: 'Sunday, October 11, 1 calendar event' })).toBeVisible();
+    expect(screen.getByText('Converted task')).toBeInTheDocument();
+    expect(screen.queryByText('Converted event')).toBeNull();
+    expect(screen.queryByText('Hidden event')).toBeNull();
+    expect(screen.queryByText('Hidden calendar')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Film shoot, calendar event' }));
+    expect(useCalendarStore.getState().editingEventId).toBe('shoot');
+    fireEvent.click(day);
+    fireEvent.click(day);
+    expect(useTaskStore.getState()).toMatchObject({ viewMode: 'day', daySubMode: 'timeline', navigateToDate: '2026-10-10' });
+  });
+
   it('opens Week in the grid, allows List, and returns to grid on the next entry', () => {
     useTaskStore.getState().setViewMode('week');
     expect(useTaskStore.getState().weekSubMode).toBe('timeline');

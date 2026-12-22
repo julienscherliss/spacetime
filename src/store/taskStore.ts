@@ -1,7 +1,11 @@
+import { noteLocalSchedule } from '@/tutorial/scheduling';
+import { getAllOccurrences, type RecurrencePattern } from '../../shared/taskRecurrence';
+export type { CustomUnit, NthWeek, NthWeekday, RecurrencePattern } from '../../shared/taskRecurrence';
 import { create } from 'zustand';
 import { eligibleTodayTasks, getAppClock, type FocusEntryPanel } from '@/lib/appEntryDestination';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import { accountCacheStorage } from '@/lib/ownedDeviceCache';
+import { accountCacheStorage, currentOwnedCacheOwner } from '@/lib/ownedDeviceCache';
+import { normalizeDayWindow, rememberDayWindowPreference } from '@/lib/dayWindowPreference';
 import { getWeekBounds } from '@/hooks/useCurrentTime';
 import type { Subtask } from '@/components/SubtaskList';
 import { getTodayInTz, useTimezoneStore } from '@/store/timezoneStore';
@@ -31,7 +35,7 @@ export const DEFAULT_TASK_PREFERENCES = {
   viewMode: 'day' as ViewMode,
   daySubMode: 'timeline' as DaySubMode,
   weekSubMode: 'timeline' as WeekSubMode,
-  dayToggleTarget: 'sequencer' as DayToggleTarget,
+  dayToggleTarget: 'list' as DayToggleTarget,
   hasInitializedSubModes: false,
   dayStartHour: 6,
   dayEndHour: 21,
@@ -41,31 +45,21 @@ export const DEFAULT_TASK_PREFERENCES = {
 /** Clamp and validate persisted task-store UI preferences from cached storage. */
 export function normalizeTaskPreferences(raw: unknown): typeof DEFAULT_TASK_PREFERENCES {
   const s = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  const hasHours =
-    typeof s.dayStartHour === 'number' && Number.isFinite(s.dayStartHour) &&
-    typeof s.dayEndHour === 'number' && Number.isFinite(s.dayEndHour);
-  const dayStartHour = hasHours
-    ? Math.max(0, Math.min(23, Math.floor(s.dayStartHour as number)))
-    : DEFAULT_TASK_PREFERENCES.dayStartHour;
-  const dayEndHour = hasHours
-    ? Math.max(dayStartHour + 1, Math.min(24, Math.floor(s.dayEndHour as number)))
-    : DEFAULT_TASK_PREFERENCES.dayEndHour;
+  const { dayStartHour, dayEndHour } = normalizeDayWindow(s) ?? DEFAULT_TASK_PREFERENCES;
   const viewMode: ViewMode =
     s.viewMode === 'focus' || s.viewMode === 'day' || s.viewMode === 'week' || s.viewMode === 'calendar'
       ? s.viewMode
       : DEFAULT_TASK_PREFERENCES.viewMode;
   const daySubMode: DaySubMode =
-    s.daySubMode === 'timeline' || s.daySubMode === 'list' || s.daySubMode === 'sequencer'
+    s.daySubMode === 'timeline' || s.daySubMode === 'list'
       ? s.daySubMode
       : DEFAULT_TASK_PREFERENCES.daySubMode;
   const weekSubMode: WeekSubMode =
     s.weekSubMode === 'timeline' || s.weekSubMode === 'list'
       ? s.weekSubMode
       : DEFAULT_TASK_PREFERENCES.weekSubMode;
-  const dayToggleTarget: DayToggleTarget =
-    s.dayToggleTarget === 'list' || s.dayToggleTarget === 'sequencer'
-      ? s.dayToggleTarget
-      : DEFAULT_TASK_PREFERENCES.dayToggleTarget;
+  // Preserve the preference field for older clients, but retire Sequencer.
+  const dayToggleTarget: DayToggleTarget = 'list';
   const hasInitializedSubModes =
     typeof s.hasInitializedSubModes === 'boolean'
       ? s.hasInitializedSubModes
@@ -85,24 +79,6 @@ export function normalizeTaskPreferences(raw: unknown): typeof DEFAULT_TASK_PREF
     routinesEnabled,
   };
 }
-
-export type CustomUnit = 'days' | 'weeks' | 'months' | 'years';
-
-/** Position-in-month for "Nth weekday" recurrence. -1 = last. */
-export type NthWeek = 1 | 2 | 3 | 4 | -1;
-export interface NthWeekday {
-  week: NthWeek;
-  day: number; // 0 (Sun) – 6 (Sat)
-}
-
-export type RecurrencePattern =
-  | { type: 'daily' }
-  | { type: 'weekly'; days: number[] }
-  | { type: 'monthly'; dayOfMonth: number }
-  | { type: 'monthlyNth'; positions: NthWeekday[] }
-  | { type: 'yearly'; month: number; dayOfMonth: number }
-  | { type: 'weekdays' }
-  | { type: 'custom'; interval: number; unit: CustomUnit; days?: number[] };
 
 export interface Task {
   id: string;
@@ -140,8 +116,9 @@ export interface Task {
   linkedSubtaskId?: string;
   /** Cached parent due date shown for context on a scheduled first step without creating duplicate alarms. */
   parentDueDate?: string | null;
-  attachments?: { name: string; url: string; type: string }[];
+  attachments?: { name: string; url: string; type: string; path?: string }[];
   reminders?: number[];
+  remindersMuted?: boolean;
   /** Optional Lucide icon name override; falls back to the tag's icon. */
   icon?: string;
   /** ID of the parent Group container (if this task lives inside a Group). */
@@ -190,9 +167,9 @@ interface TaskState {
   daySubMode: DaySubMode;
   weekSubMode: WeekSubMode;
   dayToggleTarget: DayToggleTarget;
-  /** Hour of day (0–23) the timeline/sequencer starts at. Default 6 (6am). */
+  /** Hour of day (0–23) the timeline starts at. Default 6 (6am). */
   dayStartHour: number;
-  /** Hour of day (0–23) the timeline/sequencer ends at. Default 21 (9pm). */
+  /** Hour of day (0–23) the timeline ends at. Default 21 (9pm). */
   dayEndHour: number;
   routinesEnabled: boolean;
   focusTaskId: string | null;
@@ -478,189 +455,6 @@ function normalizeAllTasks(tasks: Task[]): Task[] {
   });
 }
 
-function addDays(dateStr: string, n: number): string {
-  const d = new Date(dateStr);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().split('T')[0];
-}
-
-function addMonths(dateStr: string, n: number, dayOfMonth: number): string {
-  const d = new Date(dateStr);
-  d.setUTCMonth(d.getUTCMonth() + n + 1, 0);
-  d.setUTCDate(Math.min(dayOfMonth, d.getUTCDate()));
-  return d.toISOString().slice(0, 10);
-}
-
-function addYears(dateStr: string, n: number, month: number, dayOfMonth: number): string {
-  const d = new Date(dateStr);
-  d.setUTCFullYear(d.getUTCFullYear() + n, month + 1, 0);
-  d.setUTCDate(Math.min(dayOfMonth, d.getUTCDate()));
-  return d.toISOString().slice(0, 10);
-}
-
-function getDayOfWeek(dateStr: string): number {
-  return new Date(dateStr + 'T12:00:00').getDay();
-}
-
-function nthWeekdayOfMonth(year: number, month: number, week: NthWeek, day: number): string | null {
-  if (week === -1) {
-    // Last occurrence of `day` in month
-    const lastDay = new Date(year, month + 1, 0).getDate();
-    for (let d = lastDay; d >= 1; d--) {
-      const dt = new Date(year, month, d);
-      if (dt.getDay() === day) {
-        return `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      }
-    }
-    return null;
-  }
-  // 1st-4th
-  let count = 0;
-  const lastDay = new Date(year, month + 1, 0).getDate();
-  for (let d = 1; d <= lastDay; d++) {
-    const dt = new Date(year, month, d);
-    if (dt.getDay() === day) {
-      count++;
-      if (count === week) {
-        return `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      }
-    }
-  }
-  return null;
-}
-
-function getAllOccurrences(
-  pattern: RecurrencePattern,
-  startDate: string,
-  rangeStart: string,
-  rangeEnd: string
-): string[] {
-  const dates: string[] = [];
-  const limit = 200;
-
-  switch (pattern.type) {
-    case 'daily': {
-      let cur = startDate;
-      for (let i = 0; i < limit; i++) {
-        if (cur > rangeEnd) break;
-        if (cur >= rangeStart) dates.push(cur);
-        cur = addDays(cur, 1);
-      }
-      break;
-    }
-    case 'weekdays': {
-      let cur = startDate;
-      for (let i = 0; i < limit; i++) {
-        if (cur > rangeEnd) break;
-        const dow = getDayOfWeek(cur);
-        if (dow >= 1 && dow <= 5 && cur >= rangeStart) dates.push(cur);
-        cur = addDays(cur, 1);
-      }
-      break;
-    }
-    case 'weekly': {
-      let cur = startDate;
-      for (let i = 0; i < limit; i++) {
-        if (cur > rangeEnd) break;
-        if (pattern.days.includes(getDayOfWeek(cur)) && cur >= rangeStart) {
-          dates.push(cur);
-        }
-        cur = addDays(cur, 1);
-      }
-      break;
-    }
-    case 'monthly': {
-      let cur = startDate;
-      for (let i = 0; i < limit; i++) {
-        if (cur > rangeEnd) break;
-        if (cur >= rangeStart) dates.push(cur);
-        cur = addMonths(cur, 1, pattern.dayOfMonth);
-      }
-      break;
-    }
-    case 'monthlyNth': {
-      // Walk month by month from startDate; emit every Nth-weekday match in range.
-      const sd = new Date(startDate + 'T12:00:00');
-      let year = sd.getFullYear();
-      let month = sd.getMonth();
-      for (let i = 0; i < limit; i++) {
-        const matchesThisMonth: string[] = [];
-        for (const pos of pattern.positions) {
-          const dStr = nthWeekdayOfMonth(year, month, pos.week, pos.day);
-          if (dStr && dStr >= startDate && dStr >= rangeStart && dStr <= rangeEnd) {
-            matchesThisMonth.push(dStr);
-          }
-        }
-        matchesThisMonth.sort();
-        for (const m of matchesThisMonth) dates.push(m);
-        // Advance to next month
-        month++;
-        if (month > 11) { month = 0; year++; }
-        // Stop if next month start exceeds rangeEnd
-        const nextMonthStart = `${year}-${String(month + 1).padStart(2, '0')}-01`;
-        if (nextMonthStart > rangeEnd) break;
-      }
-      break;
-    }
-    case 'yearly': {
-      let cur = startDate;
-      for (let i = 0; i < limit; i++) {
-        if (cur > rangeEnd) break;
-        if (cur >= rangeStart) dates.push(cur);
-        cur = addYears(cur, 1, pattern.month, pattern.dayOfMonth);
-      }
-      break;
-    }
-    case 'custom': {
-      const { interval, unit, days: customDays } = pattern;
-      if (unit === 'days') {
-        let cur = startDate;
-        for (let i = 0; i < limit; i++) {
-          if (cur > rangeEnd) break;
-          if (cur >= rangeStart) dates.push(cur);
-          cur = addDays(cur, interval);
-        }
-      } else if (unit === 'weeks') {
-        const targetDays = customDays && customDays.length > 0 ? customDays : [getDayOfWeek(startDate)];
-        const startDow = getDayOfWeek(startDate);
-        let cur = addDays(startDate, -startDow);
-        for (let w = 0; w < limit; w++) {
-          for (const dow of targetDays) {
-            const day = addDays(cur, dow);
-            if (day >= startDate && day <= rangeEnd && day >= rangeStart) {
-              dates.push(day);
-            }
-          }
-          cur = addDays(cur, 7 * interval);
-          if (cur > rangeEnd) break;
-        }
-        const unique = [...new Set(dates)].sort();
-        dates.length = 0;
-        dates.push(...unique);
-      } else if (unit === 'months') {
-        const dayOfMonth = new Date(startDate + 'T12:00:00').getDate();
-        let cur = startDate;
-        for (let i = 0; i < limit; i++) {
-          if (cur > rangeEnd) break;
-          if (cur >= rangeStart) dates.push(cur);
-          cur = addMonths(cur, interval, dayOfMonth);
-        }
-      } else if (unit === 'years') {
-        const sd = new Date(startDate + 'T12:00:00');
-        let cur = startDate;
-        for (let i = 0; i < limit; i++) {
-          if (cur > rangeEnd) break;
-          if (cur >= rangeStart) dates.push(cur);
-          cur = addYears(cur, interval, sd.getMonth(), sd.getDate());
-        }
-      }
-      break;
-    }
-  }
-
-  return dates;
-}
-
 export const useTaskStore = create<TaskState>()(
   persist(
     (set, get) => ({
@@ -681,14 +475,15 @@ export const useTaskStore = create<TaskState>()(
         if (mode === 'focus' && prev !== 'focus') playUISound('swell');
         set({ viewMode: mode, focusEntryPanel: null, ...(mode === 'week' && prev !== 'week' ? { weekSubMode: 'timeline' as const } : {}) });
       },
-      setDaySubMode: (mode) => set({ daySubMode: mode }),
+      setDaySubMode: (mode) => set({ daySubMode: mode === 'sequencer' ? 'timeline' : mode }),
       setWeekSubMode: (mode) => set({ weekSubMode: mode }),
-      setDayToggleTarget: (target) => set({ dayToggleTarget: target }),
+      setDayToggleTarget: () => set({ dayToggleTarget: 'list' }),
       setHasInitializedSubModes: (v) => set({ hasInitializedSubModes: v }),
       setDayHours: (startHour, endHour) => {
-        const s = Math.max(0, Math.min(23, Math.floor(startHour)));
-        const e = Math.max(s + 1, Math.min(24, Math.floor(endHour)));
-        set({ dayStartHour: s, dayEndHour: e });
+        const hours = normalizeDayWindow({ dayStartHour: startHour, dayEndHour: endHour });
+        if (!hours) return;
+        rememberDayWindowPreference(currentOwnedCacheOwner(), hours);
+        set(hours);
       },
       setNavigateToDate: (date) => set({ navigateToDate: date }),
       setCurrentDate: (date) => set({ currentDate: date }),
@@ -719,6 +514,7 @@ export const useTaskStore = create<TaskState>()(
           objectId: task.id,
           next: { title: task.title, date: task.date, time: task.time, duration: task.duration, priority: task.priority },
         });
+        noteLocalSchedule(task);
         return task.id;
       },
 
@@ -800,6 +596,9 @@ export const useTaskStore = create<TaskState>()(
             }),
           };
         });
+        if (targetTask && ('date' in updates || 'time' in updates)) {
+          noteLocalSchedule({ ...targetTask, ...updates }, targetTask);
+        }
         if (targetTask?.groupId && 'duration' in updates && updates.duration !== undefined) {
           const parentGroup = get().tasks.find((t) => t.id === targetTask.groupId && t.type === 'group');
           if (parentGroup) {
@@ -830,19 +629,37 @@ export const useTaskStore = create<TaskState>()(
           resolvedUpdates.type = sourceTask.type === 'group' ? 'group' : deriveType(updates.recurrence);
         }
 
+        const parent = get().tasks.find(t => t.id === sourceTask.recurrenceParentId) ?? sourceTask;
+        const anchor = parent.originalDate || parent.date;
+        const rule = updates.recurrence;
+        const ruleChanged = rule && JSON.stringify(parent.recurrence) !== JSON.stringify(rule);
+        const now = new Date().toISOString();
+
         set((s) => ({
           tasks: s.tasks.map((t) => {
-            if (!isTaskInSameSeries(t, seriesId)) return t;
-            if (t.date < fromDate && t.id !== taskId) return t;
-
-            if (t.id === taskId || t.date >= fromDate) {
-              const instanceUpdates = t.id !== taskId && resolvedUpdates.subtasks
-                ? { ...resolvedUpdates, subtasks: copyOccurrenceSubtasks(resolvedUpdates.subtasks, t.subtasks) }
-                : resolvedUpdates;
-              return enforceRecurringLinkInvariant({ ...t, ...instanceUpdates });
+            if (!isTaskInSameSeries(t, seriesId) || t.detachedFromSeries) return t;
+            // The root drives generation even when editing a later occurrence.
+            if (t.id === parent.id && t.id !== taskId) {
+              return ruleChanged ? { ...t, recurrence: rule } : t;
             }
-
-            return t;
+            if (t.id !== taskId) {
+              const slot = t.originalDate || t.date;
+              const retired = t.archiveReason === 'deleted' && t.recurrence?.retiredByRule;
+              if (t.completed || t.inWaitingRoom || ((t.archivedAt || t.archiveReason) && !retired)) return t;
+              if (rule && ruleChanged && t.isRecurrenceInstance && slot >= (sourceTask.originalDate || fromDate)) {
+                // A rule change can be reversed. Never restore explicit deletions.
+                if (parent.recurrenceExceptions?.includes(slot) || !getAllOccurrences(rule, anchor, slot, slot).length) {
+                  return retired ? t : { ...t, archivedAt: now, archiveReason: 'deleted' as const,
+                    recurrence: { ...rule, retiredByRule: true as const } };
+                }
+                if (retired) t = { ...t, archivedAt: undefined, archiveReason: undefined, recurrence: rule };
+              } else if (retired) return t;
+              if (t.date < fromDate) return t;
+            }
+            const instanceUpdates = t.id !== taskId && resolvedUpdates.subtasks
+              ? { ...resolvedUpdates, subtasks: copyOccurrenceSubtasks(resolvedUpdates.subtasks, t.subtasks) }
+              : resolvedUpdates;
+            return enforceRecurringLinkInvariant({ ...t, ...instanceUpdates });
           }),
         }));
       },
@@ -1177,8 +994,9 @@ export const useTaskStore = create<TaskState>()(
         if (task.type === 'group') {
           get().rebalanceGroupChildren(task.id);
         }
+        const committedTask = get().tasks.find((t) => t.id === id);
+        if (committedTask) noteLocalSchedule(committedTask, task);
         if (checkInsRollout && !options?.skipCheckIn) {
-          const committedTask = get().tasks.find((t) => t.id === id);
           const actionId = options?.actionId ?? `move:${id}:${newDate}:${finalTime ?? ''}:${crypto.randomUUID()}`;
           useCheckInsStore.getState().recordCommittedMove(
             {

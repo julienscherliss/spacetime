@@ -1,3 +1,4 @@
+import { tagHierarchy } from '@/lib/tagHierarchy';
 import { useEffect, useMemo } from 'react';
 import { useTaskStore } from '@/store/taskStore';
 import { useCurrentTime } from '@/hooks/useCurrentTime';
@@ -28,8 +29,6 @@ export interface TagLevelItem {
   drill: boolean;
 }
 
-const isDirectChild = (child: string, parent: string) =>
-  child.startsWith(parent + '/') && !child.slice(parent.length + 1).includes('/');
 const lastSegment = (label: string) => label.split('/').pop()?.trim() || label;
 
 // The Library's Work filter reads the same folder, without importing billing.
@@ -83,6 +82,8 @@ export function useTagTree() {
   const currency = useInvoiceStyleStore(s => s.style.defaultCurrency) || 'USD';
 
   const label = (value: string) => categories.find(c => c.value === value)?.label || value;
+  const hierarchy = tagHierarchy(allCategories);
+  const isDirectChild = (value: string, parent: string) => hierarchy.parent(value) === parent;
   const hasChildren = (value: string) => categories.some(c => isDirectChild(c.value, value));
   const tagItem = (value: string): TagLevelItem => ({ key: value, kind: 'tag', value, label: lastSegment(label(value)), drill: hasChildren(value) });
   // A client with nothing to assign stays out of the picker.
@@ -93,7 +94,7 @@ export function useTagTree() {
       return searchTags(query, categories, tree).map(m => ({ key: m.value, kind: 'tag' as const, value: m.value, label: m.label, context: m.context || undefined, drill: false }));
     }
     if (level === null) {
-      const personal = categories.filter(c => !c.value.includes('/') && !tree.tags.has(c.value)).map(c => tagItem(c.value));
+      const personal = categories.filter(c => !hierarchy.parent(c.value) && !tree.tags.has(c.value)).map(c => tagItem(c.value));
       return [{ key: 'work', kind: 'work', label: 'Work', drill: true }, ...personal];
     }
     if (level.kind === 'work') {
@@ -131,12 +132,12 @@ export function useTagTree() {
 
   /** Where a tag sits, for a second line: "Alder Films · Coast". */
   const contextOf = (value: string) => {
-    const owner = tree.clients.find(c => c.projects.some(p => value === p || value.startsWith(p + '/')))?.client.name;
+    const owner = tree.clients.find(c => c.projects.some(p => hierarchy.contains(p, value)))?.client.name;
     const parents = label(value).split('/').map(x => x.trim()).filter(Boolean).slice(0, -1);
     return [owner ?? '', ...parents].filter(Boolean).join(' · ');
   };
 
-  return { items, levelName, create, createClientFolder, label, contextOf, tree, byTag };
+  return { items, levelName, create, createClientFolder, label, contextOf, tree, byTag, categories, allCategories, settings, ready };
 }
 
 export function newLabelFor(level: TagLevel) {
@@ -161,8 +162,9 @@ export function useMoveToPersonal() {
   const remove = useBillingStore(s => s.removeSettings);
   return async (tag: string): Promise<{ ok: true } | { ok: false; error: string }> => {
     const { settings } = useBillingStore.getState();
-    if (!canMoveToPersonal(tag, settings)) return { ok: false, error: 'Billing is still on for this tag. End billing first.' };
-    for (const value of workRowsOf(tag, settings).sort((a, b) => b.length - a.length)) {
+    const { categories } = useLibraryStore.getState();
+    if (!canMoveToPersonal(tag, settings, categories)) return { ok: false, error: 'Billing is still on for this tag. End billing first.' };
+    for (const value of workRowsOf(tag, settings, categories).sort((a, b) => b.length - a.length)) {
       const r = await remove(value);
       if ('error' in r) return r;
     }
@@ -192,7 +194,7 @@ export function useRecentTags(limit = 5) {
     }
     for (const i of items) if (!i.deletedAt && !i.completed) add(i.category, 1);
     const ranked = [...score.entries()].sort((a, b) => b[1] - a[1]).map(([v]) => v);
-    for (const c of categories) if (!c.archived && !c.value.includes('/') && !ranked.includes(c.value)) ranked.push(c.value);
+    for (const c of categories) if (!c.archived && !tagHierarchy(categories).parent(c.value) && !ranked.includes(c.value)) ranked.push(c.value);
     return ranked.slice(0, limit);
   }, [tasks, items, categories, today, limit]);
 }

@@ -1,8 +1,8 @@
 {
-  "mac": "1.0.34",
-  "ios": 34,
-  "webBaseSource": "e8ca941bdf20cad1e80e57d769cd871db354940d",
+  "mac": "1.0.35",
+  "ios": 35,
+  "webBaseSource": "80664c4e7f212c5b00dab3fbf0ac5d3b85f0e792",
   "repo": "julienscherliss/spacetime",
   "website": "https://launchspacetime.com",
-  "notes": "Split Day timeline on desktop and mobile; smoother cross-noon dragging and edge auto-scroll, deliberate long-press carry and drag gestures, calmer completed tasks, Focus Today double-tap completion, Space naming and icons, and task editor, task settings and attachment preview fixes."
+  "notes": "Plan a first day with guided tasks in Space. Organize tags in one place, set task reminders and end dates for repeats, and manage sign-in methods and your plan."
 }

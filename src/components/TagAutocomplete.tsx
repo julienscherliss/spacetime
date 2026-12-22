@@ -199,20 +199,3 @@ export function TagAutocomplete({ inputValue, onSelectTag, onSubmitAfterSelect, 
     document.body,
   );
 }
-
-/** Check if a category value is a subtag of a parent value */
-export function isSubtagOf(childValue: string, parentValue: string): boolean {
-  return childValue.startsWith(parentValue + '/');
-}
-
-/** Get parent value from a subtag value */
-export function getParentValue(value: string): string | null {
-  const idx = value.indexOf('/');
-  if (idx === -1) return null;
-  return value.substring(0, idx);
-}
-
-/** Check if a value is a parent tag (has subtags) */
-export function hasSubtags(value: string, categories: CategoryDef[]): boolean {
-  return categories.some(c => isSubtagOf(c.value, value));
-}

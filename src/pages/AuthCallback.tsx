@@ -1,8 +1,11 @@
+import { toast } from 'sonner';
+import { clearLinkIntent, confirmLink, pendingLink } from '@/utils/accountLinking';
+import { AccountPage } from '@/components/AccountPage';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase, usesOwnedAuth } from '@/integrations/supabase/client';
 
-const NATIVE_SCHEME_CALLBACK = 'com.spacetimelabs.spacetime://auth/callback';
+import { NATIVE_SCHEME_CALLBACK } from '@/utils/authEnvironment';
 
 export default function AuthCallback() {
   const navigate = useNavigate();
@@ -15,17 +18,48 @@ export default function AuthCallback() {
     const params = new URLSearchParams(search);
 
     const code = params.get('code');
-    const authError = params.get('error');
-    const errorDesc = params.get('error_description');
+    const fragment = new URLSearchParams(hash.slice(1));
+    const authError = params.get('error') || fragment.get('error');
     const nativeBridge = params.get('native') === '1';
 
+    const link = !nativeBridge && pendingLink();
+    if (link) {
+      let active = true;
+      setStatus('completing');
+      const failure = params.get('error_code') || fragment.get('error_code') || authError || undefined;
+      // getUser waits for the SDK to finish processing the web callback.
+      void confirmLink(link, failure).then(message => {
+        if (!active) return;
+        clearLinkIntent();
+        toast.message(message);
+        navigate('/app#account', { replace: true });
+      });
+      return () => { active = false; };
+    }
     if (authError) {
       setStatus('error');
-      setErrorMessage(errorDesc || authError || 'Authentication failed');
+      setErrorMessage(authError === 'access_denied' ? 'Sign-in was cancelled.' : 'Sign-in could not be completed. Please try again.');
       return;
     }
 
     const hasTokens = hash.includes('access_token');
+
+    // Supabase can finish PKCE and remove ?code before React mounts.
+    // Always check the resulting session on owned callbacks, even on reload.
+    if (usesOwnedAuth && !nativeBridge) {
+      let active = true;
+      setStatus('completing');
+      const failed = () => {
+        if (!active) return;
+        setStatus('error');
+        setErrorMessage('Sign-in could not be completed. Please try again in the same browser.');
+      };
+      void supabase.auth.getSession().then(({ data, error }) => {
+        if (error || !data.session) return failed();
+        if (active) navigate('/app', { replace: true });
+      }).catch(failed);
+      return () => { active = false; };
+    }
 
     if (code) {
       const nativeUrl = `${NATIVE_SCHEME_CALLBACK}?code=${encodeURIComponent(code)}`;
@@ -42,15 +76,8 @@ export default function AuthCallback() {
       }
 
       setStatus('completing');
-      // The owned browser client detects the callback and exchanges PKCE once
-      // during initialization. getSession waits for that initialization.
-      (usesOwnedAuth ? supabase.auth.getSession() : supabase.auth.exchangeCodeForSession(code))
-        .then(({ data, error }) => {
-          if (usesOwnedAuth && !error && !data.session) {
-            setStatus('error');
-            setErrorMessage('Sign-in could not be completed. Please try again.');
-            return;
-          }
+      supabase.auth.exchangeCodeForSession(code)
+        .then(({ error }) => {
           if (error) {
             console.error('[AuthCallback] exchangeCodeForSession error:', error.message);
             setStatus('error');
@@ -66,7 +93,7 @@ export default function AuthCallback() {
       return;
     }
 
-    if (hasTokens) {
+    if (hasTokens && !usesOwnedAuth) {
       const hashParams = new URLSearchParams(hash.slice(1));
       const access_token = hashParams.get('access_token');
       const refresh_token = hashParams.get('refresh_token');
@@ -96,58 +123,15 @@ export default function AuthCallback() {
     return null;
   })();
 
-  return (
-    <div className="brand-blue min-h-screen bg-background flex flex-col items-center justify-center px-6 gap-6">
-      {status === 'redirecting' && (
-        <>
-          <div className="text-[11px] font-mono text-muted-foreground/40 tracking-widest">
-            RETURNING TO APP...
-          </div>
-          <div className="w-6 h-6 border-2 border-muted-foreground/20 border-t-primary rounded-full animate-spin" />
-        </>
-      )}
-
-      {status === 'manual' && (
-        <>
-          <div className="text-[11px] font-mono text-muted-foreground/40 tracking-widest text-center max-w-xs leading-relaxed">
-            SIGN-IN FINISHED. TAP BELOW TO RETURN TO THE APP.
-          </div>
-          {manualOpenUrl && (
-            <a
-              href={manualOpenUrl}
-              className="px-4 py-2.5 rounded-sm border border-primary/20 bg-card text-primary font-mono text-[11px] tracking-wider hover:bg-primary/5 transition-colors text-center"
-            >
-              OPEN APP
-            </a>
-          )}
-        </>
-      )}
-
-      {status === 'completing' && (
-        <>
-          <div className="text-[11px] font-mono text-muted-foreground/40 tracking-widest text-center">
-            COMPLETING SIGN IN...
-          </div>
-          <div className="w-6 h-6 border-2 border-muted-foreground/20 border-t-primary rounded-full animate-spin" />
-        </>
-      )}
-
-      {status === 'error' && (
-        <>
-          <div className="text-[11px] font-mono text-destructive tracking-widest">
-            SIGN IN FAILED
-          </div>
-          <p className="text-[10px] font-mono text-muted-foreground/60 text-center max-w-xs">
-            {errorMessage}
-          </p>
-          <button
-            onClick={() => navigate('/auth', { replace: true })}
-            className="mt-2 px-4 py-2.5 rounded-sm bg-primary text-primary-foreground font-mono text-[11px] tracking-widest hover:bg-primary/90 transition-colors"
-          >
-            TRY AGAIN
-          </button>
-        </>
-      )}
-    </div>
+  if (status === 'error') return (
+    <AccountPage title="Couldn’t sign in" description={errorMessage}>
+      <button className="lp-button" onClick={() => navigate('/auth', { replace: true })}>Try again</button>
+    </AccountPage>
   );
+  if (status === 'manual') return (
+    <AccountPage title="You’re signed in" description="Return to Spacetime to continue.">
+      {manualOpenUrl && <a href={manualOpenUrl} className="lp-button">Open Spacetime</a>}
+    </AccountPage>
+  );
+  return <AccountPage title={status === 'redirecting' ? 'Returning to the app…' : 'Signing in…'} />;
 }

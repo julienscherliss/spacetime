@@ -1,3 +1,4 @@
+import { prepareCalendarRedirect } from '@/utils/calendarRedirect';
 import { create } from 'zustand';
 import { toast } from 'sonner';
 
@@ -9,6 +10,24 @@ import { useTimezoneStore } from '@/store/timezoneStore';
 import { isNativePlatform, isElectron } from '@/utils/nativePlatform';
 
 let connectionRevision = 0;
+let listRevision = 0;
+let eventsRevision = 0;
+let statusRevision = 0;
+let requestedRange: { startDate: string; endDate: string } | null = null;
+
+// Invalidate every pending response before dropping or changing a connection.
+function resetConnection() {
+  connectionRevision++;
+  listRevision++;
+  eventsRevision++;
+  statusRevision++;
+  requestedRange = null;
+  return {
+    connected: false, email: null, calendars: [], events: [], eventsById: {},
+    loading: false, editingEventId: null, lastFetchedRange: null,
+    lastFetchSignature: null, lastFetchedAt: null,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Platform-tagged logger. NEVER logs token values — only metadata about flow.
@@ -110,10 +129,14 @@ function getDeviceId(): string {
 }
 
 async function callEdge(action: string, params: Record<string, any> = {}) {
+  const revision = connectionRevision;
   // Force-attach the latest JWT. supabase.functions.invoke normally injects it
   // automatically, but on native cold-start the session can finish hydrating
   // a tick after import; explicit lookup avoids the race.
   const { data: { session } } = await supabase.auth.getSession();
+  if (revision !== connectionRevision || (lastSeenUserId && session?.user.id !== lastSeenUserId)) {
+    throw new Error('Calendar account changed');
+  }
   const accessToken = session?.access_token;
   if (!accessToken) {
     calLog('callEdge.skipped_no_session', { action });
@@ -140,8 +163,8 @@ async function callEdge(action: string, params: Record<string, any> = {}) {
 const CALENDAR_CACHE_TTL_MS = 5 * 60 * 1000;
 
 function addDays(dateStr: string, days: number): string {
-  const date = new Date(`${dateStr}T12:00:00`);
-  date.setDate(date.getDate() + days);
+  const date = new Date(`${dateStr}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().split('T')[0];
 }
 
@@ -194,30 +217,21 @@ export const useCalendarStore = create<CalendarState>()(
       setPanelOpen: (open) => set({ panelOpen: open }),
 
       checkStatus: async () => {
-        const revision = connectionRevision;
         if (get().loading) return;
+        const request = ++statusRevision;
         const userId = await getAuthedUserId();
-        if (!userId) {
-          calLog('checkStatus.skipped_no_session');
-          // Don't flip to disconnected on a missing session — that's a race,
-          // not a real disconnect. Leave whatever state we had.
-          return;
-        }
+        if (!userId || request !== statusRevision) return;
         try {
-          calLog('checkStatus.start', { userId });
           const result = await callEdge('status');
-          if (revision !== connectionRevision) return;
-          calLog('checkStatus.result', { connected: !!result?.connected });
-          set({ connected: !!result?.connected, email: result?.email || null });
-          if (result?.connected) {
-            get().fetchCalendars();
-          } else {
-            set({ calendars: [], eventsById: {}, events: [] });
-          }
-        } catch (e) {
-          if (revision !== connectionRevision) return;
-          calLog('checkStatus.failed', { message: (e as Error)?.message });
-          set({ connected: false, email: null });
+          if (request !== statusRevision) return;
+          if (result?.connected === false) { set(resetConnection()); return; }
+          if (result?.connected !== true) return;
+          if (get().email && result.email && get().email !== result.email) set(resetConnection());
+          set({ connected: true, email: result.email || null });
+          await get().fetchCalendars();
+        } catch {
+          // A failed refresh says nothing about whether access was revoked.
+          if (request === statusRevision) calLog('checkStatus.failed');
         }
       },
 
@@ -226,22 +240,33 @@ export const useCalendarStore = create<CalendarState>()(
           console.debug('[calendarStore] startAuth blocked on native — Google Calendar must be connected on web');
           return;
         }
-        const redirectUri = window.location.origin;
-        const result = await callEdge('get_auth_url', { redirectUri });
-        window.location.href = result.url;
+        const revision = connectionRevision;
+        try {
+          const redirectUri = window.location.origin;
+          const owner = await getAuthedUserId();
+          if (!owner || revision !== connectionRevision) throw new Error('Account changed');
+          const result = await callEdge('get_auth_url', { redirectUri });
+          if (revision === connectionRevision) window.location.href = prepareCalendarRedirect(result.url, owner);
+        } catch {
+          if (revision === connectionRevision) toast.error('Couldn’t open Google Calendar. Please try again.');
+        }
       },
 
       handleAuthCallback: async (code) => {
-        connectionRevision += 1;
+        const revision = ++connectionRevision;
+        statusRevision++;
+        listRevision++;
         set({ loading: true });
         try {
           const redirectUri = window.location.origin;
           await callEdge('exchange_code', { code, redirectUri });
-          set({ connected: true, loading: false });
+          if (revision !== connectionRevision) return;
+          set({ ...resetConnection(), connected: true });
+          const connectedRevision = connectionRevision;
           await get().fetchCalendars();
-          toast.success('Google Calendar connected');
+          if (connectedRevision === connectionRevision) toast.success('Google Calendar connected');
         } catch (e) {
-          console.error('Auth callback error:', e);
+          if (revision !== connectionRevision) return;
           set({ loading: false });
           toast.error('Google Calendar could not connect', {
             description: e instanceof Error ? e.message : 'Please try connecting again.',
@@ -251,11 +276,14 @@ export const useCalendarStore = create<CalendarState>()(
       },
 
       fetchCalendars: async () => {
+        const request = ++listRevision;
         const userId = await getAuthedUserId();
+        if (request !== listRevision) return;
         if (!userId) { calLog('fetchCalendars.skipped_no_session'); return; }
         try {
           calLog('fetchCalendars.start');
           const result = await callEdge('calendars');
+          if (request !== listRevision) return;
           calLog('fetchCalendars.result', { count: Array.isArray(result) ? result.length : 0 });
           if (Array.isArray(result)) {
             set({
@@ -274,7 +302,10 @@ export const useCalendarStore = create<CalendarState>()(
       },
 
       fetchEvents: async (startDate, endDate) => {
+        const revision = connectionRevision;
+        requestedRange = { startDate, endDate };
         const userId = await getAuthedUserId();
+        if (revision !== connectionRevision) return;
         if (!userId) { calLog('fetchEvents.skipped_no_session'); return; }
         const {
           calendars,
@@ -290,6 +321,7 @@ export const useCalendarStore = create<CalendarState>()(
           .sort();
 
         if (visibleCalIds.length === 0) {
+          eventsRevision++;
           set({
             eventsById: {},
             events: [],
@@ -310,6 +342,7 @@ export const useCalendarStore = create<CalendarState>()(
           return;
         }
 
+        const request = ++eventsRevision;
         const cachedEvents = Object.values(eventsById);
         const requestedRangeHasVisibleEvents = cachedEvents.some(
           (event) =>
@@ -327,15 +360,26 @@ export const useCalendarStore = create<CalendarState>()(
 
         try {
           calLog('fetchEvents.start', { calCount: visibleCalIds.length, startDate, endDate });
-          const result = await callEdge('events', {
+          const response = await callEdge('events', {
+            completeRange: true,
             timeMin: bufferedStartDate,
             timeMax: bufferedEndDate,
             calendarIds: visibleCalIds,
             timeZone,
           });
+          if (revision !== connectionRevision || request !== eventsRevision) return;
+          const result = response?.complete === true ? response.events : response;
           calLog('fetchEvents.result', { count: Array.isArray(result) ? result.length : 0 });
           if (Array.isArray(result)) {
-            const merged = { ...eventsById };
+            const merged = { ...get().eventsById };
+            // Only the paginated endpoint certifies the range as complete.
+            // Legacy arrays can omit a failed calendar or a busy second page.
+            if (response?.complete === true) {
+              for (const [id, event] of Object.entries(merged)) {
+                if (visibleCalIds.includes(event.calendarId) && event.date <= bufferedEndDate &&
+                    (event.endDate ?? event.date) >= bufferedStartDate) delete merged[id];
+              }
+            }
             for (const event of result) {
               merged[event.id] = {
                 ...event,
@@ -354,35 +398,50 @@ export const useCalendarStore = create<CalendarState>()(
             set({ loading: false });
           }
         } catch (e) {
+          if (revision !== connectionRevision || request !== eventsRevision) return;
           calLog('fetchEvents.failed', { message: (e as Error)?.message });
           set({ loading: false });
         }
       },
 
       refreshCalendarData: async () => {
+        const revision = connectionRevision;
+        const previousRequest = eventsRevision;
+        set({ lastFetchedAt: null });
         await get().fetchCalendars();
-        const range = get().lastFetchedRange;
-        if (range) {
-          await get().fetchEvents(range.startDate, range.endDate);
+        // Reuse the actual view, never add a new buffer around an old buffer.
+        if (revision === connectionRevision && requestedRange && previousRequest === eventsRevision) {
+          await get().fetchEvents(requestedRange.startDate, requestedRange.endDate);
         }
       },
 
       toggleCalendar: (calendarId, visible) => {
+        const revision = connectionRevision;
+        const previous = get().calendars.find(c => c.id === calendarId)?.visible;
+        if (previous == null || previous === visible) return;
+        listRevision++;
+        eventsRevision++;
         set((s) => ({
           calendars: s.calendars.map(c =>
             c.id === calendarId ? { ...c, visible } : c
           ),
-          lastFetchedAt: null,
+          lastFetchedAt: null, loading: false,
         }));
-        callEdge('toggle_calendar', { calendarId, visible }).catch(console.error);
+        void callEdge('toggle_calendar', { calendarId, visible }).catch(() => {
+          if (revision !== connectionRevision || get().calendars.find(c => c.id === calendarId)?.visible !== visible) return;
+          set(s => ({ calendars: s.calendars.map(c => c.id === calendarId ? { ...c, visible: previous } : c),
+            lastFetchedAt: null }));
+          toast.error('Couldn’t save calendar visibility. Please try again.');
+        });
       },
 
       disconnect: async () => {
+        const revision = connectionRevision;
         try {
           await callEdge('disconnect');
-          set({ connected: false, email: null, calendars: [], eventsById: {}, events: [] });
-        } catch (e) {
-          console.error('Disconnect error:', e);
+          if (revision === connectionRevision) set(resetConnection());
+        } catch {
+          if (revision === connectionRevision) toast.error('Couldn’t disconnect Google Calendar. Please try again.');
         }
       },
 
@@ -455,57 +514,23 @@ export const useCalendarStore = create<CalendarState>()(
 let lastSeenUserId: string | null = null;
 
 function bindAuthLifecycle() {
-  // Initial hydration check (fires once the SDK has read the persisted JWT).
-  supabase.auth.getSession().then(({ data: { session } }) => {
-    if (session?.user?.id) {
-      lastSeenUserId = session.user.id;
-      calLog('auth.initial_session', { userId: session.user.id });
-      useCalendarStore.getState().checkStatus();
-    } else {
-      calLog('auth.initial_no_session');
-    }
-  });
-
+  let observedEvent = false;
   supabase.auth.onAuthStateChange((event, session) => {
+    observedEvent = true;
     const uid = session?.user?.id ?? null;
-    calLog('auth.event', { event, userIdChanged: uid !== lastSeenUserId });
-
-    if (event === 'SIGNED_OUT' || !uid) {
-      lastSeenUserId = null;
-      useCalendarStore.setState({
-        connected: false,
-        email: null,
-        calendars: [],
-        eventsById: {},
-        events: [],
-        lastFetchedRange: null,
-        lastFetchSignature: null,
-        lastFetchedAt: null,
-      });
-      return;
+    if (uid !== lastSeenUserId || event === 'SIGNED_OUT') {
+      lastSeenUserId = uid;
+      useCalendarStore.setState(resetConnection());
     }
-
-    if (uid !== lastSeenUserId) {
-      // Different user signed in on this device — wipe stale connection state
-      // before checking again. Prevents a flash of the previous user's data.
-      useCalendarStore.setState({
-        connected: false,
-        email: null,
-        calendars: [],
-        eventsById: {},
-        events: [],
-        lastFetchedRange: null,
-        lastFetchSignature: null,
-        lastFetchedAt: null,
-      });
-    }
-    lastSeenUserId = uid;
-
-    if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') {
-      useCalendarStore.getState().checkStatus();
+    if (uid && ['SIGNED_IN', 'TOKEN_REFRESHED', 'INITIAL_SESSION'].includes(event)) {
+      void useCalendarStore.getState().checkStatus();
     }
   });
+  void supabase.auth.getSession().then(({ data: { session } }) => {
+    if (observedEvent || !session?.user.id) return;
+    lastSeenUserId = session.user.id;
+    void useCalendarStore.getState().checkStatus();
+  }).catch(() => {});
 }
 
-// Run once at module load (singleton import).
-bindAuthLifecycle();
+if (import.meta.env.MODE !== 'sample') bindAuthLifecycle();

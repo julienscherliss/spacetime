@@ -1,0 +1,68 @@
+.account-page { min-height:100dvh; display:flex; flex-direction:column; }
+.account-page .lp-header { flex-shrink:0; }
+.account-main {
+  display:grid; grid-template-columns:minmax(0, 1fr) minmax(345px, 400px);
+  align-items:center; flex:1; gap:clamp(58px, 10vw, 160px); padding:clamp(36px,7vh,94px) 3% clamp(48px,8vh,104px) 0;
+}
+.account-art .lp-passage { position:relative; inset:auto; transform:none; width:100%; }
+.account-page .account-form h1, .account-form h2 {
+  font:400 clamp(39px, 3.6vw, 54px)/1.06 "Helvetica Neue", Helvetica, Arial, sans-serif;
+  letter-spacing:-.058em; margin:0 0 0 -.045em;
+}
+.account-form { min-width:0; color:var(--ink); }
+.account-form p { font-size:16px; line-height:1.45; margin:12px 0 0; overflow-wrap:anywhere; }
+.account-form form { display:grid; gap:16px; margin-top:26px; }
+.account-form label { display:grid; gap:6px; font-size:14px; }
+.account-form small { font:inherit; color:var(--dim); }
+.account-form input {
+  display:block; background:transparent; width:100%; min-width:0; height:48px; padding:0 13px;
+  font:inherit; font-size:16px; color:var(--ink); border:1px solid #bcbcb6; border-radius:7px;
+}
+.account-form input:focus { outline:1px solid var(--ink); outline-offset:0; border-color:var(--ink); }
+.account-form input[autocomplete="one-time-code"] { font-size:22px; letter-spacing:.12em; }
+.account-form .lp-button { width:100%; margin-top:5px; }
+.account-form p + .lp-button { margin-top:24px; }
+.account-form .account-provider { background:transparent; border:1px solid #bcbcb6; color:var(--ink); margin-top:28px; gap:10px; }
+.account-form .account-apple { background:#000; color:#fff; margin-top:28px; gap:10px; }
+.account-form .account-apple:hover { background:#202020; }
+.account-form .account-apple + .account-provider { margin-top:10px; }
+.account-form .account-provider:hover { background:#f1f0ec; }
+.account-form .account-divider { display:flex; align-items:center; gap:14px; color:var(--dim); margin-top:18px; font-size:14px; }
+.account-form .account-divider::before, .account-form .account-divider::after { content:''; height:1px; background:var(--line); flex:1; }
+.account-divider + form { margin-top:15px; }
+.account-footer { border-top:1px solid var(--line); display:flex; gap:24px; padding:20px 0; color:var(--dim); font-size:14px; }
+.account-footer a:first-child { margin-right:auto; }
+.account-switch, .account-secondary { font-size:15px; color:var(--dim); }
+.account-switch button, .account-secondary button, .account-footer a:hover {
+  color:var(--ink); text-decoration:underline; text-underline-offset:4px; text-decoration-color:#989891;
+}
+.account-switch button, .account-secondary button { min-height:44px; }
+.account-secondary { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:0 20px; margin-top:10px; }
+.account-page button:disabled { cursor:default; opacity:.6; }
+.account-form p.account-error { font-size:14px; color:#a33612; }
+.account-form .account-preview { font-size:13px; text-align:center; }
+.landing.account-overlay { position:fixed; z-index:10000; inset:0; background:#19191755; display:grid; place-items:center; overflow:auto; padding:20px; }
+.account-overlay .account-form { background:var(--paper); outline:none; margin:auto; width:min(100%,420px); padding:28px; border-radius:12px; }
+.account-overlay h2 { font-size:32px; }
+@media(max-width:860px) {
+  .account-art { display:none; }
+  .account-main { display:flex; align-items:center; justify-content:center; padding:34px 0 50px; }
+  .account-form { width:min(100%,400px); }
+}
+@media(max-width:580px) {
+  .account-switch span { display:none; }
+  .account-page .lp-header { min-height:68px; }
+  .account-form form { gap:14px; }
+  .account-form .account-provider { margin-top:23px; }
+  .account-page .account-form h1 { font-size:clamp(34px, 9.8vw, 42px); }
+}
+
+@media(min-width:861px) and (max-height:760px) {
+  .account-page .lp-header { min-height:70px; }
+  .account-main { padding-block:26px; }
+  .account-form form { gap:12px; }
+  .account-form .account-provider { margin-top:20px; }
+  .account-form input { height:44px; }
+  .account-form .account-divider { margin-top:13px; }
+  .account-footer { padding-block:14px; }
+}

@@ -7,6 +7,14 @@ import { componentTagger } from "lovable-tagger";
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "VITE_");
   const define: Record<string, string> = {};
+  // Only this backend has verified paired reminder columns. Keep an explicit
+  // rollout override for other projects and rollback builds. This does not
+  // enable the notification transport.
+  if (mode !== 'sample' && mode !== 'test' && env.VITE_AUTH_BACKEND === 'owned' &&
+      (env.VITE_OWNED_SUPABASE_URL || env.VITE_SUPABASE_URL) === 'https://zzoeywmurqiqticikyaf.supabase.co' &&
+      env.VITE_TASK_REMINDER_SCHEMA === undefined) {
+    define['import.meta.env.VITE_TASK_REMINDER_SCHEMA'] = JSON.stringify('1');
+  }
   // Lovable injects its managed Cloud settings into preview processes. Explicit
   // owned settings keep auth, recovery and every function URL on one backend.
   if (mode !== "sample" && mode !== "test" && env.VITE_AUTH_BACKEND === "owned" && env.VITE_OWNED_SUPABASE_URL) {
@@ -34,6 +42,9 @@ export default defineConfig(({ mode }) => {
   }
   return {
   define,
+  ...(mode === 'sample' && process.env.VITE_TASK_PUSH_TRANSPORT_ONLY === '1' ? {
+    build: { rollupOptions: { input: path.resolve(__dirname, 'push-diagnostics.html') } },
+  } : {}),
   server: {
     host: "::",
     port: 8080,

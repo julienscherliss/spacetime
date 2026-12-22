@@ -293,7 +293,7 @@ function getShortTaskZoomScale(): number {
   return Math.min(max, preferred);
 }
 
-function isTimelineHotkeyBlocked(hasModifier: boolean): boolean {
+export function isTimelineHotkeyBlocked(hasModifier: boolean): boolean {
   if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return true;
   if (useLibraryStore.getState().panelOpen) return true;
   if (useCalendarStore.getState().panelOpen) return true;

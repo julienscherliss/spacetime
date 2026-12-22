@@ -1,3 +1,4 @@
+import { TaskResizeEdge, type ResizeStart } from './TaskResizeEdge';
 import { bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, TASK_PRESS_SLOP } from '@/lib/taskPress';
 import { useCarryStore } from '@/store/carryStore';
 import { useRef, useState, useCallback, useEffect } from 'react';
@@ -23,11 +24,7 @@ interface GroupTimelineBlockProps {
   hourHeight: number;
   isResizingThis: boolean;
   resizePreview: { time: string; duration: number } | null;
-  handleResizeStart: (
-    e: React.MouseEvent | React.TouchEvent,
-    task: Task,
-    edge: 'top' | 'bottom',
-  ) => void;
+  handleResizeStart: ResizeStart;
   onZoomIn?: () => void;
 }
 
@@ -273,7 +270,6 @@ export function GroupTimelineBlock({
   };
 
   const isShort = height < 36;
-  const showResizeHandles = height >= 18;
 
   return (
     <div
@@ -350,35 +346,7 @@ export function GroupTimelineBlock({
         )}
       </motion.div>
 
-      {/* Resize handles (top + bottom) */}
-      {showResizeHandles && (
-        <>
-          <div
-            data-touch-ignore
-            onMouseDown={(e) => handleResizeStart(e, task, 'top')}
-            onTouchStart={(e) => handleResizeStart(e, task, 'top')}
-            className="absolute top-0 right-0 cursor-ns-resize z-20 opacity-0 group-hover:opacity-100 touch:opacity-100 flex items-start justify-end pr-1 pt-[2px]"
-            style={{ width: 'var(--ui-resize-w)', height: 'var(--ui-resize-handle)', touchAction: 'none' }}
-          >
-            <svg width="8" height="8" viewBox="0 0 8 8" className="text-muted-foreground/40">
-              <line x1="1" y1="7" x2="7" y2="1" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-              <line x1="4" y1="7" x2="7" y2="4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-            </svg>
-          </div>
-          <div
-            data-touch-ignore
-            onMouseDown={(e) => handleResizeStart(e, task, 'bottom')}
-            onTouchStart={(e) => handleResizeStart(e, task, 'bottom')}
-            className="absolute bottom-0 right-0 cursor-ns-resize z-20 opacity-0 group-hover:opacity-100 touch:opacity-100 flex items-end justify-end pr-1 pb-[2px]"
-            style={{ width: 'var(--ui-resize-w)', height: 'var(--ui-resize-handle)', touchAction: 'none' }}
-          >
-            <svg width="8" height="8" viewBox="0 0 8 8" className="text-muted-foreground/40">
-              <line x1="1" y1="1" x2="7" y2="7" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-              <line x1="4" y1="1" x2="7" y2="4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-            </svg>
-          </div>
-        </>
-      )}
+      <TaskResizeEdge task={task} height={height} onStart={handleResizeStart} />
 
       {isResizingThis && resizePreview && (
         <div className="absolute -right-1 top-1/2 -translate-y-1/2 translate-x-full z-30 px-2 py-1 rounded-sm bg-card border border-border shadow-sm pointer-events-none">

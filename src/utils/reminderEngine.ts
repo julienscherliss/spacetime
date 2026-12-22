@@ -6,7 +6,7 @@
  *   - In-app visual toasts (secondary)
  *   - Browser notifications (optional, secondary)
  *
- * Reminder timeline per eligible task:
+ * Selected reminders use start-relative offsets, with optional legacy end alerts:
  *   1. Lead-up pulses: 3 sparse pulses in final 10 seconds (t-9, t-5, t-1)
  *   2. Due reminder: at exact task end time
  *   3. Overdue reminders: +1m, +2m, +3m, +4m, +5m (while incomplete)
@@ -14,6 +14,11 @@
  * Polling loop runs every 2 seconds with tolerance window for sleep/resume.
  */
 
+import { automaticEndAlert, localReminderSlots } from '@/lib/localReminders';
+import { useTimezoneStore } from '@/store/timezoneStore';
+import { useTaskStore } from '@/store/taskStore';
+import { isNativePlatform } from '@/utils/nativePlatform';
+import { legacyOwnsMinute } from '@/lib/taskPushCutover';
 import type { Task } from '@/store/taskStore';
 import type { NotificationLevel } from '@/utils/notificationService';
 import { playUISound } from '@/utils/soundEngine';
@@ -23,7 +28,7 @@ import { toast } from 'sonner';
 
 export type ReminderEventType =
   | 'leadup_1' | 'leadup_2' | 'leadup_3'
-  | 'due'
+  | 'explicit' | 'due'
   | 'overdue_1' | 'overdue_2' | 'overdue_3' | 'overdue_4' | 'overdue_5';
 
 export type ReminderEventStatus = 'pending' | 'fired' | 'cancelled' | 'skipped';
@@ -31,6 +36,7 @@ export type ReminderEventStatus = 'pending' | 'fired' | 'cancelled' | 'skipped';
 export interface ReminderEvent {
   taskId: string;
   taskTitle: string;
+  message?: string;
   dueTime: number;          // task end time ms
   scheduledFor: number;     // when this event should fire ms
   eventType: ReminderEventType;
@@ -104,22 +110,6 @@ function getTaskEndMs(task: Task): number | null {
   return dt.getTime() + durationMin * 60_000;
 }
 
-function shouldNotify(task: Task, level: NotificationLevel): boolean {
-  if (level === 'off') return false;
-  if (level === 'all') return true;
-  return (task.priority as number) >= 2;
-}
-
-function priorityLabel(p: number): string {
-  switch (p) {
-    case 0: return 'FLEX';
-    case 1: return 'SEMI';
-    case 2: return 'FIXED';
-    case 3: return 'LOCK';
-    default: return '';
-  }
-}
-
 // ─── Timeline Generation ─────────────────────────────────────────────────────
 
 function buildTimeline(tasks: Task[], level: NotificationLevel, persistentOverdue: boolean): ReminderEvent[] {
@@ -129,13 +119,20 @@ function buildTimeline(tasks: Task[], level: NotificationLevel, persistentOverdu
   const today = getTodayStr();
   const events: ReminderEvent[] = [];
 
+  const slots = localReminderSlots(tasks, useTimezoneStore.getState().timezone, useTaskStore.getState().routinesEnabled, now);
+  for (const { task, fireAt, message } of slots) {
+    events.push({ taskId: task.id, taskTitle: task.title, dueTime: getTaskEndMs(task)!,
+      eventType: 'explicit', message, scheduledFor: fireAt, status: 'pending', firedAt: null,
+      occurrenceKey: JSON.stringify([task.id, task.date, task.time, fireAt]) });
+  }
   const eligible = tasks.filter(t => {
     if (t.date !== today) return false;
     if (t.completed) return false;
     if ((t as any).archivedAt) return false;
     if ((t as any).inWaitingRoom) return false;
     if (!t.time) return false;
-    return shouldNotify(t, level);
+    return !t.remindersMuted && !t.reminders?.length &&
+      automaticEndAlert(t, level, useTimezoneStore.getState().checkInsRollout);
   });
 
   for (const task of eligible) {
@@ -212,6 +209,7 @@ function deliverSound(event: ReminderEvent) {
     case 'leadup_1':
     case 'leadup_2':
     case 'leadup_3':
+    case 'explicit':
       playUISound('orbitalPulse');
       break;
     case 'due':
@@ -235,13 +233,13 @@ function deliverVisual(event: ReminderEvent) {
   // Only show toasts for due and overdue, not leadup pulses
   if (event.eventType.startsWith('leadup')) return;
 
-  const label = priorityLabel(
-    currentTasks.find(t => t.id === event.taskId)?.priority as number ?? 0
-  );
-
+  if (event.eventType === 'explicit') {
+    toast(event.taskTitle, { description: event.message, duration: 8000, id: firedKey(event) });
+    return;
+  }
   if (event.eventType === 'due') {
-    toast(`⏰ ${event.taskTitle} — time's up`, {
-      description: `${label} task time has ended`,
+    toast(`${event.taskTitle} — time’s up`, {
+      description: 'Task time has ended',
       duration: 8000,
       id: `reminder-${event.occurrenceKey}-due`,
     });
@@ -260,16 +258,19 @@ function deliverVisual(event: ReminderEvent) {
 function deliverBrowserNotification(event: ReminderEvent) {
   if (typeof Notification === 'undefined') return;
   if (Notification.permission !== 'granted') return;
-  // Only for due and overdue
+  // Lead-up pulses are sound only.
   if (event.eventType.startsWith('leadup')) return;
 
   try {
-    const task = currentTasks.find(t => t.id === event.taskId);
-    const label = priorityLabel(task?.priority as number ?? 0);
-
+    if (event.eventType === 'explicit') {
+      if (!isNativePlatform() && document.visibilityState === 'hidden') {
+        new Notification(event.taskTitle, { body: event.message, tag: firedKey(event), silent: !currentSoundEnabled });
+      }
+      return;
+    }
     if (event.eventType === 'due') {
-      new Notification(`⏰ ${event.taskTitle} — time's up`, {
-        body: `${label} task time has ended`,
+      new Notification(`${event.taskTitle} — time’s up`, {
+        body: 'Task time has ended',
         tag: `reminder-${event.occurrenceKey}-due`,
         icon: '/favicon.png',
       });
@@ -331,10 +332,13 @@ function poll() {
       continue;
     }
 
+    if (!legacyOwnsMinute(event.scheduledFor)) { event.status='skipped'; continue; }
+
     // ── Fire the event ──
     event.status = 'fired';
     event.firedAt = now;
     firedSet.set(key, now);
+    persistFiredSet();
 
     // Deliver through all channels
     deliverSound(event);
@@ -373,7 +377,7 @@ export function updateReminderEngine(
   currentSoundEnabled = soundEnabled;
   currentPersistentOverdue = persistentOverdue;
 
-  if (level === 'off' || !soundEnabled) {
+  if (level === 'off') {
     timeline = [];
     return;
   }
@@ -421,6 +425,7 @@ export function stopReminderEngine() {
     pollTimer = null;
   }
   timeline = [];
+  currentTasks = [];
   lastPollAt = 0;
 }
 

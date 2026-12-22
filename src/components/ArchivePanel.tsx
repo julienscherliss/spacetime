@@ -1,3 +1,5 @@
+import { tagHierarchy } from '@/lib/tagHierarchy';
+import { isPractice, MOVE, practiceTitles, useTutorialStore, WELCOME } from '@/tutorial/tutorialStore';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Search, X } from 'lucide-react';
@@ -40,7 +42,7 @@ interface ArchivePanelProps {
 
 interface Row {
   id: string;
-  source: 'task' | 'library';
+  source: 'task' | 'library' | 'practice';
   title: string;
   description: string;
   category: string;
@@ -101,11 +103,9 @@ export function ArchivePanel({ open, onClose, focus }: ArchivePanelProps) {
   const [expandAll, setExpandAll] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
 
-  // Tutorial hook and adaptive shortening, as before.
   useEffect(() => {
     if (!open) return;
     try { localStorage.setItem('archive-visited', '1'); } catch { /* storage may be unavailable */ }
-    window.dispatchEvent(new CustomEvent('tutorial:archive-opened'));
   }, [open]);
   useEffect(() => { if (open && !billingLoaded) loadBilling(); }, [open, billingLoaded, loadBilling]);
 
@@ -119,21 +119,22 @@ export function ArchivePanel({ open, onClose, focus }: ArchivePanelProps) {
     scroller.current?.scrollTo({ top: 0 });
   }, [open, focus]);
 
-  const labelFor = (value: string) => {
-    if (value === '') return 'Untagged';
-    return value.split('/').map((part, i, path) => {
-      const label = categories.find(c => c.value === path.slice(0, i + 1).join('/'))?.label;
-      return label?.split('/').pop()?.trim() || part;
-    }).join(' / ');
-  };
+  const hierarchy = tagHierarchy(categories);
+  const labelFor = (value: string) => value ? hierarchy.label(value) : 'Untagged';
 
+  const practice = useTutorialStore(s => s.completions);
   const rows = useMemo(() => {
     const all = [
+      ...practice.map((archivedAt, i): Row => {
+        const id = i === 0 ? WELCOME : MOVE;
+        return { id, title: practiceTitles[id], source: 'practice', category: '', description: '',
+          subtasks: [], archivedAt, reason: 'completed' };
+      }),
       ...tasks.filter(t => t.archivedAt).map(fromTask),
       ...libItems.filter(i => (i.completed && i.completedAt) || i.deletedAt).map(fromLibrary),
     ];
     return all.sort((a, b) => b.archivedAt.localeCompare(a.archivedAt));
-  }, [tasks, libItems]);
+  }, [tasks, libItems, practice]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -141,7 +142,7 @@ export function ArchivePanel({ open, onClose, focus }: ArchivePanelProps) {
       if (view === 'completed' && r.reason !== 'completed') return false;
       if (view === 'archived' && r.reason !== 'archived') return false;
       if (view === 'deleted' && r.reason !== 'deleted') return false;
-      if (tag !== null && !tagMatches(r.category || undefined, tag)) return false;
+      if (tag !== null && !tagMatches(r.category || undefined, tag, categories)) return false;
       if (range) {
         // Completed work is filed by the day it was scheduled when there is one.
         const day = r.reason === 'completed' && r.date ? r.date : localDay(r.archivedAt);
@@ -180,6 +181,7 @@ export function ArchivePanel({ open, onClose, focus }: ArchivePanelProps) {
     const when = new Date(r.archivedAt);
     const notes: string[] = [];
     if (r.source === 'library') notes.push('from Space');
+    if (r.source === 'practice') notes.push('practice');
     if (view === 'all' && r.reason === 'deleted') notes.push('deleted');
     if (view === 'all' && r.reason === 'archived') notes.push('archived');
     if (billing?.ids.has(r.id)) notes.push('invoiced');
@@ -187,7 +189,7 @@ export function ArchivePanel({ open, onClose, focus }: ArchivePanelProps) {
     const verb = r.reason === 'deleted' ? 'Deleted' : r.reason === 'archived' ? 'Archived' : 'Completed';
     const stamp = `${verb} ${format(when, 'EEE, MMM d')} at ${format(when, 'h:mm a').toLowerCase()}${scheduled && r.reason !== 'completed' ? `, ${scheduled}` : ''}.`;
     return {
-      id: r.id, title: r.title, status: r.reason,
+      id: r.id, title: r.title, status: r.reason, readOnly: r.source === 'practice',
       day: r.reason === 'completed' && r.date ? r.date : localDay(r.archivedAt),
       time: r.time ? clockLabel(r.time) : undefined,
       duration: r.duration, tagLabel: r.category ? labelFor(r.category) : undefined, notes,
@@ -203,13 +205,13 @@ export function ArchivePanel({ open, onClose, focus }: ArchivePanelProps) {
 
   const archivedTags = categories.filter(c => c.archived);
   const tagCount = (value: string) =>
-    tasks.filter(t => tagMatches(t.category, value)).length + libItems.filter(i => tagMatches(i.category, value)).length;
+    tasks.filter(t => tagMatches(t.category, value, categories)).length + libItems.filter(i => tagMatches(i.category, value, categories)).length;
 
   // Tags that appear in the archive, with archived tags included so old work stays findable.
   const filterTags = useMemo(() => {
     const used = new Set(rows.map(r => r.category).filter(Boolean));
     const values = new Set<string>();
-    used.forEach(v => v.split('/').forEach((_, i, path) => values.add(path.slice(0, i + 1).join('/'))));
+    used.forEach(v => hierarchy.path(v).forEach(id => values.add(id)));
     return [...values].sort((a, b) => labelFor(a).localeCompare(labelFor(b)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, categories]);
@@ -279,7 +281,7 @@ export function ArchivePanel({ open, onClose, focus }: ArchivePanelProps) {
                       <MenuOption checked={tag === null} onClick={() => setTag(null)}>Any tag</MenuOption>
                       <MenuOption checked={tag === ''} onClick={() => setTag('')}>Untagged</MenuOption>
                       {filterTags.map(value => (
-                        <MenuOption key={value} checked={tag === value} depth={value.split('/').length - 1}
+                        <MenuOption key={value} checked={tag === value} depth={hierarchy.depth(value) - 1}
                           onClick={() => setTag(value)}>
                           {labelFor(value).split(' / ').pop()}
                           {categories.find(c => c.value === value)?.archived && <span className="paper-pop-aside">archived</span>}
@@ -360,8 +362,8 @@ export function ArchivePanel({ open, onClose, focus }: ArchivePanelProps) {
                   // While searching, open details so a match in the notes or subtasks is visible.
                   expandAll={expandAll || query.trim() !== ''}
                   emptyText={empty}
-                  onOpen={entry => { if (!entry.id.startsWith('lib:')) setEditingTask(entry.id); }}
-                  actions={entry => (
+                  onOpen={entry => { if (!entry.id.startsWith('lib:') && !isPractice(entry.id)) setEditingTask(entry.id); }}
+                  actions={entry => isPractice(entry.id) ? null : (
                     <button type="button" onClick={() => restore(entry.id)}
                       aria-label={`Restore ${entry.title}${entry.id.startsWith('lib:') ? ' to Space' : ''}`}>
                       Restore

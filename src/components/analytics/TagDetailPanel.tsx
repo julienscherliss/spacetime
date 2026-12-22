@@ -11,20 +11,18 @@ import { useCurrentTime } from '@/hooks/useCurrentTime';
 import { TagPickerMenu } from '@/components/TagPickerMenu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { GoalsModule } from '@/components/analytics/GoalsModule';
-import { TagBillingSection } from '@/components/billing/BillingSetup';
-import { arrangementOf, canMoveToPersonal, isWorkTag, settingsKey } from '@/lib/billing';
-import { useMoveToPersonal } from '@/components/tagTree';
+import { TagManagerPanel } from '@/components/TagManagerPanel';
 import { TagNotesEditor } from '@/components/analytics/TagNotesEditor';
 import { TaskHistory, clockLabel, type HistoryEntry } from '@/components/history/TaskHistory';
 import { formatMinor } from '@/lib/billing';
-import { segmentNames } from '@/lib/billing/labels';
+import { tagHierarchy } from '@/lib/tagHierarchy';
 import { useProjectSummary } from '@/hooks/useBillingData';
 import { DIRECT_TAG_SUFFIX, formatMinutes, tagMatches, taskTotals } from '@/lib/analytics';
 
 /*
  * One tag, inside Insights: its name, the period, what was scheduled and
  * completed, a restrained look at recent weeks, goals, the tasks themselves
- * in order, and private notes. Billing and retagging live in the ••• menu.
+ * in order, and private notes. Tag settings and retagging live in the ••• menu.
  */
 
 interface Props {
@@ -47,10 +45,7 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose, previousTasks,
   const allTasks = useTaskStore(s => s.tasks);
   const categories = useLibraryStore(s => s.categories);
   const billingSettings = useBillingStore(s => s.settings.find(x => x.tagValue === tag));
-  const billingSettingsAll = useBillingStore(s => s.settings);
   const allInvoices = useBillingStore(s => s.invoices);
-  const upsertSettings = useBillingStore(s => s.upsertSettings);
-  const moveToPersonal = useMoveToPersonal();
   const analyticsTasks = useAnalyticsTasks();
   const goals = useGoalsProgress().filter(p => p.goal.tag === tag);
   const { dateStr: today } = useCurrentTime();
@@ -60,20 +55,20 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose, previousTasks,
   const isDirect = tag.endsWith(DIRECT_TAG_SUFFIX);
   const parentTag = isDirect ? tag.slice(0, -DIRECT_TAG_SUFFIX.length) : tag;
   const realTag = !isUntagged && !isDirect;
-  const labelOf = (value: string) => segmentNames(value, categories).join(' / ');
+  const labelOf = (value: string) => tagHierarchy(categories).label(value);
   const label = isUntagged ? 'Untagged' : isDirect ? `${labelOf(parentTag)} without a subtag` : labelOf(tag);
 
   const [menuOpen, setMenuOpen] = useState(false);
-  const [showBilling, setShowBilling] = useState(false);
+  const [editingTag, setEditingTag] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const matches = (t: Task) => isDirect ? t.category === parentTag : tagMatches(t.category, isUntagged ? '' : tag);
+  const matches = (t: Task) => isDirect ? t.category === parentTag : tagMatches(t.category, isUntagged ? '' : tag, categories);
   const tagTasks = useMemo(() => tasks.filter(matches)
     .sort((a, b) => b.date.localeCompare(a.date) || (b.time || '').localeCompare(a.time || '')),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tasks, tag]);
+    [tasks, tag, categories]);
   const totals = taskTotals(tagTasks);
   const before = previousTasks ? taskTotals(previousTasks.filter(matches)) : undefined;
   const ahead = tagTasks.filter(t => !t.completed && t.date >= today).reduce((s, t) => s + (t.duration ?? 30), 0);
@@ -147,15 +142,8 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose, previousTasks,
               {onShowInArchive && <button type="button" className="paper-pop-option" onClick={() => { setMenuOpen(false); onShowInArchive(); }}>Show completed in Archive</button>}
               <button type="button" className="paper-pop-option" disabled={!tagTasks.some(t => !t.id.startsWith('cal-'))}
                 onClick={() => { setMenuOpen(false); setSelecting(true); }}>Change tag on tasks…</button>
-              {realTag && <button type="button" className="paper-pop-option" onClick={() => { setMenuOpen(false); setShowBilling(v => !v); }}>
-                {showBilling ? 'Hide billing' : arrangementOf(tag, billingSettingsAll).kind === 'none' ? 'Make billable' : 'Billing'}</button>}
-              {/* Work is a virtual folder: moving a tag in gives it non-billable settings; moving it
-                  out removes them again. Billable projects leave Work only by ending billing first. */}
-              {realTag && !tag.includes('/') && !isWorkTag(tag, settingsKey(billingSettingsAll)) && label.trim().toLowerCase() !== 'work' && (
-                <button type="button" className="paper-pop-option" onClick={() => { setMenuOpen(false); void upsertSettings(tag, { billable: false, parentOnly: false }); }}>Move to Work</button>
-              )}
-              {realTag && canMoveToPersonal(tag, billingSettingsAll) && (
-                <button type="button" className="paper-pop-option" onClick={() => { setMenuOpen(false); void moveToPersonal(tag); }}>Move to Personal</button>
+              {realTag && categories.some(c => c.value === tag && !c.archived) && (
+                <button type="button" className="paper-pop-option" onClick={() => { setMenuOpen(false); setEditingTag(true); }}>Edit tag</button>
               )}
             </PopoverContent>
           </Popover>
@@ -218,12 +206,7 @@ export function TagDetailPanel({ tag, tasks, rangeLabel, onClose, previousTasks,
         </section>
       )}
 
-      {showBilling && realTag && (
-        <section className="paper-section">
-          <h3 className="paper-section-title">Billing</h3>
-          <TagBillingSection tag={tag} onClose={() => setShowBilling(false)} />
-        </section>
-      )}
+      <TagManagerPanel open={editingTag} initialTag={tag} onClose={() => setEditingTag(false)} />
 
       <section className="paper-section" aria-label="Tasks">
         <div className="paper-section-head">

@@ -368,3 +368,40 @@ it('keeps essential phone settings visible and hides less-used options until req
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: previousWidth });
   }
 });
+
+function openWeeklyRepeat() {
+  render(<TaskEditPanel />);
+  fireEvent.click(screen.getByLabelText('Open task settings'));
+  fireEvent.click(screen.getByLabelText('Repeat'));
+  fireEvent.click(screen.getByRole('button', { name: 'Weekly' }));
+}
+
+it('starts open-ended, then saves an inclusive end date for weekly repeats', () => {
+  openWeeklyRepeat();
+  expect(screen.getByLabelText('Never')).toBeChecked();
+  fireEvent.change(screen.getByLabelText('Repeat end date'), { target: { value: '2026-10-24' } });
+  fireEvent.click(screen.getByLabelText('Done editing task'));
+  expect(current().recurrence).toEqual({ type: 'weekly', days: [6], end: { on: '2026-10-24' } });
+});
+
+it('prevents invalid ends and recalculates the last day when the frequency changes', () => {
+  openWeeklyRepeat();
+  fireEvent.change(screen.getByLabelText('Repeat end date'), { target: { value: '2026-10-09' } });
+  fireEvent.click(screen.getByLabelText('Done editing task'));
+  expect(current().recurrence).toBeUndefined();
+  expect(screen.getByRole('alert')).toBeVisible();
+  fireEvent.click(screen.getByLabelText('After'));
+  expect(screen.getByText(/Last on Oct 31, 2026/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Repeat frequency'), { target: { value: 'daily' } });
+  fireEvent.click(screen.getByLabelText('Done editing task'));
+  expect(current().recurrence).toEqual({ type: 'daily', end: { on: '2026-10-13', after: 4 } });
+});
+
+it('preserves a reminder changed on another device during a title edit', () => {
+  render(<TaskEditPanel />);
+  fireEvent.change(screen.getByLabelText('Task name'), { target: { value: 'Plan the shoot' } });
+  act(() => useTaskStore.setState({ tasks: [{ ...current(), reminders: [], remindersMuted: true }] }));
+  act(() => vi.advanceTimersByTime(400));
+  fireEvent.click(screen.getByLabelText('Done editing task'));
+  expect(current()).toMatchObject({ title: 'Plan the shoot', reminders: [], remindersMuted: true });
+});

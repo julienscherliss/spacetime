@@ -97,12 +97,17 @@ export default function Privacy() {
 
       <h2 className="text-base font-medium mt-8 mb-2 text-foreground">Notifications</h2>
       <p>
-        Spacetime uses local device notifications to deliver reminders and
-        alerts you configure (e.g. task due times, routine reminders). These
-        notifications are generated and stored on your device. We do not send
-        push notifications from our servers except for time-sensitive account
-        or billing notices, and only when you have an active subscription.
-        You can disable notifications at any time in your device settings.
+        Spacetime ordinarily schedules task reminders on your device. In an
+        optional iPhone push-notification pilot, Spacetime will store an app
+        notification token, installation identifier, selected reminder settings,
+        confirmed time zone, and limited delivery records to send reminders
+        based on your synced schedule through Apple Push Notification service.
+        The pilot uses generic alert text rather than your task titles, notes,
+        or billing details. Delivery records are retained for up to seven days
+        for troubleshooting and opening the correct task. You can opt out of
+        the pilot and disable notifications in your device settings. A change
+        made offline may not reach our servers until the device reconnects.
+        The pilot is disabled until separately offered and accepted.
       </p>
 
       <h2 className="text-base font-medium mt-8 mb-2 text-foreground">Security</h2>

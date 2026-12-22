@@ -2,7 +2,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { isElectron } from '@/utils/nativePlatform';
 import { useTaskStore } from '@/store/taskStore';
 import { useLibraryStore, type LibraryTask } from '@/store/libraryStore';
-import { captureTitle, suggestTitle, useTitlePreference } from './taskTitle';
+import { captureTitle, suggestTitle, useTitlePreference, localConversationTitle } from './taskTitle';
 
 interface NativeTitles {
   shorten(options: { text: string }): Promise<{ title?: string }>;
@@ -10,7 +10,17 @@ interface NativeTitles {
 let ios: NativeTitles | undefined;
 const sample = import.meta.env.DEV && import.meta.env.MODE === 'sample';
 declare global {
-  interface Window { shortenTaskTitle?: (text: string) => Promise<string | undefined> }
+  interface Window {
+    shortenTaskTitle?: (text: string) => Promise<string | undefined>;
+    taskTitleModelStatus?: () => Promise<'available' | 'unavailable'>;
+  }
+}
+
+export async function macTitleAvailability(): Promise<'available' | 'unavailable' | 'unknown'> {
+  if (!window.shortenTaskTitle) return 'unavailable';
+  if (!window.taskTitleModelStatus) return 'unknown';
+  try { return await window.taskTitleModelStatus(); }
+  catch { return 'unavailable'; }
 }
 
 export async function onDevice(text: string) {
@@ -20,7 +30,11 @@ export async function onDevice(text: string) {
       return (await ios.shorten({ text })).title;
     }
     if (Capacitor.getPlatform() === 'electron' || isElectron()) {
-      return await window.shortenTaskTitle?.(text);
+      try {
+        const result = await window.shortenTaskTitle?.(text);
+        if (result?.trim()) return result;
+      } catch { /* Fall back to narrow offline rules, never a cloud service. */ }
+      return localConversationTitle(text);
     }
     {
       const { shortenWithBrowserModel } = await import('@/lib/browserTitleModel');

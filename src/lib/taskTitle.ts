@@ -79,6 +79,18 @@ function ruleTitle(text: string) {
   return capitalize(core);
 }
 
+/** Narrow, offline fallback when the Mac model isn't installed or supported. */
+export function localConversationTitle(text: string): string | undefined {
+  const work = /^(work on) ([\p{L}\d’'-]+) (?:app|project|website)$/iu.exec(text);
+  if (work && !vagueTarget.test(work[2])) return 'Work on ' + capitalize(work[2]);
+  const food = /^(?:make|cook|prepare) some ([\p{L}’'-]+(?: [\p{L}’'-]+)?) for ([\p{L}’'-]+)$/iu.exec(text);
+  if (food && !ambiguousPerson.test(food[2]) && !vagueTarget.test(food[1])) {
+    return capitalize(food[1]) + ' for ' + capitalize(food[2]);
+  }
+  const outing = /^go ([\p{L}]+ing) with all the (guys|girls|team|group)$/iu.exec(text);
+  if (outing) return 'Go ' + outing[1] + ' with ' + outing[2];
+}
+
 export function withOriginal(original: string, details: string, title: string) {
   return {
     title,

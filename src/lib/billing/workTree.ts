@@ -16,7 +16,9 @@
 import { attribute, type ProjectSettings } from './work';
 import { slashTagSpans } from '@/lib/tagShortcut';
 
-export interface TagDef { value: string; label: string; archived?: boolean }
+import { tagHierarchy, type TagNode } from '@/lib/tagHierarchy';
+
+export type TagDef = TagNode;
 export interface ClientDef { id: string; name: string; archived?: boolean }
 
 export interface WorkTree {
@@ -48,23 +50,20 @@ export function isWorkTag(tag: string | undefined, byTag: Map<string, ProjectSet
 }
 
 export function buildWorkTree(tags: TagDef[], settings: ProjectSettings[], clients: ClientDef[]): WorkTree {
+  const hierarchy = tagHierarchy(tags);
   const byTag = settingsKey(settings);
   const live = tags.filter(t => !t.archived);
   // A tag already called "Work" belongs in the Work folder, with its subtags.
-  const named = live.find(t => !t.value.includes('/') && t.label.trim().toLowerCase() === 'work')?.value;
-  const inWork = new Set(live.filter(t => isWorkTag(t.value, byTag) || (named && (t.value === named || t.value.startsWith(named + '/')))).map(t => t.value));
+  const named = live.find(t => !hierarchy.parent(t.value) && t.label.trim().toLowerCase() === 'work')?.value;
+  const inWork = new Set(live.filter(t => isWorkTag(t.value, byTag) || hierarchy.path(t.value).some(v => v === named || byTag.has(v))).map(t => t.value));
   // Settings can exist for a tag the Library does not list yet; keep it findable.
   const archived = new Set(tags.filter(t => t.archived).map(t => t.value));
   for (const s of settings) if (!archived.has(s.tagValue)) inWork.add(s.tagValue);
 
   // A Work tag is "top" when no parent is in Work.
-  const top = [...inWork].filter(v => {
-    const parts = v.split('/');
-    for (let i = parts.length - 1; i >= 1; i--) if (inWork.has(parts.slice(0, i).join('/'))) return false;
-    return true;
-  });
+  const top = [...inWork].filter(v => !inWork.has(hierarchy.parent(v)));
   const clientOf = (tag: string) => {
-    const s = byTag.get(tag);
+    const s = workAnchor(tag, byTag);
     if (!s) return null;
     if (s.clientId) return clients.find(c => c.id === s.clientId) ?? null;
     const name = s.clientName.trim().toLowerCase();
@@ -151,17 +150,19 @@ export function planNewTag(place: NewTagPlace, name: string, tags: TagDef[], set
   if (!text) return { kind: 'conflict', message: 'Name the tag first.' };
   const live = tags.filter(t => !t.archived);
   const lower = text.toLowerCase();
+  const hierarchy = tagHierarchy(tags);
 
   if (place?.kind === 'tag') {
+    if (hierarchy.depth(place.value) >= 4) return { kind: 'conflict', message: 'Tags can have up to four levels.' };
     const parentLabel = live.find(t => t.value === place.value)?.label ?? place.value;
-    const sibling = live.find(t => t.value.startsWith(place.value + '/') && !t.value.slice(place.value.length + 1).includes('/')
+    const sibling = live.find(t => hierarchy.parent(t.value) === place.value
       && lastPart(t.label).toLowerCase() === lower);
     if (sibling) return { kind: 'use', value: sibling.value };
     return { kind: 'create', value: uniqueTagValue(`${place.value}/${tagSlug(text)}`, tags, settings), label: `${parentLabel} / ${text}` };
   }
 
   const tree = buildWorkTree(tags, settings, clients);
-  const same = live.find(t => !t.value.includes('/') && t.label.trim().toLowerCase() === lower);
+  const same = live.find(t => !hierarchy.parent(t.value) && t.label.trim().toLowerCase() === lower);
   const value = uniqueTagValue(tagSlug(text), tags, settings);
   const ownerOf = (tag: string) => tree.clients.find(c => c.projects.includes(tag))?.client;
   const personal = (label: string) => `${label} is a personal tag. Move it to Work from Space, or choose another name.`;
@@ -191,16 +192,21 @@ export function planNewTag(place: NewTagPlace, name: string, tags: TagDef[], set
  * Whether a top-level tag can leave Work: nothing in it is billed, and it is
  * in Work through its own settings (not a tag called "Work").
  */
-export function canMoveToPersonal(tag: string, settings: ProjectSettings[]) {
-  if (tag.includes('/')) return false;
+export function canMoveToPersonal(tag: string, settings: ProjectSettings[], tags: TagDef[] = []) {
+  const hierarchy = tagHierarchy(tags);
+  if (hierarchy.parent(tag)) return false;
+  // Clearing a project's settings also affects IDs originally billed through
+  // that project. Never clear links outside the visible branch.
+  if (tags.some(c => c.value.startsWith(tag + '/') && !hierarchy.contains(tag, c.value))) return false;
   const own = settings.find(s => s.tagValue === tag);
   if (!own) return false;
-  return !settings.some(s => (s.tagValue === tag || s.tagValue.startsWith(tag + '/')) && (s.billable || s.parentOnly));
+  return !settings.some(s => (hierarchy.contains(tag, s.tagValue) || s.tagValue.startsWith(tag + '/')) && (s.billable || s.parentOnly));
 }
 
 /** The settings rows to remove when a tag leaves Work: its own and its subtags'. */
-export function workRowsOf(tag: string, settings: ProjectSettings[]) {
-  return settings.filter(s => s.tagValue === tag || s.tagValue.startsWith(tag + '/')).map(s => s.tagValue);
+export function workRowsOf(tag: string, settings: ProjectSettings[], tags: TagDef[] = []) {
+  const hierarchy = tagHierarchy(tags);
+  return settings.filter(s => hierarchy.contains(tag, s.tagValue)).map(s => s.tagValue);
 }
 
 /* ── One search for every tag field ───────────────────────────────────────
@@ -218,7 +224,8 @@ export function tagSearchQuery(raw: string) {
 export function searchTags(raw: string, tags: TagDef[], tree: WorkTree): TagMatch[] {
   const q = tagSearchQuery(raw);
   if (!q) return [];
-  const ownerOf = (value: string) => tree.clients.find(c => c.projects.some(p => value === p || value.startsWith(p + '/')))?.client;
+  const hierarchy = tagHierarchy(tags);
+  const ownerOf = (value: string) => tree.clients.find(c => c.projects.some(p => hierarchy.contains(p, value)))?.client;
   const scored: { m: TagMatch; rank: number; i: number }[] = [];
   tags.filter(t => !t.archived).forEach((t, i) => {
     const path = t.label.split('/').map(s => s.trim()).filter(Boolean);

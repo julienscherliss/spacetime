@@ -34,6 +34,7 @@ function priorityLabel(p: Priority): string {
 }
 
 function shouldNotify(task: Task, level: NotificationLevel): boolean {
+  if (task.remindersMuted) return false;
   if (level === 'off') return false;
   if (level === 'all') return true;
   if (useTimezoneStore.getState().checkInsRollout) {

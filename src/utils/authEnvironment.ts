@@ -16,7 +16,7 @@ const PRODUCTION_DOMAIN = 'https://launchspacetime.com';
 const LOVABLE_PROXY_DOMAIN = 'https://spaacetime.lovable.app';
 
 /** Custom URL scheme for native deep linking */
-const NATIVE_SCHEME_CALLBACK = 'com.spacetimelabs.spacetime://auth/callback';
+export const NATIVE_SCHEME_CALLBACK = 'com.spacetimelabs.spacetime://auth/callback';
 
 export type AuthEnv = 'production-web' | 'preview-web' | 'local-dev' | 'native-ios';
 
@@ -52,7 +52,8 @@ export function getAuthRedirectOrigin(): string {
 export function getAuthCallbackUrl(): string {
   const env = detectAuthEnv();
   if (env === 'native-ios') return NATIVE_SCHEME_CALLBACK;
-  return `${getAuthRedirectOrigin()}/auth/callback`;
+  // Keep the verifier and the callback on the same origin, including www.
+  return `${window.location.origin}/auth/callback`;
 }
 
 /**

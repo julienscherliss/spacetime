@@ -2,8 +2,8 @@
  * Centralized notification service for Capacitor iOS local notifications.
  *
  * Architecture:
- *   - Only the next 3 upcoming tasks of the current day get reminders
- *   - Each eligible task gets up to 7 notifications:
+ *   - Explicit times take precedence. Legacy automatic alerts cover today's next 3 tasks.
+ *   - Each automatic task gets up to 7 notifications:
  *       1. 5 minutes before task end
  *       2. At task end
  *       3-7. 1–5 minutes after task end when persistent overdue reminders are enabled
@@ -12,7 +12,7 @@
  *   - No global overdue heartbeat or per-task overdue queue
  *
  * iOS limit: max 64 pending local notifications.
- * We stay well below that (max ~21 for 3 tasks × 7 slots).
+ * Keep the nearest 50 managed requests.
  *
  * All native plugin interactions go through this module.
  * UI components should never call LocalNotifications directly.
@@ -20,10 +20,14 @@
 
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import type { Task, Priority } from '@/store/taskStore';
+import type { Task } from '@/store/taskStore';
 import { useTimezoneStore } from '@/store/timezoneStore';
+import { legacyOwnsMinute, drainAndAcknowledge, storeTaskPushOwnership, type Ownership } from '@/lib/taskPushCutover';
 
-export type NotificationLevel = 'off' | 'important' | 'all';
+import { automaticEndAlert, localReminderSlots } from '@/lib/localReminders';
+import { useTaskStore } from '@/store/taskStore';
+
+export type NotificationLevel = 'off' | 'manual' | 'important' | 'all';
 export type NotificationPermissionStatus = 'granted' | 'denied' | 'prompt';
 
 export interface NotificationDebugSnapshot {
@@ -69,6 +73,7 @@ const REMINDER_ID_OFFSET = 1_000_000;
 
 // Reminder slot types for deterministic IDs
 const SLOT_TYPES = [
+  'explicit',
   'startminus5',
   'end',
   'endplus1',
@@ -145,23 +150,9 @@ function isManagedNotificationId(id: number): boolean {
   return id >= REMINDER_ID_OFFSET && id < REMINDER_ID_OFFSET + 1_000_000;
 }
 
-function priorityLabel(p: Priority): string {
-  switch (p) {
-    case 0: return 'FLEX';
-    case 1: return 'SEMI';
-    case 2: return 'FIXED';
-    case 3: return 'LOCK';
-    default: return '';
-  }
-}
-
-function shouldNotify(task: Task, level: NotificationLevel): boolean {
-  if (level === 'off') return false;
-  if (level === 'all') return true;
-  if (useTimezoneStore.getState().checkInsRollout) {
-    return Boolean(task.reminders?.length || task.dueDate || (task.priority as number) >= 2);
-  }
-  return (task.priority as number) >= 2;
+function shouldNotify(task: Task, level: NotificationLevel) {
+  return !task.remindersMuted && !task.reminders?.length &&
+    automaticEndAlert(task, level, useTimezoneStore.getState().checkInsRollout);
 }
 
 function getTaskStartMs(task: Task): number | null {
@@ -193,10 +184,11 @@ function buildFingerprint(tasks: Task[], level: NotificationLevel, persistentOve
   if (level === 'off') return 'off';
   const today = getTodayStr();
   const parts = tasks
-    .filter((t) => shouldNotify(t, level) && t.time && !t.completed && !t.archivedAt && !t.inWaitingRoom && t.date === today)
-    .map((t) => `${t.id}:${t.date}:${t.time}:${t.duration}:${t.priority}:${t.title}:${t.completed}:${t.archivedAt || ''}:${t.inWaitingRoom || false}`)
+    .filter(t => t.time && !t.completed && !t.archivedAt && !t.inWaitingRoom &&
+      (t.reminders?.length || t.type === 'group' || (t.date === today && shouldNotify(t, level))))
+    .map((t) => `${t.id}:${t.date}:${t.time}:${t.duration}:${t.priority}:${t.title}:${t.reminders}:${t.remindersMuted}:${t.groupId}:${t.archiveReason}:${t.isRoutine}:${t.completed}:${t.archivedAt || ''}:${t.inWaitingRoom || false}`)
     .sort();
-  return `${level}:${persistentOverdue}:${parts.join('|')}`;
+  return `${useTimezoneStore.getState().timezone}:${useTaskStore.getState().routinesEnabled}:${level}:${persistentOverdue}:${parts.join('|')}`;
 }
 
 interface DesiredNotification {
@@ -246,7 +238,6 @@ function computeDesired(
     eligibleCount: eligible.length,
     top3: top3.map(({ task, startMs, endMs }) => ({
       id: task.id,
-      title: task.title,
       time: task.time,
       duration: task.duration,
       startMs,
@@ -254,14 +245,12 @@ function computeDesired(
     })),
   });
 
-  const showPriorityLabels = !useTimezoneStore.getState().checkInsRollout;
-
   for (const { task, startMs, endMs } of top3) {
     const slots: { type: SlotType; fireMs: number; title: string; body: string }[] = [
       {
         type: 'startminus5',
         fireMs: endMs - LEAD_MINUTES * 60_000,
-        title: showPriorityLabels ? `${priorityLabel(task.priority)} — ${task.title}` : task.title,
+        title: task.title,
         body: `${LEAD_MINUTES} minutes until task completion time`,
       },
       {
@@ -329,22 +318,29 @@ function computeDesired(
     }
   }
 
-  log('desired reminders computed', {
+  logDebug('automatic reminders computed', {
     totalSlots: desired.size,
     perTask: top3.map(({ task }) => ({
       id: task.id,
-      title: task.title,
       slots: [...desired.values()].filter(d => d.taskId === task.id).map(d => d.slotType),
     })),
   });
 
+  for (const slot of localReminderSlots(tasks, useTimezoneStore.getState().timezone, useTaskStore.getState().routinesEnabled, now)) {
+    if (slot.fireAt <= now) continue;
+    // A renamed or moved task may retain the same alert minute. Replace
+    // its pending request so it cannot display stale content.
+    const id = slotNotificationId(JSON.stringify([slot.task.id, slot.task.title, slot.message]), 'explicit', slot.fireAt);
+    desired.set(id, { taskId: slot.task.id, title: slot.task.title, body: slot.message,
+      slotType: 'explicit', fireAt: new Date(slot.fireAt) });
+  }
   return desired;
 }
 
-export async function getPermissionStatus(): Promise<NotificationPermissionStatus> {
+export async function getPermissionStatus(refresh = false): Promise<NotificationPermissionStatus> {
   if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable(PLUGIN_NAME)) return 'denied';
   if (typeof LocalNotifications.checkPermissions !== 'function') return 'denied';
-  if (cachedPermission !== null) return cachedPermission;
+  if (!refresh && cachedPermission !== null) return cachedPermission;
 
   try {
     const { display } = await LocalNotifications.checkPermissions();
@@ -387,6 +383,7 @@ export async function scheduleTestNotification(delaySeconds = 8): Promise<Notifi
   }
 
   const fireAt = new Date(Date.now() + delaySeconds * 1000);
+  if (!legacyOwnsMinute(fireAt.getTime())) return {ok:false,error:'Local test disabled during push ownership.',scheduledFor:null};
 
   try {
     await LocalNotifications.cancel({ notifications: [{ id: TEST_NOTIFICATION_ID }] });
@@ -474,13 +471,15 @@ export async function syncTaskNotifications(
     }
 
     const desired = computeDesired(tasks, level, persistentOverdue);
-    const desiredIds = new Set(desired.keys());
+    for (const [id,item] of desired) if (!legacyOwnsMinute(item.fireAt.getTime())) desired.delete(id);
+    const nearest = [...desired.entries()].sort((a,b) => a[1].fireAt.getTime() - b[1].fireAt.getTime());
+    const desiredIds = new Set(nearest.slice(0, SAFE_PENDING_CAP).map(([id]) => id));
     const currentIds = new Set(managedPending.map((n) => n.id));
 
     // DIFF
     const toCancel = managedPending.filter((n) => !desiredIds.has(n.id)).map((n) => n.id);
     const toSchedule = [...desiredIds].filter((id) => !currentIds.has(id));
-    const unchanged = desired.size - toSchedule.length;
+    const unchanged = desiredIds.size - toSchedule.length;
 
     if (debugMode) {
       for (const cancelId of toCancel) {
@@ -511,7 +510,7 @@ export async function syncTaskNotifications(
           body: item.body,
           schedule: { at: item.fireAt, allowWhileIdle: true },
           sound: 'default' as string,
-          extra: { taskId: item.taskId, slotType: item.slotType },
+          extra: { taskId: item.taskId, slotType: item.slotType, fireAt: item.fireAt.toISOString() },
         };
       })
       .filter((item) => {
@@ -524,12 +523,13 @@ export async function syncTaskNotifications(
 
     if (notificationsToSchedule.length > 0) {
       for (let i = 0; i < notificationsToSchedule.length; i += 25) {
-        await LocalNotifications.schedule({
-          notifications: notificationsToSchedule.slice(i, i + 25),
-        });
+        if (startGeneration !== syncGeneration) break;
+        const chunk = notificationsToSchedule.slice(i, i+25).filter(item=>legacyOwnsMinute(item.schedule.at.getTime()));
+        if(chunk.length)await LocalNotifications.schedule({notifications:chunk});
       }
     }
 
+    if (startGeneration !== syncGeneration) return {scheduled:0,canceled:0,unchanged:0,skipped:true,reason:'stale'};
     lastSyncFingerprint = fp;
     lastSyncCompletedAt = Date.now();
 
@@ -651,4 +651,32 @@ export function setupNotificationTapListener(
     tapListenerRegistered = false;
     listener.then((l) => l.remove());
   };
+}
+
+// Only a confirmed developer pilot handshake invokes this. Old callbacks and
+// force-sync requests use the same central per-minute fence.
+export async function drainManagedNotifications(state:Ownership,ack:(generation:number,boundary:number)=>Promise<Ownership>) {
+  if(!isPluginReady())throw Error('Local notification plugin unavailable');
+  return drainAndAcknowledge(state,{
+    persist:storeTaskPushOwnership,
+    invalidate:()=>{queuedSyncRequest=null;invalidateSyncFingerprint();},
+    waitForWriters:async()=>{
+      const deadline=Date.now()+10000;
+      while(syncInFlight){if(Date.now()>=deadline)throw Error('Local writer did not stop');await new Promise(r=>setTimeout(r,20));}
+    },
+    pending:async()=>(await LocalNotifications.getPending()).notifications,
+    cancel:async ids=>{await LocalNotifications.cancel({notifications:ids.map(id=>({id}))});},
+    ack,
+  });
+}
+
+export async function clearManagedTaskAlertsForPilotSignOut(){
+  if(!isPluginReady())return;
+  invalidateSyncFingerprint();queuedSyncRequest=null;
+  const deadline=Date.now()+10000;
+  while(syncInFlight){if(Date.now()>=deadline)throw Error('Local writer did not stop');await new Promise(r=>setTimeout(r,20));}
+  const pending=(await LocalNotifications.getPending()).notifications;
+  await LocalNotifications.cancel({notifications:pending.filter(n=>isManagedNotificationId(n.id)||n.id===TEST_NOTIFICATION_ID).map(n=>({id:n.id}))});
+  const delivered=await LocalNotifications.getDeliveredNotifications();
+  await LocalNotifications.removeDeliveredNotifications({notifications:delivered.notifications.filter(n=>isManagedNotificationId(n.id)||n.id===TEST_NOTIFICATION_ID)});
 }

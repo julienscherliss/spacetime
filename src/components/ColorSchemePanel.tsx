@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react';
-import { useColorSchemeStore, ColorScheme, applyScheme } from '@/store/colorSchemeStore';
+import { useColorSchemeStore } from '@/store/colorSchemeStore';
 import { ChevronDown, ChevronUp, Plus, Copy, Trash2, RotateCcw } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -70,7 +70,7 @@ export function ColorSchemePanel() {
   const activeLightSchemeId = useColorSchemeStore(s => s.activeLightSchemeId);
   const activeDarkSchemeId = useColorSchemeStore(s => s.activeDarkSchemeId);
   const isDark = useColorSchemeStore(s => s.isDark);
-  const customSchemes = useColorSchemeStore(s => s.customSchemes);
+  useColorSchemeStore(s => s.customSchemes);
   const setActiveScheme = useColorSchemeStore(s => s.setActiveScheme);
   const addCustomScheme = useColorSchemeStore(s => s.addCustomScheme);
   const updateCustomScheme = useColorSchemeStore(s => s.updateCustomScheme);
@@ -80,12 +80,13 @@ export function ColorSchemePanel() {
   const dotMode = useColorSchemeStore(s => s.dotMode);
   const setDotMode = useColorSchemeStore(s => s.setDotMode);
 
-  const activeSchemeId = isDark ? activeDarkSchemeId : activeLightSchemeId;
+  const savedSchemeId = isDark ? activeDarkSchemeId : activeLightSchemeId;
   const schemes = allSchemes();
   const active =
-    schemes.find(s => s.id === activeSchemeId) ||
+    schemes.find(s => s.id === savedSchemeId) ||
     schemes.find(s => s.id === 'minimal-archive') ||
     schemes[0];
+  const activeSchemeId = active.id;
 
   const [expanded, setExpanded] = useState(false);
   const [editingName, setEditingName] = useState(false);
@@ -112,45 +113,33 @@ export function ColorSchemePanel() {
 
   return (
     <div className="space-y-3">
-      {/* Render mode toggle: full fills vs minimal dot indicator */}
-      <div className="bg-muted/20 border border-border/40 rounded-[2px] px-3 py-2 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0">
-          {/* Mini preview swatches */}
-          <div className="flex items-center gap-1">
-            <div
-              className="w-3.5 h-3.5 rounded-[2px] border border-border/40"
-              style={{ backgroundColor: dotMode ? 'hsl(var(--muted))' : `hsl(${active.priorities[2].fill})` }}
-            />
-            {dotMode && (
-              <div
-                className="w-2 h-2 rounded-full -ml-1.5 ring-1 ring-background"
-                style={{ backgroundColor: `hsl(${active.priorities[2].fill})` }}
-              />
-            )}
-          </div>
-          <span className="text-[9px] font-mono tracking-[0.15em] text-foreground/70 truncate">
-            {dotMode ? 'MINIMAL · DOT INDICATOR' : 'FULL · COLOR FILL'}
-          </span>
+      <div className="space-y-2">
+        <div className="paper-settings-heading">Task appearance</div>
+        <div className="flex gap-1 bg-muted/30 border border-border/50 rounded-sm p-1">
+          {([{ minimal: true, label: 'Minimal' }, { minimal: false, label: 'Color' }]).map(option => (
+            <button key={option.label} type="button"
+              aria-pressed={dotMode === option.minimal}
+              onClick={() => setDotMode(option.minimal)}
+              className={`flex-1 py-2 rounded-sm text-[11px] transition-colors ${dotMode === option.minimal ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:text-foreground'}`}>
+              {option.label}
+            </button>
+          ))}
         </div>
-        <button
-          onClick={() => setDotMode(!dotMode)}
-          role="switch"
-          aria-checked={dotMode}
-          className={`relative shrink-0 h-4 w-8 rounded-full transition-colors border ${
-            dotMode
-              ? 'bg-primary/80 border-primary/60'
-              : 'bg-muted border-border/60'
-          }`}
-          aria-label="Toggle minimal dot rendering mode"
-        >
-          <span
-            className={`absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-background shadow-sm transition-transform ${
-              dotMode ? 'translate-x-[1.125rem]' : 'translate-x-[2px]'
-            }`}
-          />
-        </button>
       </div>
 
+      {/* The old minimal palette configured priority dots. Keep the saved
+          palettes intact, but only expose meaningful color controls here. */}
+      {dotMode ? (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Accent color">
+          {schemes.map(scheme => (
+            <button key={scheme.id} type="button" aria-label={scheme.name} title={scheme.name}
+              aria-pressed={scheme.id === activeSchemeId} onClick={() => setActiveScheme(scheme.id)}
+              className={`p-1.5 rounded-sm border ${scheme.id === activeSchemeId ? 'border-foreground/50' : 'border-transparent'}`}>
+              <ColorSwatch hsl={scheme.accent} size={18} />
+            </button>
+          ))}
+        </div>
+      ) : <>
       {/* Scheme selector — cassette-style strip */}
       <div className="bg-muted/20 border border-border/40 rounded-[2px] overflow-hidden">
         {/* Preset strip */}
@@ -236,7 +225,7 @@ export function ColorSchemePanel() {
             {/* SYS. HEADER */}
             <div className="flex items-center gap-2 mb-1">
               <div className="h-px flex-1 bg-border/30" />
-              <span className="text-[7px] font-mono text-muted-foreground/30 tracking-[0.2em]">ESCALATION MATRIX</span>
+              <span className="text-[7px] font-mono text-muted-foreground/30 tracking-[0.2em]">TASK COLORS</span>
               <div className="h-px flex-1 bg-border/30" />
             </div>
 
@@ -317,7 +306,7 @@ export function ColorSchemePanel() {
             <div className="pt-2">
               <div className="flex items-center gap-2 mb-1">
                 <div className="h-px flex-1 bg-border/30" />
-                <span className="text-[7px] font-mono text-muted-foreground/30 tracking-[0.2em]">SITE HIGHLIGHT</span>
+                <span className="text-[7px] font-mono text-muted-foreground/30 tracking-[0.2em]">ACCENT COLOR</span>
                 <div className="h-px flex-1 bg-border/30" />
               </div>
               <div className="flex items-center gap-3">
@@ -380,6 +369,7 @@ export function ColorSchemePanel() {
           </div>
         )}
       </div>
+      </>}
     </div>
   );
 }

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 460" width="780" height="460">
+  <path d="M420 270 500 408H340Z" fill="#191917"/>
+  <g transform="translate(420 270) rotate(-12)">
+    <rect x="-340" y="-17" width="632" height="17" fill="#191917"/>
+    <circle cx="-157" cy="-149" r="111" fill="#e85823"/>
+  </g>
+</svg>

@@ -188,12 +188,14 @@ describe('task interactions save once and retain their semantics', () => {
     expect(handle).not.toBeNull();
     const write = vi.spyOn(cache.accountCacheStorage, 'setItem');
     fireEvent.mouseDown(handle!, { clientY: 100 });
-    fireEvent.mouseMove(window, { clientY: 115 }); fireEvent.mouseMove(window, { clientY: 130 });
+    fireEvent.mouseMove(window, { clientY: 115 }); fireEvent.mouseMove(window, { clientY: 128 });
     expect(store.getState().tasks[0].duration).toBe(30);
     expect(write).not.toHaveBeenCalled();
     // The actual block grows while runtime data remains uncommitted.
-    expect((view.container.querySelector('[data-task-block]') as HTMLElement).style.height).toBe('60px');
+    const block = view.container.querySelector<HTMLElement>('[data-task-block]')!;
+    expect(block.style.height).toBe('58px');
     fireEvent.mouseUp(window);
+    expect(block.style.height).toBe('60px');
     expect(store.getState().tasks[0].duration).toBe(60);
     expect(write.mock.calls.filter(([name]) => name === 'task-storage')).toHaveLength(1);
     await act(async () => { await store.persist.rehydrate(); });

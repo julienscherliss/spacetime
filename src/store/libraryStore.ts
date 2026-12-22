@@ -1,3 +1,4 @@
+import { tagHierarchy, updateTagBranch, type TagNode } from '@/lib/tagHierarchy';
 import { create } from 'zustand';
 import type { Task } from '@/store/taskStore';
 import { persist, createJSONStorage } from 'zustand/middleware';
@@ -6,10 +7,7 @@ import { getLocalDayDiff } from '@/lib/dateOnly';
 
 export type LibraryCategory = string;
 
-export interface CategoryDef {
-  value: string;
-  label: string;
-  archived?: boolean;
+export interface CategoryDef extends TagNode {
   /** Optional Lucide icon name from src/lib/iconLibrary.ts. */
   icon?: string;
 }
@@ -28,6 +26,7 @@ export interface LibraryAttachment {
   name: string;
   url: string;
   type: string;
+  path?: string;
 }
 
 export interface LibraryTask {
@@ -185,23 +184,24 @@ interface LibraryState {
   /** Hide a task until a day (null shows it now). Clamped to its due date. */
   setHiddenUntil: (id: string, day: string | null) => void;
   /** Hidden tasks under the current filters, soonest return first. */
-  getHiddenItems: () => LibraryTask[];
+  getHiddenItems: (extras?: LibraryTask[]) => LibraryTask[];
   /** Whether the account's database can store Hide until (set by sync after load). */
   hideAvailable: boolean;
+  nestingAvailable: boolean;
   deleteItem: (id: string) => void;
   completeItem: (id: string) => void;
   uncompleteItem: (id: string) => void;
   setItemCompletedAt: (id: string, iso: string) => void;
   removeItem: (id: string) => void;
   addFromSchedule: (source: LibraryDraft | string, duration?: number) => string;
-  getFilteredItems: () => LibraryTask[];
+  getFilteredItems: (extras?: LibraryTask[]) => LibraryTask[];
   addCategory: (name: string, customValue?: string) => void;
   removeCategory: (value: string) => void;
   renameCategory: (value: string, newLabel: string) => void;
   renameCategoryLabel: (value: string, newLabel: string) => boolean;
   reorderCategory: (value: string, direction: 'left' | 'right') => void;
   moveCategory: (fromValue: string, toValue: string) => void;
-  reparentTag: (tagValue: string, newParent: string | null) => void;
+  reparentTag: (tagValue: string, newParent: string | null) => boolean;
   setCategoryIcon: (value: string, icon: string | null) => void;
   archiveCategory: (value: string) => void;
   unarchiveCategory: (value: string) => void;
@@ -210,7 +210,7 @@ interface LibraryState {
 const generateId = () => crypto.randomUUID();
 
 /** The Library's tag, urgency and due-date filters. */
-function applyFilters(list: LibraryTask[], filters: FilterState): LibraryTask[] {
+function applyFilters(list: LibraryTask[], filters: FilterState, categories: CategoryDef[]): LibraryTask[] {
   let filtered = list;
   if (filters.category === 'none') {
     filtered = filtered.filter((i) => !i.category);
@@ -220,8 +220,7 @@ function applyFilters(list: LibraryTask[], filters: FilterState): LibraryTask[] 
   } else if (filters.category !== 'all') {
     // Include subtags: if filtering by "work", also show "work/design"
     filtered = filtered.filter((i) =>
-      i.category === filters.category ||
-      (i.category && i.category.startsWith(filters.category + '/'))
+      i.category && tagHierarchy(categories).contains(filters.category, i.category)
     );
   }
   if (filters.urgency === 'urgent') {
@@ -274,6 +273,7 @@ const mergeCategories = (items: LibraryTask[], categories: CategoryDef[]) => {
       label: category.label?.trim() || humanizeCategoryValue(value),
       archived: category.archived ?? false,
       icon: category.icon || undefined,
+      parentValue: category.parentValue,
     });
   });
 
@@ -296,6 +296,7 @@ export const useLibraryStore = create<LibraryState>()(
       showDetails: false,
       dueHorizon: 'all',
       hideAvailable: false,
+      nestingAvailable: ['sample', 'test'].includes(import.meta.env.MODE),
       reopenAfterCarryDrop: false,
       sortMode: 'due',
       filterCategory: 'all',
@@ -407,10 +408,10 @@ export const useLibraryStore = create<LibraryState>()(
       setHiddenUntil: (id, day) =>
         set((s) => ({ items: s.items.map((i) => (i.id === id ? withHiddenUntil(i, day) : i)) })),
 
-      getHiddenItems: () => {
+      getHiddenItems: (extras = []) => {
         const { items, filters } = get();
         const today = new Date();
-        return applyFilters(items.filter((i) => !i.completed && !i.deletedAt && isHiddenFromLibrary(i, today)), filters)
+        return applyFilters(items.concat(extras).filter((i) => !i.completed && !i.deletedAt && isHiddenFromLibrary(i, today)), filters, get().categories)
           .sort((a, b) => (a.hiddenUntil! < b.hiddenUntil! ? -1 : a.hiddenUntil! > b.hiddenUntil! ? 1 : a.title.localeCompare(b.title)));
       },
 
@@ -441,11 +442,11 @@ export const useLibraryStore = create<LibraryState>()(
         return item.id;
       },
 
-      getFilteredItems: () => {
+      getFilteredItems: (extras = []) => {
         const { items, sortMode, filters } = get();
         // Hidden tasks (Hide until) stay out of the Library and its previews until their day.
         const today = new Date();
-        let filtered = applyFilters(items.filter((i) => !i.completed && !i.deletedAt && !isHiddenFromLibrary(i, today)), filters);
+        let filtered = applyFilters(items.concat(extras).filter((i) => !i.completed && !i.deletedAt && !isHiddenFromLibrary(i, today)), filters, get().categories);
 
         switch (sortMode) {
           case 'alpha':
@@ -485,7 +486,7 @@ export const useLibraryStore = create<LibraryState>()(
         set((s) => {
           const nextItems = s.items.map(i => i.category === value ? { ...i, category: '' } : i);
           const nextCats = s.categories.map(c =>
-            c.value === value || c.value.startsWith(value + '/')
+            tagHierarchy(s.categories).contains(value, c.value)
               ? { ...c, archived: true }
               : c
           );
@@ -502,113 +503,13 @@ export const useLibraryStore = create<LibraryState>()(
         const { categories } = get();
         const cat = categories.find(c => c.value === value);
         if (!cat || !trimmed || trimmed.includes('/')) return false;
-        const depth = value.split('/').length - 1;
-        const parent = value.split('/').slice(0, -1).join('/');
-        if (categories.some(c => c.value !== value
-          && c.value.split('/').slice(0, -1).join('/') === parent
-          && c.label.split(' / ').pop()?.trim().toLowerCase() === trimmed.toLowerCase())) return false;
-        set(s => ({
-          categories: s.categories.map(c => {
-            if (c.value !== value && !c.value.startsWith(value + '/')) return c;
-            const parts = c.label.split(' / ');
-            // Legacy leaf-only labels need no parent prefix rewritten.
-            if (c.value === value) parts[parts.length - 1] = trimmed;
-            else if (parts.length === c.value.split('/').length) parts[depth] = trimmed;
-            return { ...c, label: parts.join(' / ') };
-          }).sort((a, b) => a.label.localeCompare(b.label)),
-        }));
+        const tree = tagHierarchy(categories);
+        if (tree.conflict(value, tree.parent(value), trimmed)) return false;
+        set({ categories: updateTagBranch(categories, value, { label: trimmed }) });
         return true;
       },
 
-      renameCategory: (value, newLabel) => {
-        set((s) => {
-          const trimmed = newLabel.trim();
-          if (!trimmed) return s;
-          const cat = s.categories.find(c => c.value === value);
-          if (!cat) return s;
-
-          // Compute new value: replace only the leaf slug, keep parent path.
-          const segments = value.split('/');
-          const newLeafSlug = normalizeCategoryValue(trimmed);
-          if (!newLeafSlug) return s;
-          segments[segments.length - 1] = newLeafSlug;
-          const newValue = segments.join('/');
-
-          // Compute new full label: replace the leaf label segment only.
-          const labelParts = cat.label.split(' / ');
-          labelParts[labelParts.length - 1] = trimmed;
-          const computedNewLabel = labelParts.join(' / ');
-
-          // If value isn't changing, just update the label.
-          if (newValue === value) {
-            return {
-              categories: mergeCategories(
-                s.items,
-                s.categories.map(c => c.value === value ? { ...c, label: computedNewLabel } : c)
-              ),
-            };
-          }
-
-          // Conflict guard — refuse if new value already exists.
-          if (s.categories.some(c => c.value === newValue)) return s;
-
-          // Rename this category + cascade to subtag values + their labels' parent prefix.
-          const updatedCats = s.categories.map(c => {
-            if (c.value === value) {
-              return { ...c, value: newValue, label: computedNewLabel };
-            }
-            if (c.value.startsWith(value + '/')) {
-              const childNewValue = newValue + c.value.slice(value.length);
-              const childLabelParts = c.label.split(' / ');
-              // Replace the segment at the same depth as the renamed parent.
-              const depth = value.split('/').length - 1;
-              if (childLabelParts[depth]) {
-                childLabelParts[depth] = trimmed;
-              }
-              return { ...c, value: childNewValue, label: childLabelParts.join(' / ') };
-            }
-            return c;
-          });
-
-          // Update items that reference the old value or its children.
-          const updatedItems = s.items.map(i => {
-            if (i.category === value) return { ...i, category: newValue };
-            if (i.category && i.category.startsWith(value + '/')) {
-              return { ...i, category: newValue + i.category.slice(value.length) };
-            }
-            return i;
-          });
-
-          return {
-            categories: mergeCategories(updatedItems, updatedCats),
-            items: updatedItems,
-          };
-        });
-
-        // Also cascade-rename in the task store (scheduled tasks).
-        try {
-          const cat = useLibraryStore.getState().categories.find(c => c.value === value);
-          // After the set above, the old `value` no longer exists; recompute newValue here.
-          const segments = value.split('/');
-          const newLeafSlug = normalizeCategoryValue(newLabel.trim());
-          if (!newLeafSlug) return;
-          segments[segments.length - 1] = newLeafSlug;
-          const newValue = segments.join('/');
-          if (newValue === value) return;
-
-          import('@/store/taskStore').then(({ useTaskStore }) => {
-            useTaskStore.setState(ts => ({
-              tasks: ts.tasks.map(t => {
-                if (t.category === value) return { ...t, category: newValue };
-                if (t.category && t.category.startsWith(value + '/')) {
-                  return { ...t, category: newValue + t.category.slice(value.length) };
-                }
-                return t;
-              }),
-            }));
-          });
-        } catch (_) {}
-      },
+      renameCategory: (value, label) => { get().renameCategoryLabel(value, label); },
 
       reorderCategory: (value, direction) => {
         set((s) => {
@@ -634,70 +535,18 @@ export const useLibraryStore = create<LibraryState>()(
         });
       },
 
-      reparentTag: (tagValue, newParent) => {
-        set((s) => {
-          const cat = s.categories.find(c => c.value === tagValue);
-          if (!cat) return s;
-
-          // Get the leaf segment of the tag
-          const segments = tagValue.split('/');
-          const leafSegment = segments[segments.length - 1];
-          const leafLabel = cat.label.split(' / ').pop() || cat.label;
-
-          // Build new value and label
-          const newValue = newParent ? `${newParent}/${leafSegment}` : leafSegment;
-          const parentCat = newParent ? s.categories.find(c => c.value === newParent) : null;
-          const newLabel = newParent
-            ? `${parentCat?.label || humanizeCategoryValue(newParent)} / ${leafLabel}`
-            : leafLabel;
-
-          if (newValue === tagValue) return s;
-
-          // Check depth limit (max 4 segments = 3 subtag levels)
-          if (newValue.split('/').length > 4) return s;
-
-          // Also reparent any children of this tag
-          const updatedCats = s.categories.map(c => {
-            if (c.value === tagValue) {
-              return { ...c, value: newValue, label: newLabel };
-            }
-            if (c.value.startsWith(tagValue + '/')) {
-              const suffix = c.value.slice(tagValue.length);
-              const labelSuffix = c.label.includes(' / ')
-                ? c.label.slice(c.label.indexOf(' / ', cat.label.length > 0 ? cat.label.lastIndexOf(' / ') : 0))
-                : '';
-              const childNewValue = newValue + suffix;
-              // Rebuild label from new value
-              const childNewLabel = childNewValue.split('/').map(seg =>
-                seg.split('-').filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
-              ).join(' / ');
-              return { ...c, value: childNewValue, label: childNewLabel };
-            }
-            return c;
-          });
-
-          // Update items that used the old tag or its children
-          const updatedItems = s.items.map(item => {
-            if (item.category === tagValue) {
-              return { ...item, category: newValue };
-            }
-            if (item.category && item.category.startsWith(tagValue + '/')) {
-              return { ...item, category: newValue + item.category.slice(tagValue.length) };
-            }
-            return item;
-          });
-
-          return {
-            categories: mergeCategories(updatedItems, updatedCats),
-            items: updatedItems,
-          };
-        });
+      reparentTag: (value, newParent) => {
+        const { categories, nestingAvailable } = get();
+        const parentValue = newParent ?? '';
+        if (!nestingAvailable || !tagHierarchy(categories).canMove(value, parentValue)) return false;
+        set({ categories: updateTagBranch(categories, value, { parentValue }) });
+        return true;
       },
 
       archiveCategory: (value) => {
         set((s) => ({
           categories: s.categories.map(c =>
-            c.value === value || c.value.startsWith(value + '/')
+            tagHierarchy(s.categories).contains(value, c.value)
               ? { ...c, archived: true }
               : c
           ),
@@ -717,7 +566,7 @@ export const useLibraryStore = create<LibraryState>()(
           categories: s.categories.map(c => {
             // Unarchive the tag itself + all ancestors so it's reachable in the tree
             if (c.value === value) return { ...c, archived: false };
-            if (value.startsWith(c.value + '/')) return { ...c, archived: false };
+            if (tagHierarchy(s.categories).contains(c.value, value)) return { ...c, archived: false };
             return c;
           }),
         }));

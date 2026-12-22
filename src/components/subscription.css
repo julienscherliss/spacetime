@@ -1,0 +1,75 @@
+.sub-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: max(16px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  background: #e9e8e4;
+}
+.dark .sub-screen { background: #222220; }
+.sub-screen.sub-backdrop { background: rgb(23 23 20 / 32%); }
+.sub-panel {
+  --sub-paper: #faf9f6;
+  --sub-ink: #191917;
+  --sub-dim: #62625d;
+  --sub-rule: 1px solid color-mix(in srgb, var(--sub-ink) 16%, transparent);
+  margin: auto;
+  padding: 14px clamp(20px, 6vw, 32px) 20px;
+  width: min(100%, 440px);
+  border-radius: 16px;
+  background: var(--sub-paper);
+  color: var(--sub-ink);
+  font: 16px/1.4 "Helvetica Neue", Helvetica, Arial, sans-serif;
+  letter-spacing: -.02em;
+  box-shadow: 0 8px 32px rgb(0 0 0 / 6%);
+}
+.dark .sub-panel { --sub-paper: #363634; --sub-ink: #f6f5f1; --sub-dim: #c5c5c1; }
+.sub-panel header, .sub-panel header span, .sub-panel label, .sub-panel form, .sub-panel .sub-links {
+  display: flex;
+  align-items: center;
+}
+.sub-panel header { justify-content: space-between; padding-bottom: 12px; border-bottom: var(--sub-rule); }
+.sub-panel header span { font-size: 21px; font-weight: 500; letter-spacing: -.055em; gap: 4px; margin-left: -4px; }
+.sub-panel button, .sub-panel a { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+.sub-panel :is(button, a, input):focus-visible { outline: 2px solid #e85823; outline-offset: 2px; }
+.sub-panel header button, .sub-panel .sub-links { font-size: 14px; color: var(--sub-dim); }
+.sub-panel header button[aria-label] { width: 44px; margin-right: -12px; border-radius: 50%; }
+.sub-panel header button:hover, .sub-panel .sub-links :is(button,a):hover { color: var(--sub-ink); }
+.sub-panel h2[tabindex="-1"]:focus { outline: none; }
+.sub-panel :is(h1,h2) { margin: 26px 0 8px; font: 500 32px/1.08 "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: -.055em; }
+.sub-panel p, .sub-panel small { color: var(--sub-dim); }
+.sub-panel fieldset { margin: 24px 0; border-top: var(--sub-rule); min-width: 0; }
+.sub-panel label { cursor: pointer; gap: 12px; border-bottom: var(--sub-rule); min-height: 68px; }
+.sub-panel label span:last-child { margin-left: auto; font-variant-numeric: tabular-nums; }
+.sub-panel small { display: block; font-size: 13px; }
+.sub-panel input[type=radio] { width: 18px; height: 18px; accent-color: var(--sub-ink); cursor: pointer; }
+.dark .sub-panel input[type=radio] { color-scheme: dark; }
+.sub-panel .sub-primary, .sub-panel form button { background: var(--sub-ink); color: var(--sub-paper); padding: 0 16px; border-radius: 8px; }
+.sub-panel .sub-primary { width: 100%; min-height: 48px; font-weight: 500; }
+.sub-panel button:disabled { opacity: .55; }
+.sub-panel .sub-links { justify-content: center; gap: 0 20px; flex-wrap: wrap; margin-top: 6px; }
+.sub-panel form { gap: 10px; margin: 8px 0; }
+.sub-panel form input { min-width: 0; flex: 1; height: 44px; border: var(--sub-rule); border-radius: 8px; background: transparent; padding: 0 12px; }
+.sub-panel footer { border-top: var(--sub-rule); padding-top: 14px; margin-top: 8px; font-size: 13px; }
+.sub-panel .sub-account { font-size: 14px; margin-top: 8px; overflow-wrap: anywhere; }
+.sub-panel .sub-start { margin: -8px 0 14px; font-size: 14px; }
+.sub-panel .sub-notice, .sub-panel > p + .sub-primary { margin-top: 18px; }
+.sub-panel .sub-notice button { text-decoration: underline; text-underline-offset: 3px; }
+.plan-settings { color: var(--paper-ink); font: 400 16px/1.4 var(--paper-font); letter-spacing: -.02em; }
+.plan-settings p { color: var(--paper-dim); font-size: 14px; margin-top: 4px; }
+.plan-settings .sub-manage, .sub-panel .sub-manage {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  margin-top: 16px;
+  font-size: 15px;
+  min-height: 46px;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: 8px;
+}
+.sub-manage:hover { border-color: currentColor; }
+.sub-panel .sub-manage + p, .sub-panel > p + p { margin-top: 10px; }

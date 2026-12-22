@@ -8,7 +8,6 @@ import { getIconByName } from '@/lib/iconLibrary';
 import { resolveCategoryIcon } from '@/lib/resolveTaskIcon';
 import { AttachmentThumb } from '@/components/AttachmentThumb';
 import { AttachmentLightbox } from '@/components/AttachmentLightbox';
-import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { TagAutocomplete } from '@/components/TagAutocomplete';
 import { useNaturalTitleMeta } from '@/hooks/useNaturalTitleMeta';
@@ -17,7 +16,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { DescriptionWithLinks } from '@/components/DescriptionWithLinks';
 import { autosizeTextarea } from '@/lib/autosizeTextarea';
 import { describeDue } from '@/lib/dueLabel';
-import { removeAttachmentFile } from '@/lib/attachmentUrl';
+import { uploadAttachments, attachmentMimeType, type TaskAttachment } from '@/lib/attachmentFiles';
 import { parseSubtaskText } from '@/lib/parseSubtaskText';
 import { SheetSwap, TagPanel, DurationPanel, DuePanel, HideUntilPanel, PanelList, type SheetPanelName } from '@/components/SheetPanels';
 import { hideUntilLabel } from '@/components/HideUntilPicker';
@@ -92,7 +91,9 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
   const [dueDate, setDueDate] = useState(item.dueDate || '');
   const [subtasks, setSubtasks] = useState<LibrarySubtask[]>(item.subtasks || []);
   const [newSubtaskText, setNewSubtaskText] = useState('');
-  const [attachments, setAttachments] = useState<{ name: string; url: string; type: string }[]>(item.attachments || []);
+  const currentItemId = useRef(item.id);
+  currentItemId.current = item.id;
+  const [attachments, setAttachments] = useState<TaskAttachment[]>(item.attachments || []);
   const [isUploading, setIsUploading] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   
@@ -167,6 +168,7 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
   };
 
   const handleSave = () => {
+    if (isUploading) { toast.info('Wait for the attachment to finish uploading.'); return; }
     // Flush any subtask text typed but never committed with Enter.
     const pending = parseSubtaskText(newSubtaskText).map((t) => ({
       id: crypto.randomUUID(),
@@ -202,36 +204,29 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
     saveTimeoutRef.current = setTimeout(() => onClose(), 400);
   };
 
-  const MAX_FILE_SIZE = 25 * 1024 * 1024;
-
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length || isUploading) return;
     setIsUploading(true);
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Not authenticated');
-      for (const file of Array.from(files)) {
-        if (file.size > MAX_FILE_SIZE) {
-          toast.error(`${file.name} exceeds 25MB limit`);
-          continue;
-        }
-        const filePath = `${user.id}/library/${item.id}/${Date.now()}-${file.name}`;
-        const { error } = await supabase.storage.from('task-attachments').upload(filePath, file);
-        if (error) throw error;
-        setAttachments(prev => [...prev, { name: file.name, url: '', type: file.type, path: filePath } as any]);
-      }
-    } catch (err) {
-      console.error('Upload failed:', err);
+      await uploadAttachments(files, { id: item.id, kind: 'library' },
+        attachment => {
+          const store = useLibraryStore.getState();
+          const current = store.items.find(i => i.id === item.id);
+          if (!current) return;
+          store.updateItem(item.id, { attachments: [...(current.attachments || []), attachment] });
+          if (currentItemId.current === item.id) setAttachments(prev => [...prev, attachment]);
+        }, message => toast.error(message));
+    } catch {
+      toast.error('Could not attach files. Try again.');
     } finally {
       setIsUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
-  const removeAttachment = async (index: number) => {
-    const att = attachments[index];
-    await removeAttachmentFile(att as any);
+  // Unlink only: a transferred or recurring task can share the same file.
+  const removeAttachment = (index: number) => {
     setAttachments(prev => prev.filter((_, i) => i !== index));
   };
 
@@ -320,6 +315,7 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
             </button>
             <button
               onClick={handleSave}
+              disabled={isUploading}
               className="paper-sheet-done min-h-11"
             >
               Done
@@ -408,10 +404,10 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
           {/* ─── Attachments ─── */}
           {attachments.length > 0 && (
             <div className="paper-panel-attachments">
-              {attachments.some(a => a.type.startsWith('image/')) && (
+              {attachments.some(a => attachmentMimeType(a).startsWith('image/')) && (
                 <div className="flex flex-wrap gap-2 mb-2">
                   {attachments.map((att, i) => {
-                    if (!att.type.startsWith('image/')) return null;
+                    if (!attachmentMimeType(att).startsWith('image/')) return null;
                     return (
                       <div key={i} className="relative group">
                         <AttachmentThumb att={att as any} onClick={() => setLightboxIndex(i)} />
@@ -423,7 +419,7 @@ export function LibraryEditModal({ item, onClose }: LibraryEditModalProps) {
                   })}
                 </div>
               )}
-              {attachments.filter(a => !a.type.startsWith('image/')).map((att, i) => {
+              {attachments.filter(a => !attachmentMimeType(a).startsWith('image/')).map((att, i) => {
                 const realIndex = attachments.indexOf(att);
                 return (
                   <div key={i} className="flex items-center gap-2 py-1.5 group">

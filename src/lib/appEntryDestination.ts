@@ -1,6 +1,6 @@
 import type { Task } from '@/store/taskStore';
 
-export type FocusEntryPanel = 'completed' | 'detail';
+export type FocusEntryPanel = 'completed' | 'main' | 'detail';
 export type AppEntryDestination =
   | { view: 'day'; date: string; reason: 'overdue' | 'idle' }
   | { view: 'focus'; date: string; panel: FocusEntryPanel; taskId: string };
@@ -69,5 +69,5 @@ export function chooseAppEntryDestination(tasks: Task[], routinesEnabled: boolea
   const { overdue, activeTask } = getFocusSchedule(tasks, date, minutes, routinesEnabled);
   if (overdue) return { view: 'day', date, reason: 'overdue' };
   if (!activeTask) return { view: 'day', date, reason: 'idle' };
-  return { view: 'focus', date, panel: activeTask.subtasks?.length ? 'detail' : 'completed', taskId: activeTask.id };
+  return { view: 'focus', date, panel: activeTask.subtasks?.some(item => !item.completed) ? 'detail' : 'main', taskId: activeTask.id };
 }

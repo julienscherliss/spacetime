@@ -1,3 +1,4 @@
+import { finishedLessons } from '@/tutorial/spaceLessons';
 import { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTutorialStore } from '@/tutorial/tutorialStore';
@@ -368,7 +369,7 @@ const tips: HelpTip[] = [
   {
     id: 'notifications',
     title: 'Task reminders',
-    description: 'Get notified when tasks start and end. On native apps, system notifications fire even when the app is closed. In the browser, foreground reminders surface as in-app alerts. Toggle reminders in Settings.',
+    description: 'Choose Remind me on a scheduled task. Pick a time before the start, at the start, or both. Tap the bell to adjust it. Tasks can inherit a tag reminder. Allow alerts separately on each device. For browser alerts, allow notifications and keep Spacetime open in a tab.',
     icon: <Bell size={16} strokeWidth={1.5} />,
     category: 'features',
     keywords: ['notification', 'reminder', 'alert', 'push', 'native', 'browser', 'background'],
@@ -411,6 +412,7 @@ export function HelpPanel({ open, onClose, initialSection }: HelpPanelProps) {
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const lessons = useTutorialStore(s => s.lessons);
   const replayTutorial = () => {
     useTutorialStore.getState().reset();
     onClose();
@@ -489,7 +491,12 @@ export function HelpPanel({ open, onClose, initialSection }: HelpPanelProps) {
                 className="w-full flex items-center justify-center gap-2 bg-primary/10 border border-primary/20 rounded-sm p-3 min-h-[44px] text-[12px] font-mono tracking-wider text-primary hover:bg-primary/15 transition-colors"
               >
                 <Hand size={14} strokeWidth={1.5} />
-                <span>Start interactive tutorial</span>
+                <span>Practice the basics</span>
+              </button>
+              <button type="button" className="w-full min-h-11 text-[14px] text-muted-foreground hover:text-foreground"
+                onClick={() => useTutorialStore.getState().toggleLessons()}>
+                {finishedLessons(lessons) ? 'Restart tutorials in Space'
+                  : lessons?.enabled ? 'Hide tutorials in Space' : 'Show tutorials in Space'}
               </button>
             </div>
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
+import { sendToSpace } from '@/lib/timelineMotion';
 import { Popover, PopoverContent, PopoverAnchor } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
 import { libraryFieldsFromTask, useLibraryStore, type LibraryDraft } from '@/store/libraryStore';
@@ -32,7 +33,10 @@ function saveItem(item: PendingLibraryItem, dueDate: string | null) {
   if (item.sourceTaskId && (!source || source.archiveReason === 'deleted')) return;
   const fields = source ? libraryFieldsFromTask(source) : item;
   const id = useLibraryStore.getState().addFromSchedule({ ...fields, dueDate });
-  if (source) useTaskStore.getState().deleteTask(source.id);
+  if (source) {
+    sendToSpace(source.id);
+    useTaskStore.getState().deleteTask(source.id);
+  }
   item.onCommit?.(id);
 }
 

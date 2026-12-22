@@ -250,3 +250,30 @@ it.each(['moveTask', 'forceMoveTask'] as const)('preserves legacy occurrence ide
   expect(useTaskStore.getState().tasks.filter(t => t.date === '2026-04-02')).toHaveLength(0);
   expect(useTaskStore.getState().tasks).toHaveLength(3);
 });
+
+it('shortens from an occurrence and restores only retired slots when extended', () => {
+  const parent = makeTask({ id: 'parent' });
+  const instance = (day: number, overrides: Partial<Task> = {}) => makeTask({
+    id: String(day), date: '2026-04-0' + day, recurrenceParentId: parent.id, isRecurrenceInstance: true, ...overrides,
+  });
+  const done = instance(5, { completed: true });
+  const deleted = instance(6, { archivedAt: '2026-04-02T13:00:00Z', archiveReason: 'deleted' });
+  const detached = instance(7, { detachedFromSeries: true });
+  resetStore([parent, instance(2), instance(3), instance(4), done, deleted, detached]);
+  const byId = (id: string) => useTaskStore.getState().tasks.find(t => t.id === id)!;
+  const { updateFutureInstances, generateRecurringInstances } = useTaskStore.getState();
+  const end = { on: '2026-04-03' };
+  updateFutureInstances('2', '2026-04-02', { recurrence: { ...recurrence, end } });
+  generateRecurringInstances(parent.date, '2026-04-09');
+  expect(byId('parent').recurrence?.end).toEqual(end);
+  expect(byId('3').archivedAt).toBeUndefined();
+  expect(byId('4').archiveReason).toBe('deleted');
+  expect(useTaskStore.getState().tasks).toHaveLength(7);
+  updateFutureInstances('2', '2026-04-02', { recurrence });
+  generateRecurringInstances(parent.date, '2026-04-09');
+  expect(byId('4').archivedAt).toBeUndefined();
+  expect(byId('5')).toEqual(done);
+  expect(byId('6')).toEqual(deleted);
+  expect(byId('7')).toEqual(detached);
+  expect(useTaskStore.getState().tasks).toHaveLength(9);
+});

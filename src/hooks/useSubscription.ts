@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useCallback, useEffect, useRef, useState } from 'react';
 import { subscriptionHasAccess } from '@/lib/subscriptionAccess';
 import { isIOSNative } from '@/utils/nativePlatform';
 import { supabase } from '@/integrations/supabase/client';
@@ -28,104 +28,113 @@ export interface Subscription {
 }
 
 export function useSubscription(userId?: string | null, authReady = true) {
-  const [subscription, setSubscription] = useState<Subscription | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [result, setResult] = useState<{
+    owner: string | null;
+    subscription: Subscription | null;
+    admin: boolean;
+    unavailable: boolean;
+  } | null>(null);
   const [now, setNow] = useState(Date.now());
+  const reload = useRef<() => Promise<void>>(async () => {});
+  const refresh = useCallback(() => reload.current(), []);
 
   useEffect(() => {
     let cancelled = false;
+    let revision = 0;
+    let retry: number | undefined;
+    let target: string | null = null;
+    let stopLookup: (() => void) | undefined;
+    setResult(null);
+    if (!authReady) return;
 
-    async function load(targetUserId: string) {
-      if (cancelled) return;
-      setLoading(true);
-
-      const [{ data: sub, error: subError }, { data: roles, error: rolesError }] = await Promise.all([
-        supabase
-          .from('subscriptions')
-          .select('*')
-          .eq('user_id', targetUserId)
-          .maybeSingle(),
-        supabase
-          .from('user_roles')
-          .select('role')
-          .eq('user_id', targetUserId),
-      ]);
-
-      if (!cancelled) {
-        if (subError) {
-          console.error('[SUBSCRIPTION] failed to load subscription', subError.message);
-        }
-        if (rolesError) {
-          console.error('[SUBSCRIPTION] failed to load roles', rolesError.message);
-        }
-        setSubscription(sub as Subscription | null);
-        setIsAdmin(roles?.some((r) => r.role === 'admin') ?? false);
-        setLoading(false);
+    async function load(id: string) {
+      const request = ++revision;
+      target = id;
+      stopLookup?.();
+      let timer: number;
+      const timeout = new Promise<never>((_, reject) => {
+        stopLookup = () => reject(new Error('Subscription check interrupted'));
+        timer = window.setTimeout(stopLookup, 12000);
+      });
+      try {
+        const [sub, roles] = await Promise.race([timeout, Promise.all([
+          supabase.from('subscriptions').select('*').eq('user_id', id).maybeSingle(),
+          supabase.from('user_roles').select('role').eq('user_id', id),
+        ])]);
+        if (cancelled || revision !== request) return;
+        const row = sub.error ? null : (sub.data as Subscription | null);
+        const admin = !roles.error && !!roles.data?.some(r => r.role === 'admin');
+        // A missing row can mean provisioning hasn't finished. A failed read
+        // can never prove that an account's trial has ended.
+        setResult(previous => ({
+          owner: id, admin,
+          subscription: row ?? (sub.error && previous?.owner === id ? previous.subscription : null),
+          unavailable: !!roles.error || !row?.status ||
+            (row.status === 'trialing' && !Number.isFinite(Date.parse(row.trial_end))) ||
+            (['active', 'cancelling'].includes(row.status) &&
+              !Number.isFinite(Date.parse(row.current_period_end ?? '')) &&
+              !Number.isFinite(Date.parse(row.grace_period_end ?? ''))),
+        }));
+      } catch {
+        if (cancelled || revision !== request) return;
+        setResult(previous => ({ owner: id, admin: false, unavailable: true,
+          subscription: previous?.owner === id ? previous.subscription : null }));
+      } finally {
+        window.clearTimeout(timer);
+        if (request === revision) stopLookup = undefined;
       }
+      setNow(Date.now());
     }
 
-    function resetSignedOutState() {
-      if (cancelled) return;
-      setSubscription(null);
-      setIsAdmin(false);
-      setLoading(false);
+    function changeUser(id: string | null) {
+      ++revision;
+      window.clearTimeout(retry);
+      if (id !== target) setResult(null);
+      target = id;
+      if (id) void load(id);
+      else setResult({ owner: null, subscription: null, admin: false, unavailable: false });
     }
 
-    async function resolveSessionWithRetry(attempt = 0) {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (cancelled) return;
-
-      if (session?.user?.id) {
-        await load(session.user.id);
-        return;
-      }
-
-      if (attempt < 4) {
-        window.setTimeout(() => {
-          void resolveSessionWithRetry(attempt + 1);
-        }, 250 * (attempt + 1));
-        return;
-      }
-
-      resetSignedOutState();
+    async function resolveSession(attempt = 0) {
+      const request = ++revision;
+      const session = await supabase.auth.getSession().then(({ data }) => data.session).catch(() => null);
+      if (cancelled || request !== revision) return;
+      if (!session && attempt < 4) {
+        retry = window.setTimeout(() => void resolveSession(attempt + 1), 250 * (attempt + 1));
+      } else changeUser(session?.user.id ?? null);
     }
 
-    if (!authReady) {
-      setLoading(true);
-      return () => {
-        cancelled = true;
-      };
-    }
+    if (userId === undefined) void resolveSession();
+    else changeUser(userId);
+    const authSub = userId === undefined ? supabase.auth.onAuthStateChange((event, session) => {
+      if (!cancelled && (session || event === 'SIGNED_OUT')) changeUser(session?.user.id ?? null);
+    }).data.subscription : null;
 
-    if (userId !== undefined) {
-      if (userId) {
-        void load(userId);
-      } else {
-        resetSignedOutState();
-      }
-
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    void resolveSessionWithRetry();
-
-    const { data: { subscription: authSub } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (cancelled) return;
-      if (session?.user) {
-        void load(session.user.id);
-      } else {
-        void resolveSessionWithRetry();
-      }
-    });
-
+    reload.current = async () => {
+      if (target) await load(target);
+    };
+    const reconcile = () => { if (!document.hidden) void refresh(); };
+    const interval = window.setInterval(reconcile, 60000);
+    window.addEventListener('focus', reconcile);
+    window.addEventListener('online', reconcile);
+    document.addEventListener('visibilitychange', reconcile);
     return () => {
       cancelled = true;
-      authSub.unsubscribe();
+      stopLookup?.();
+      window.clearTimeout(retry);
+      window.clearInterval(interval);
+      window.removeEventListener('focus', reconcile);
+      window.removeEventListener('online', reconcile);
+      document.removeEventListener('visibilitychange', reconcile);
+      authSub?.unsubscribe();
+      reload.current = async () => {};
     };
-  }, [userId, authReady]);
+  }, [userId, authReady, refresh]);
+
+  const current = authReady && (userId === undefined || userId === result?.owner) ? result : null;
+  const subscription = current?.subscription ?? null;
+  const isAdmin = current?.admin ?? false;
+  const loading = !current;
 
   // Re-evaluate at the entitlement boundary even if no webhook arrives while
   // this screen is open. Refresh the row on focus and once a minute for renewals.
@@ -155,45 +164,15 @@ export function useSubscription(userId?: string | null, authReady = true) {
     return Math.max(0, Math.ceil((end.getTime() - current.getTime()) / (1000 * 60 * 60 * 24)));
   })();
 
-  const refresh = async () => {
-    const resolvedUserId = userId ?? (await supabase.auth.getUser()).data.user?.id ?? null;
-    if (!resolvedUserId) {
-      setSubscription(null);
-      setIsAdmin(false);
-      return;
-    }
+  return { subscription, loading, hasAccess, trialDaysLeft, cancellingDaysLeft, isAdmin, refresh,
+    accessUnavailable: !!current?.unavailable && !hasAccess };
+}
 
-    const [{ data: sub }, { data: roles }] = await Promise.all([
-      supabase
-        .from('subscriptions')
-        .select('*')
-        .eq('user_id', resolvedUserId)
-        .maybeSingle(),
-      supabase
-        .from('user_roles')
-        .select('role')
-        .eq('user_id', resolvedUserId),
-    ]);
-
-    setSubscription(sub as Subscription | null);
-    setIsAdmin(roles?.some((r) => r.role === 'admin') ?? false);
+// One account lookup and one refresh timer serve the whole authenticated UI.
+// A sample or standalone view has no live billing actions.
+export const SubscriptionContext = createContext<ReturnType<typeof useSubscription> | null>(null);
+export function useCurrentSubscription() {
+  return useContext(SubscriptionContext) ?? {
+    subscription: null, isAdmin: false, trialDaysLeft: 0, refresh: async () => {},
   };
-
-  useEffect(() => {
-    if (!authReady) return;
-    let cancelled = false;
-    const reconcile = async () => {
-      const target = userId ?? (await supabase.auth.getUser()).data.user?.id;
-      if (!target) return;
-      const { data, error } = await supabase.from('subscriptions').select('*').eq('user_id', target).maybeSingle();
-      if (!cancelled && !error) setSubscription(data as Subscription | null);
-      if (!cancelled) setNow(Date.now());
-    };
-    const interval = window.setInterval(() => void reconcile(), 60000);
-    window.addEventListener('focus', reconcile);
-    document.addEventListener('visibilitychange', reconcile);
-    return () => { cancelled = true; window.clearInterval(interval); window.removeEventListener('focus', reconcile); document.removeEventListener('visibilitychange', reconcile); };
-  }, [userId, authReady]);
-
-  return { subscription, loading, hasAccess, trialDaysLeft, cancellingDaysLeft, isAdmin, refresh };
 }

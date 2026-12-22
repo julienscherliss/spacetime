@@ -1,35 +1,32 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { FeatureCarousel } from '@/components/FeatureCarousel';
-import { ArrowRight } from 'lucide-react';
-import { GravityCanvas } from '@/components/GravityCanvas';
-import { LandingFeatureGrid } from '@/components/landing/LandingFeatureGrid';
-import { MockupShowcase } from '@/components/landing/MockupShowcase';
-import { isNativePlatform, isIOSNative } from '@/utils/nativePlatform';
-import { useIsMobile } from '@/hooks/use-mobile';
-import { toast } from 'sonner';
+import { useState, type ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowUpRight, Download, Smartphone } from 'lucide-react';
 import { SpacetimeMark } from '@/components/SpacetimeMark';
+import { PhonePreview } from '@/components/landing/PhonePreview';
+import { ReportPreview } from '@/components/landing/ImagePreview';
+import { SchedulePreview } from '@/components/landing/SchedulePreview';
+import { Passage } from '@/components/landing/Passage';
+import { TaskWalkthrough } from '@/components/landing/TaskWalkthrough';
+import { isNativePlatform } from '@/utils/nativePlatform';
+import { toast } from 'sonner';
+import './landing.css';
 
 // Resolved at click-time from the latest GitHub Release of this repo.
 const GITHUB_RELEASES_API = "https://api.github.com/repos/julienscherliss/spacetime/releases/latest";
-const IOS_TESTFLIGHT_URL = "https://testflight.apple.com/join/XMMVkKVW";
 
-const fadeUp = {
-  hidden: { opacity: 0, y: 24 },
-  visible: (i: number) => ({
-    opacity: 1,
-    y: 0,
-    transition: { delay: 0.12 * i, duration: 0.5, ease: [0.22, 1, 0.36, 1] as const },
-  }),
-};
+type Hero = 'passage' | 'wave' | 'lines' | 'field' | 'schedule' | 'focus';
 
-export default function Landing() {
+function Brand() {
+  return <a href="#top" className="lp-brand"><SpacetimeMark size={40} />Spacetime</a>;
+}
+
+export default function Landing({ hero = 'passage', illustration }: { hero?: Hero; illustration?: ReactNode }) {
   const navigate = useNavigate();
-  const isMobile = useIsMobile();
-
-  const [selectedPlan, setSelectedPlan] = useState<'monthly' | 'yearly'>('yearly');
-  const [activeFeature, setActiveFeature] = useState<number>(0);
+  const native = isNativePlatform();
+  // Set only after an external build and its public invitation are both available.
+  const inviteCode = import.meta.env.VITE_IOS_TESTFLIGHT_CODE?.trim();
+  const acceptingTesters = !!inviteCode && /^[A-Za-z0-9]+$/.test(inviteCode);
+  const signUp = () => navigate('/auth', { state: { signup: true } });
   const [downloading, setDownloading] = useState(false);
 
   const triggerDownload = (url: string, filename: string) => {
@@ -71,312 +68,101 @@ export default function Landing() {
     }
   };
 
+  const mac = (
+    <a href="https://github.com/julienscherliss/spacetime/releases/latest"
+      onClick={import.meta.env.MODE === 'sample' ? undefined : handleDesktopDownload}
+      className="lp-link lp-mac" aria-busy={downloading}>
+      <Download size={17} />{downloading ? 'Preparing download…' : 'Download for Mac'}
+    </a>
+  );
+  const iphone = acceptingTesters && (
+    <a href={`https://testflight.apple.com/join/${inviteCode}`} className="lp-link lp-ios">
+      <Smartphone size={17} />iPhone beta
+    </a>
+  );
+
   return (
-    <div className="brand-blue min-h-screen bg-background text-foreground selection:bg-primary/20">
-      {/* Nav — hidden in native mobile app */}
-      {!isNativePlatform() && (
-        <nav className="fixed top-0 inset-x-0 z-50 bg-background/80 backdrop-blur-md border-b border-border/40">
-          <div className="max-w-5xl mx-auto flex items-center justify-between px-6 py-4">
-            <div className="flex items-center gap-2">
-              <SpacetimeMark size={16} className="text-foreground" />
-              <span className="font-display text-sm font-bold tracking-tight">spacetime</span>
-            </div>
-            <button
-              onClick={() => navigate('/auth')}
-              className="text-[10px] font-mono tracking-widest text-muted-foreground hover:text-foreground transition-colors"
-            >
-              SIGN IN
-            </button>
-          </div>
+    <div className="landing" id="top">
+      <header className="lp-wrap lp-header">
+        <Brand />
+        <nav aria-label="Main">
+          <a href="#how">How it works</a>
+          <a href="#pricing">Pricing</a>
+          <Link to="/auth">Sign in</Link>
+          <button className="lp-button" onClick={signUp}>Get started <ArrowUpRight /></button>
         </nav>
-      )}
+      </header>
 
-      {/* Hero with gravity animation */}
-      <section className="relative min-h-screen flex items-center justify-center px-6 overflow-hidden">
-        <div className="absolute inset-0 bg-background">
-          <GravityCanvas />
-        </div>
-        {/* Gradient overlay so text is readable */}
-        <div className="absolute inset-0 bg-gradient-to-b from-background/30 via-transparent to-background pointer-events-none" />
-
-        <div className="relative z-10 max-w-3xl mx-auto text-center">
-          <motion.div
-            initial="hidden"
-            animate="visible"
-            custom={0}
-            variants={fadeUp}
-            className="mb-8"
-          >
-            <div className="inline-block px-3 py-1 border border-border/60 rounded-full bg-background/40 backdrop-blur-sm shadow-[0_8px_30px_-4px_rgba(0,0,0,0.12),0_2px_8px_-2px_rgba(0,0,0,0.06)]">
-              <span className="text-[9px] font-mono text-muted-foreground/60 tracking-[0.2em]">
-                TIME MANAGEMENT · REIMAGINED
-              </span>
+      <main className="lp-wrap">
+        <section className={`lp-hero lp-hero-${hero}`}>
+          <div className="lp-intro">
+            <h1>Make space for<br /> what matters.</h1>
+            <p>Drag tasks onto your calendar to plan your day. Focus on one thing at a time.</p>
+            <div className="lp-actions">
+              <button className="lp-button" onClick={signUp}>Try Spacetime <ArrowUpRight /></button>
+              {!native && <>{mac}{iphone}</>}
             </div>
-          </motion.div>
-
-          <motion.h1
-            initial="hidden"
-            animate="visible"
-            custom={1}
-            variants={fadeUp}
-            className="font-display text-4xl sm:text-5xl md:text-6xl font-bold tracking-tight leading-[1.1] mb-8"
-          >
-            <span className="block text-primary">rediscover</span>
-            your time
-          </motion.h1>
-
-          <motion.p
-            initial="hidden"
-            animate="visible"
-            custom={2}
-            variants={fadeUp}
-            className="text-sm font-mono max-w-lg mx-auto leading-relaxed mb-10 sm:text-[sidebar-accent-foreground] text-popover-foreground opacity-85"
-          >
-            A system for testing, refining, and reshaping how you spend your time. Watch priorities escalate. Build routines that stick. Clear space for what matters.
-          </motion.p>
-
-          <motion.div
-            initial="hidden"
-            animate="visible"
-            custom={3}
-            variants={fadeUp}
-            className="flex flex-col items-center justify-center gap-3"
-          >
-            {isIOSNative() ? (
-              <button
-                onClick={() => navigate('/auth', { state: { plan: 'yearly' } })}
-                className="group flex items-center gap-2 px-6 py-3 bg-foreground text-background text-[11px] font-mono tracking-widest rounded-sm hover:bg-foreground/90 transition-colors"
-              >
-                GET STARTED
-                <ArrowRight size={14} className="group-hover:translate-x-0.5 transition-transform" />
-              </button>
-            ) : isNativePlatform() ? (
-              <div className="flex items-center justify-center gap-2">
-                <button
-                  onClick={() => navigate('/auth')}
-                  className="px-5 py-3 bg-card text-foreground border border-border text-[11px] font-mono tracking-widest rounded-sm hover:bg-card/80 transition-colors"
-                >
-                  SIGN IN
-                </button>
-                <button
-                  onClick={() => navigate('/auth', { state: { plan: 'yearly' } })}
-                  className="group flex items-center gap-2 px-6 py-3 bg-foreground text-background text-[11px] font-mono tracking-widest rounded-sm hover:bg-foreground/90 transition-colors"
-                >
-                  START FREE TRIAL
-                  <ArrowRight size={14} className="group-hover:translate-x-0.5 transition-transform" />
-                </button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-xl mx-auto">
-                {isMobile ? (
-                  <>
-                    <button
-                      onClick={() => navigate('/auth', { state: { plan: 'yearly' } })}
-                      className="group flex items-center justify-between gap-3 border border-border/60 bg-background/40 backdrop-blur-sm rounded-md px-5 py-4 shadow-[0_8px_30px_-4px_rgba(0,0,0,0.12),0_2px_8px_-2px_rgba(0,0,0,0.06)] hover:border-foreground/40 transition-colors text-left"
-                    >
-                      <span className="text-[11px] font-mono tracking-widest text-foreground">GET STARTED</span>
-                      <ArrowRight size={14} className="group-hover:translate-x-0.5 transition-transform" />
-                    </button>
-                    <a
-                      href={IOS_TESTFLIGHT_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="group flex items-center justify-between gap-3 border border-border/60 bg-background/40 backdrop-blur-sm rounded-md px-5 py-4 shadow-[0_8px_30px_-4px_rgba(0,0,0,0.12),0_2px_8px_-2px_rgba(0,0,0,0.06)] hover:border-foreground/40 transition-colors"
-                    >
-                      <span className="text-[11px] font-mono tracking-widest text-foreground">JOIN iOS BETA</span>
-                      <ArrowRight size={14} className="group-hover:translate-x-0.5 transition-transform" />
-                    </a>
-                  </>
-                ) : (
-                  <>
-                    <a
-                      href={IOS_TESTFLIGHT_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="group flex items-center justify-between gap-3 border border-border/60 bg-background/40 backdrop-blur-sm rounded-md px-5 py-4 shadow-[0_8px_30px_-4px_rgba(0,0,0,0.12),0_2px_8px_-2px_rgba(0,0,0,0.06)] hover:border-foreground/40 transition-colors"
-                    >
-                      <span className="text-[11px] font-mono tracking-widest text-foreground">JOIN iOS BETA</span>
-                      <ArrowRight size={14} className="group-hover:translate-x-0.5 transition-transform" />
-                    </a>
-                    <a
-                      href="#"
-                      onClick={handleDesktopDownload}
-                      className="group flex items-center justify-between gap-3 border border-border/60 bg-background/40 backdrop-blur-sm rounded-md px-5 py-4 shadow-[0_8px_30px_-4px_rgba(0,0,0,0.12),0_2px_8px_-2px_rgba(0,0,0,0.06)] hover:border-foreground/40 transition-colors"
-                    >
-                      <span className="text-[11px] font-mono tracking-widest text-foreground">
-                        {downloading ? 'PREPARING…' : 'DOWNLOAD FOR MAC'}
-                      </span>
-                      <ArrowRight size={14} className="group-hover:translate-x-0.5 transition-transform" />
-                    </a>
-                  </>
-                )}
-              </div>
-            )}
-          </motion.div>
-        </div>
-      </section>
-
-      {/* Product mockup showcase */}
-      <MockupShowcase />
-
-      {/* Features */}
-      <section className="py-20 px-6">
-        <div className="max-w-5xl mx-auto">
-          <motion.div
-            initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true, margin: '-80px' }}
-            custom={0}
-            variants={fadeUp}
-            className="text-center mb-14"
-          >
-            <span className="text-[9px] font-mono text-muted-foreground/40 tracking-[0.25em]">
-              BUILT FOR PEOPLE WHO THINK IN SYSTEMS
-            </span>
-          </motion.div>
-
-          <div className="mb-10">
-            <FeatureCarousel activeIndex={activeFeature} onSlideChange={setActiveFeature} />
           </div>
+          {hero === 'passage' && (illustration ?? <Passage />)}
+          {(hero === 'wave' || hero === 'lines') && (
+            <img className="lp-wave" src={`/landing/${hero}.svg`} width="780" height="460" alt="" />
+          )}
+          {hero === 'field' && <img className="lp-field" src="/landing/field.png" width="2340" height="1380" alt="" />}
+          {hero === 'focus' && <PhonePreview src="/landing/onfocus.webp" alt="Focus on iPhone with 40 minutes left for “Cut surf documentary”" />}
+        </section>
 
-          <LandingFeatureGrid activeIndex={activeFeature} onSelect={setActiveFeature} />
-        </div>
-      </section>
+        <SchedulePreview />
+        <TaskWalkthrough />
 
-      {/* Philosophy */}
-      <div className="max-w-5xl mx-auto px-6">
-        <div className="h-px bg-border/40" />
-      </div>
-
-      <section className="py-20 px-6">
-        <div className="max-w-2xl mx-auto text-center">
-          <motion.div
-            initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true }}
-            custom={0}
-            variants={fadeUp}
-          >
-            <span className="text-[9px] font-mono text-muted-foreground/40 tracking-[0.25em] block mb-6">
-              PHILOSOPHY
-            </span>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight mb-6">
-              Less interface.
-              <br />
-              More intention.
-            </h2>
-            <p className="text-[12px] font-mono text-muted-foreground/60 leading-relaxed max-w-md mx-auto">
-              Most task apps bury you in features. Spacetime strips everything back to the physics 
-              of your day: blocks of time, levels of commitment, and the momentum of completing what matters.
-            </p>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* Pricing */}
-      <div className="max-w-5xl mx-auto px-6">
-        <div className="h-px bg-border/40" />
-      </div>
-
-      <section className="py-20 px-6">
-        <div className="max-w-md mx-auto text-center">
-          <motion.div
-            initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true }}
-            custom={0}
-            variants={fadeUp}
-          >
-            <span className="text-[9px] font-mono text-muted-foreground/40 tracking-[0.25em] block mb-6">
-              PRICING
-            </span>
-            <h2 className="font-display text-2xl font-bold tracking-tight mb-2">
-              Fully featured. 30 days free.
-            </h2>
-             <p className="text-[12px] font-mono text-muted-foreground/50 mb-8">
-               No credit card required
-             </p>
-          </motion.div>
-
-          <motion.div
-            initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true }}
-            custom={1}
-            variants={fadeUp}
-            className="grid grid-cols-2 gap-3 mb-8"
-          >
-            <button
-              onClick={() => setSelectedPlan('monthly')}
-              className={`border rounded-md p-5 text-left shadow-[0_8px_30px_-4px_rgba(0,0,0,0.12),0_2px_8px_-2px_rgba(0,0,0,0.06)] transition-all ${
-                selectedPlan === 'monthly'
-                  ? 'border-foreground/40 bg-muted/20'
-                  : 'border-border/50 hover:border-foreground/20'
-              }`}
-            >
-              <div className="text-[9px] font-mono text-muted-foreground/50 tracking-widest mb-2">MONTHLY</div>
-              <div className="text-2xl font-display font-bold">$3</div>
-              <div className="text-[10px] font-mono text-muted-foreground/50">/ month</div>
-            </button>
-            <button
-              onClick={() => setSelectedPlan('yearly')}
-              className={`border rounded-md p-5 relative text-left shadow-[0_8px_30px_-4px_rgba(0,0,0,0.12),0_2px_8px_-2px_rgba(0,0,0,0.06)] transition-all ${
-                selectedPlan === 'yearly'
-                  ? 'border-primary/50 bg-primary/5'
-                  : 'border-primary/20 hover:border-primary/40'
-              }`}
-            >
-              <div className="absolute -top-2 right-3 px-2 py-0.5 bg-primary text-primary-foreground text-[8px] font-mono tracking-wider rounded-full">
-                SAVE 33%
-              </div>
-              <div className="text-[9px] font-mono text-muted-foreground/50 tracking-widest mb-2">YEARLY</div>
-              <div className="text-2xl font-display font-bold">$2</div>
-              <div className="text-[10px] font-mono text-muted-foreground/50">/ mo · $24/yr</div>
-            </button>
-          </motion.div>
-
-          <motion.div
-            initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true }}
-            custom={2}
-            variants={fadeUp}
-          >
-             <button
-               onClick={() => navigate('/auth', { state: { plan: selectedPlan } })}
-               className="group flex items-center gap-2 mx-auto px-6 py-3 bg-foreground text-background text-[11px] font-mono tracking-widest rounded-sm hover:bg-foreground/90 transition-colors"
-             >
-               GET STARTED&nbsp;
-               <ArrowRight size={14} className="group-hover:translate-x-0.5 transition-transform" />
-             </button>
-             <p className="text-[9px] font-mono text-muted-foreground/40 mt-3">
-               {"\n"}
-             </p>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* Footer */}
-      <footer className="border-t border-border/40 py-8 px-6">
-        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <SpacetimeMark size={12} className="text-muted-foreground/40" />
-            <span className="text-[10px] font-mono text-muted-foreground/40 tracking-wider">
-              SPACETIME © {new Date().getFullYear()}
-            </span>
+        <section className="lp-section lp-report">
+          <div>
+            <h2>Where did the time go?</h2>
+            <p>Compare the hours you planned with the hours you worked. See how much of your week went to each project.</p>
+            <ReportPreview name="Insights" alt="Insights comparing scheduled and completed time by tag and day" />
           </div>
-          <div className="flex items-center gap-4">
-            <a href="/privacy" className="text-[9px] font-mono text-muted-foreground/30 tracking-wider hover:text-foreground transition-colors">
-              PRIVACY
-            </a>
-            <a href="/terms" className="text-[9px] font-mono text-muted-foreground/30 tracking-wider hover:text-foreground transition-colors">
-              TERMS
-            </a>
-            <span className="text-[9px] font-mono text-muted-foreground/30 tracking-wider">
-              BUILT WITH INTENTION
-            </span>
+          <div>
+            <h2>From hours to invoices.</h2>
+            <p>Tag client work as you plan it. When it’s time to bill, review your hours, create an invoice, and track what’s still owed.</p>
+            <ReportPreview name="Billing" alt="Billing showing unbilled work and outstanding invoices by client" />
           </div>
-        </div>
+        </section>
+
+        {!native && <section className="lp-section lp-devices" id="devices">
+          <div className="lp-device-shots">
+            <img loading="lazy" src="/landing/day.webp" width="1320" height="804" alt="Wednesday’s schedule on Mac" />
+            <PhonePreview src="/landing/phone.webp" alt="The same tasks on iPhone" />
+          </div>
+          <div>
+            <h2>One schedule,<br />wherever you are.</h2>
+            <p>Plan your day on the web or Mac. {acceptingTesters
+              ? 'Pick up on your iPhone when you head out.'
+              : 'The iPhone beta is closed to new testers for now.'}</p>
+            <div className="lp-actions">{mac}{iphone}</div>
+          </div>
+        </section>}
+
+        <section className="lp-section lp-pricing" id="pricing">
+          <div>
+            <h2>Try it free for 30 days.</h2>
+            <p>Everything included. No credit card required. Choose a plan when your trial ends.</p>
+          </div>
+          <div>
+            <div className="lp-plans" role="group" aria-label="Pricing after the trial">
+              <div>Monthly <span>$3 / month</span></div>
+              <div>Yearly <span>$24 / year</span></div>
+            </div>
+            <button className="lp-button" onClick={signUp}>Start free trial <ArrowUpRight /></button>
+          </div>
+        </section>
+      </main>
+      <footer className="lp-wrap lp-footer">
+        <Brand />
+        <nav aria-label="Footer">
+          <a href="mailto:support@launchspacetime.com">Support</a>
+          <Link to="/privacy">Privacy</Link>
+          <Link to="/terms">Terms</Link>
+          <span>© {new Date().getFullYear()} Spacetime</span>
+        </nav>
       </footer>
     </div>
   );

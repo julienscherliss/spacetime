@@ -1,3 +1,6 @@
+import { startContinuity } from '@/lib/continuityRemote';
+import { readDayWindowPreference } from '@/lib/dayWindowPreference';
+import { normalizeReminderOffsets } from "../../shared/taskReminderPlan";
 import { rowToTask } from '@/lib/taskRow';
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
@@ -6,12 +9,14 @@ import { withoutHistory, clearHistory } from '@/lib/undoHistory';
 import { useLibraryStore, normalizeLibraryDueHorizon, LibraryTask, CategoryDef } from '@/store/libraryStore';
 import { useGoalsStore } from '@/store/goalsStore';
 import { useReflectionStore } from '@/store/reflectionStore';
+import { useCarryStore } from '@/store/carryStore';
 import { useCalendarStore } from '@/store/calendarStore';
 import { isNativePlatform } from '@/utils/nativePlatform';
 import { toast } from 'sonner';
 import { subscribeAppActivity, emitEntryRefresh } from '@/lib/appActivity';
 import { createForegroundRefresh } from '@/lib/foregroundRefresh';
 import { registerDesktopRestartPreparation } from '@/lib/desktopUpdates';
+import type { Database } from '@/integrations/supabase/types';
 import type { User } from '@supabase/supabase-js';
 import { preserveDeviceCache, blockRecovery } from '@/lib/migrationRecovery';
 import { ownedCacheEnabled, closeOwnedCache, openVerifiedOwnedCache, currentOwnedCacheOwner,
@@ -57,6 +62,8 @@ export function taskToRow(task: Task, userId: string) {
     move_count: task.moveCount,
     original_date: task.originalDate ?? null,
     recurrence_exceptions: task.recurrenceExceptions ?? [],
+    reminder_offsets: task.remindersMuted ? [] : normalizeReminderOffsets(task.reminders),
+    reminders_muted: task.remindersMuted ?? false,
     recurrence: task.recurrence ?? null,
     recurrence_parent_id: task.recurrenceParentId ?? null,
     is_recurrence_instance: task.isRecurrenceInstance ?? false,
@@ -107,10 +114,6 @@ function rowToLibraryItem(row: any): LibraryTask {
  * as before and the Library doesn't offer Hide until.
  */
 let libraryHideColumn = false;
-function setLibraryHideColumn(available: boolean) {
-  libraryHideColumn = available;
-  if (useLibraryStore.getState().hideAvailable !== available) useLibraryStore.setState({ hideAvailable: available });
-}
 async function detectLibraryHideColumn(rows: Array<Record<string, unknown>> | null, userId: string): Promise<boolean> {
   if (rows && rows.length > 0) return 'hidden_until' in rows[0];
   // An empty library still needs a capability check. It is optional: failure
@@ -144,12 +147,21 @@ function libraryItemToRow(item: LibraryTask, userId: string) {
   };
 }
 
+async function detectTagParents(rows: Record<string, unknown>[], userId: string) {
+  if (rows?.length) return 'parent_value' in rows[0];
+  try {
+    const { error } = await supabase.from('library_categories').select('parent_value').eq('user_id', userId).limit(1);
+    return !error;
+  } catch { return false; }
+}
+
 function rowToCategory(row: any): CategoryDef {
-  return { value: row.value, label: row.label, archived: row.archived ?? false, icon: row.icon ?? undefined };
+  return { value: row.value, label: row.label, archived: row.archived ?? false, icon: row.icon ?? undefined, parentValue: row.parent_value ?? undefined };
 }
 
 function categoryToRow(cat: CategoryDef, userId: string) {
-  return { user_id: userId, value: cat.value, label: cat.label, archived: cat.archived ?? false, icon: cat.icon ?? null };
+  return { user_id: userId, value: cat.value, label: cat.label, archived: cat.archived ?? false, icon: cat.icon ?? null,
+    ...(useLibraryStore.getState().nestingAvailable ? { parent_value: cat.parentValue ?? null } : {}) };
 }
 
 // ─── Validation ────────────────────────────────────────
@@ -188,6 +200,9 @@ let lastSyncedCatSnapshot: string = '';
 type SyncStatus = 'idle' | 'loaded' | 'signing_out';
 let syncStatus: SyncStatus = 'idle';
 let syncEpoch = 0;
+// A local save may begin AND finish while a read is in flight. Dirty-state
+// checks alone cannot distinguish its old response from a fresh snapshot.
+let dataRevision = 0;
 function sessionIsSigningOut() { return syncStatus === 'signing_out'; }
 
 export function markSigningOut() {
@@ -232,6 +247,8 @@ export function taskSnapshotFields(t: Task) {
     moveCount: t.moveCount,
     originalDate: t.originalDate ?? null,
     recurrenceExceptions: t.recurrenceExceptions ?? [],
+    reminders: t.remindersMuted ? [] : normalizeReminderOffsets(t.reminders),
+    remindersMuted: t.remindersMuted ?? false,
     recurrence: t.recurrence ?? null,
     recurrenceParentId: t.recurrenceParentId ?? null,
     isRecurrenceInstance: t.isRecurrenceInstance ?? false,
@@ -318,6 +335,8 @@ export const TASK_KEY_TO_COLUMN: Record<string, string> = {
   moveCount: 'move_count',
   originalDate: 'original_date',
   recurrenceExceptions: 'recurrence_exceptions',
+  reminders: 'reminder_offsets',
+  remindersMuted: 'reminders_muted',
   recurrence: 'recurrence',
   recurrenceParentId: 'recurrence_parent_id',
   isRecurrenceInstance: 'is_recurrence_instance',
@@ -360,7 +379,7 @@ type TaskWrite =
 //    (not upsert) means PostgREST never attempts an insert, so omitting
 //    NOT NULL columns is safe and unrelated/protective fields are preserved.
 // Returns null if an existing task is unchanged (caller skips it).
-function buildTaskWrite(
+export function buildTaskWrite(
   task: Task,
   userId: string,
   previous: Record<string, any> | undefined,
@@ -375,6 +394,9 @@ function buildTaskWrite(
   const fullRow = taskToRow(task, userId) as Record<string, any>;
   for (const key of Object.keys(TASK_KEY_TO_COLUMN)) {
     const a = current[key];
+    // Older owned-cache snapshots had no reminder fields. Missing values
+    // must not become an explicit clear on a subsequent title-only edit.
+    if (!(key in previous) && (key === 'reminders' || key === 'remindersMuted')) continue;
     const b = previous[key];
     // Deep-equal via JSON for the few object/array fields (subtasks,
     // recurrence, attachments). Cheap and matches how the snapshot is built.
@@ -389,7 +411,25 @@ function buildTaskWrite(
       changed = true;
     }
   }
+  // The two values are one user choice. Write both when either changes.
+  if ('reminder_offsets' in patch || 'reminders_muted' in patch) {
+    patch.reminder_offsets = fullRow.reminder_offsets;
+    patch.reminders_muted = fullRow.reminders_muted;
+  }
   return changed ? { kind: 'update', row: patch } : null;
+}
+
+// Separate schema rollout from the native diagnostics build. Until the
+// migration is verified, keep both save paths compatible with the old API.
+export function buildCompatibleTaskWrite(
+  task: Task, userId: string, previous: Record<string, any> | undefined,
+  schemaEnabled = import.meta.env.VITE_TASK_REMINDER_SCHEMA === '1',
+): TaskWrite | null {
+  const write = buildTaskWrite(task, userId, previous);
+  if (!write || schemaEnabled) return write;
+  delete write.row.reminder_offsets;
+  delete write.row.reminders_muted;
+  return Object.keys(write.row).length ? write : null;
 }
 
 function snapshotLib(items: LibraryTask[]): string {
@@ -402,6 +442,33 @@ function snapshotLib(items: LibraryTask[]): string {
 
 function snapshotCats(cats: CategoryDef[]): string {
   return JSON.stringify(cats);
+}
+
+// Rebase a verified device copy by row, never by picking a whole collection.
+// Read the saved baseline using the same projection as both devices so
+// server defaults and generated timestamps don't look like competing edits.
+function restorePendingRows<T extends { id: string }>(
+  baseline: string, local: T[], remote: T[], project: (row: T) => unknown,
+): T[] | null {
+  const before = JSON.parse(baseline) as T[];
+  const signature = (row: T) => JSON.stringify(project(row));
+  const previous = new Map(before.map(row => [row.id, signature(row)]));
+  const result = new Map(remote.map(row => [row.id, row]));
+  const localIds = new Set(local.map(row => row.id));
+  if (previous.size !== before.length || localIds.size !== local.length || result.size !== remote.length ||
+      before.some(row => !localIds.has(row.id))) return null;
+  for (const row of local) {
+    if (!isValidUUID(row.id)) return null;
+    const base = previous.get(row.id);
+    const mine = signature(row);
+    if (mine === base) continue;
+    const server = result.get(row.id);
+    const theirs = server && signature(server);
+    if (mine === theirs) continue; // Already acknowledged, e.g. lost response.
+    if (theirs !== base) return null; // Includes a remotely deleted row.
+    result.set(row.id, row);
+  }
+  return Array.from(result.values());
 }
 
 async function fetchAllRows(table: 'tasks' | 'library_items' | 'library_categories', userId: string) {
@@ -435,7 +502,7 @@ let hadActiveSyncUser = false;
 function clearAllUserState(resetPreferences = true): boolean {
   syncStatus = 'idle';
   syncEpoch += 1;
-  setLibraryHideColumn(false);
+  libraryHideColumn = false;
   if (taskSaveTimeout) { clearTimeout(taskSaveTimeout); taskSaveTimeout = null; }
   if (libSaveTimeout) { clearTimeout(libSaveTimeout); libSaveTimeout = null; }
   if (catSaveTimeout) { clearTimeout(catSaveTimeout); catSaveTimeout = null; }
@@ -447,9 +514,12 @@ function clearAllUserState(resetPreferences = true): boolean {
       ...(resetPreferences ? DEFAULT_TASK_PREFERENCES : {}),
       tasks: [], editingTaskId: null, focusTaskId: null, focusEntryPanel: null,
     });
-    useLibraryStore.setState({ items: [], categories: [], dueHorizon: 'all' });
+    // Reset capabilities with the rest of the store, after the old device
+    // cache is captured. Even a flag-only write persists the library.
+    useLibraryStore.setState({ items: [], categories: [], dueHorizon: 'all', hideAvailable: false, nestingAvailable: false });
   });
   clearHistory();
+  useCarryStore.setState({ carried: null, lastScrollEnd: 0, lastDropAt: 0 });
   useGoalsStore.setState({ goals: [], lastCelebrated: {} });
   useReflectionStore.setState({ daily: {}, reasonFreq: {}, customReasons: [], recentTips: [], activePrompt: null });
   useCalendarStore.setState({ completedEventIds: [], deletedEventIds: [], eventCategories: {}, editingEventId: null });
@@ -465,6 +535,7 @@ function clearAllUserState(resetPreferences = true): boolean {
   lastSyncedLibSnapshot = '';
   lastSyncedCatSnapshot = '';
   pendingTaskSelfEchoIds.clear();
+  taskSaveInFlight = libSaveInFlight = catSaveInFlight = null;
   syncStatus = 'idle';
   return true;
 }
@@ -482,7 +553,12 @@ function ownsActiveCache(userId: string) { return !ownedCacheEnabled || currentO
 export async function saveTasksNow(userId: string): Promise<boolean> {
   const epoch = syncEpoch;
   if (!ownsActiveCache(userId)) return false;
-  if (taskSaveInFlight) return taskSaveInFlight;
+  if (taskSaveInFlight) {
+    const ok = await taskSaveInFlight;
+    if (!ok || epoch !== syncEpoch || sessionIsSigningOut()) return false;
+    // A second edit may already have consumed its debounce during this save.
+    return saveTasksNow(userId);
+  }
   if (syncStatus === 'signing_out') {
     console.warn('[Sync] Skipping task save — session is signing out.');
     return false;
@@ -491,6 +567,7 @@ export async function saveTasksNow(userId: string): Promise<boolean> {
   const run = async (): Promise<boolean> => {
   const state = useTaskStore.getState();
   const validTasks = state.tasks.filter(t => isValidUUID(t.id));
+  const writtenIds: string[] = [];
   const snap = snapshotTasks(state.tasks);
   const previousIds = new Set(
     lastSyncedTaskSnapshot
@@ -550,14 +627,15 @@ export async function saveTasksNow(userId: string): Promise<boolean> {
       // PostgREST upsert (ON CONFLICT DO UPDATE) only writes the columns
       // present in the payload; omitted columns retain their server value.
       // Brand-new tasks (id not in previous snapshot) still receive the
-      // full taskToRow payload via buildTaskPatch so INSERT can fill every
+      // full taskToRow payload via buildTaskWrite so INSERT can fill every
       // NOT NULL column with the correct values.
       const previousObjectsById = parseSnapshotObjectsById(lastSyncedTaskSnapshot);
       const newRows: Record<string, any>[] = [];
       const updates: Array<{ id: string; patch: Record<string, any> }> = [];
       for (const task of validTasks) {
-        const write = buildTaskWrite(task, userId, previousObjectsById.get(task.id));
+        const write = buildCompatibleTaskWrite(task, userId, previousObjectsById.get(task.id));
         if (!write) continue;
+        writtenIds.push(task.id);
         if (write.kind === 'new') newRows.push(write.row);
         else updates.push({ id: task.id, patch: write.row });
       }
@@ -596,11 +674,35 @@ export async function saveTasksNow(userId: string): Promise<boolean> {
           id,
           patchKeys: Object.keys(patch),
         });
-        const { error: updateErr } = await supabase
-          .from('tasks')
-          .update(patch as any)
-          .eq('id', id)
-          .eq('user_id', userId);
+        const query = () => supabase.from('tasks').update(patch as any).eq('id', id).eq('user_id', userId);
+        let updateErr: unknown = null;
+        if ('reminder_offsets' in patch) {
+          const prior = previousObjectsById.get(id);
+          // Compare the pair atomically. A stale tab may not overwrite a newer
+          // reminder edit even when this request also edits a task title.
+          const expected = normalizeReminderOffsets(prior?.reminders);
+          const filter = '{' + expected.join(',') + '}';
+          const attempt = await query()
+            .eq('reminder_offsets', filter as any)
+            .eq('reminders_muted', !!prior?.remindersMuted)
+            .select('id').maybeSingle();
+          updateErr = attempt.error;
+          if (!updateErr && !attempt.data) {
+            // Idempotent retry after loss of a response or a partial batch.
+            const retry = await query()
+              .eq('reminder_offsets', ('{' + patch.reminder_offsets.join(',') + '}') as any)
+              .eq('reminders_muted', patch.reminders_muted)
+              .select('id').maybeSingle();
+            updateErr = retry.error;
+            if (!updateErr && !retry.data) {
+              toast.error('Reminder changed on another device. Your edit is still saved locally for review.');
+              return false;
+            }
+          }
+        } else {
+          const result = await query();
+          updateErr = result.error;
+        }
         if (updateErr) {
           console.error('[Sync] Failed to save tasks:', {
             method: 'update',
@@ -616,6 +718,7 @@ export async function saveTasksNow(userId: string): Promise<boolean> {
     }
 
     if (epoch !== syncEpoch || syncStatus === 'signing_out' || !ownsActiveCache(userId)) return false;
+    dataRevision++;
     lastSyncedTaskSnapshot = snap;
     rememberSyncBaseline();
     syncLog('lastSyncedTaskSnapshot reset after save', {
@@ -624,7 +727,7 @@ export async function saveTasksNow(userId: string): Promise<boolean> {
     });
     const echoExpiresAt = Date.now() + TASK_SELF_ECHO_TTL_MS;
     ignoreTaskReloadUntil = echoExpiresAt;
-    pendingTaskSelfEchoIds = new Map(validTasks.map((task) => [task.id, echoExpiresAt]));
+    pendingTaskSelfEchoIds = new Map(writtenIds.map(id => [id, echoExpiresAt]));
     return true;
   } catch (err) {
     console.error('[Sync] Task save error:', err);
@@ -634,7 +737,7 @@ export async function saveTasksNow(userId: string): Promise<boolean> {
   };
 
   taskSaveInFlight = run().finally(() => {
-    taskSaveInFlight = null;
+    if (epoch === syncEpoch) taskSaveInFlight = null;
   });
 
   return taskSaveInFlight;
@@ -643,7 +746,12 @@ export async function saveTasksNow(userId: string): Promise<boolean> {
 async function saveLibraryNow(userId: string): Promise<boolean> {
   const epoch = syncEpoch;
   if (!ownsActiveCache(userId)) return false;
-  if (libSaveInFlight) return libSaveInFlight;
+  if (libSaveInFlight) {
+    const ok = await libSaveInFlight;
+    if (!ok || epoch !== syncEpoch || sessionIsSigningOut()) return false;
+    // A second edit may already have consumed its debounce during this save.
+    return saveLibraryNow(userId);
+  }
   if (syncStatus === 'signing_out') {
     console.warn('[Sync] Skipping library save — session is signing out.');
     return false;
@@ -693,23 +801,29 @@ async function saveLibraryNow(userId: string): Promise<boolean> {
       console.warn('[Sync] Ignoring', toDelete.length, 'library items missing from local state — hard delete is disabled.');
     }
 
-    if (validItems.length > 0) {
-      const previousById = parseSnapshotById(lastSyncedLibSnapshot);
-      const changed = validItems.filter(
-        (i) => previousById.get(i.id) !== JSON.stringify(i),
-      );
-      if (changed.length > 0) {
-        const rows = changed.map((i) => libraryItemToRow(i, userId));
-        const { error } = await supabase.from('library_items').upsert(rows as any);
-        if (error) {
-          console.error('[Sync] Failed to save library:', error);
-          toast.error('Failed to save Space tasks.');
-          return false;
-        }
-      }
+    // A stale Space title edit must not undo a phone's completion, note,
+    // hidden date or attachment changes. Only new items need a full row.
+    const previous = parseSnapshotObjectsById(lastSyncedLibSnapshot);
+    const fresh = validItems.filter(item => !previous.has(item.id));
+    if (fresh.length) {
+      const { error } = await supabase.from('library_items').upsert(fresh.map(item => libraryItemToRow(item, userId)) as any);
+      if (error) { toast.error('Failed to save Space tasks.'); return false; }
+    }
+    for (const item of validItems) {
+      const prior = previous.get(item.id);
+      if (!prior) continue;
+      const before = libraryItemToRow(prior as LibraryTask, userId);
+      const after = libraryItemToRow(item, userId);
+      const patch = Object.fromEntries(Object.entries(after).filter(([field, value]) =>
+        field !== 'id' && field !== 'user_id' && JSON.stringify(before[field as keyof typeof before]) !== JSON.stringify(value)));
+      if (!Object.keys(patch).length) continue;
+      if (epoch !== syncEpoch || sessionIsSigningOut() || !ownsActiveCache(userId)) return false;
+      const { error } = await supabase.from('library_items').update(patch as Database['public']['Tables']['library_items']['Update']).eq('id', item.id).eq('user_id', userId);
+      if (error) { toast.error('Failed to save Space tasks.'); return false; }
     }
 
     if (epoch !== syncEpoch || syncStatus === 'signing_out' || !ownsActiveCache(userId)) return false;
+    dataRevision++;
     lastSyncedLibSnapshot = snap;
     rememberSyncBaseline();
     ignoreLibraryReloadUntil = Date.now() + 5000;
@@ -721,7 +835,7 @@ async function saveLibraryNow(userId: string): Promise<boolean> {
   };
 
   libSaveInFlight = run().finally(() => {
-    libSaveInFlight = null;
+    if (epoch === syncEpoch) libSaveInFlight = null;
   });
 
   return libSaveInFlight;
@@ -730,7 +844,12 @@ async function saveLibraryNow(userId: string): Promise<boolean> {
 async function saveCategoriesNow(userId: string): Promise<boolean> {
   const epoch = syncEpoch;
   if (!ownsActiveCache(userId)) return false;
-  if (catSaveInFlight) return catSaveInFlight;
+  if (catSaveInFlight) {
+    const ok = await catSaveInFlight;
+    if (!ok || epoch !== syncEpoch || sessionIsSigningOut()) return false;
+    // A second edit may already have consumed its debounce during this save.
+    return saveCategoriesNow(userId);
+  }
   if (syncStatus === 'signing_out') {
     console.warn('[Sync] Skipping category save — session is signing out.');
     return false;
@@ -786,6 +905,7 @@ async function saveCategoriesNow(userId: string): Promise<boolean> {
     }
 
     if (epoch !== syncEpoch || syncStatus === 'signing_out' || !ownsActiveCache(userId)) return false;
+    dataRevision++;
     lastSyncedCatSnapshot = snap;
     rememberSyncBaseline();
     ignoreCategoryReloadUntil = Date.now() + 5000;
@@ -796,7 +916,7 @@ async function saveCategoriesNow(userId: string): Promise<boolean> {
   };
 
   catSaveInFlight = run().finally(() => {
-    catSaveInFlight = null;
+    if (epoch === syncEpoch) catSaveInFlight = null;
   });
 
   return catSaveInFlight;
@@ -818,6 +938,7 @@ export async function loadFromDB(
 ): Promise<boolean> {
   const epoch = syncEpoch;
   if (hasUnsavedChanges() || syncStatus === 'signing_out') return false;
+  const revision = ++dataRevision;
   try {
     syncLog('loadFromDB started', {
       platform: currentPlatform(),
@@ -831,7 +952,7 @@ export async function loadFromDB(
       options.skipCategories ? Promise.resolve({ data: null, error: null } as any) : fetchAllRows('library_categories', userId),
     ]);
 
-    if (epoch !== syncEpoch || hasUnsavedChanges() || sessionIsSigningOut() || !ownsActiveCache(userId)) return false;
+    if (revision !== dataRevision || epoch !== syncEpoch || hasUnsavedChanges() || sessionIsSigningOut() || !ownsActiveCache(userId)) return false;
     if ((!options.skipLibrary && libRes.error) || (!options.skipCategories && catRes.error)) return false;
 
     if (!options.skipTasks && taskRes.error) {
@@ -841,11 +962,22 @@ export async function loadFromDB(
     }
 
     const remoteTasks = (taskRes.data || []).map(rowToTask);
+    const nestingAvailable = !options.skipCategories && await detectTagParents(catRes.data, userId);
     const hideColumnAvailable = options.skipLibrary ? libraryHideColumn : await detectLibraryHideColumn(libRes.data, userId);
-    if (epoch !== syncEpoch || hasUnsavedChanges() || sessionIsSigningOut() || !ownsActiveCache(userId)) return false;
-    if (!options.skipLibrary) setLibraryHideColumn(hideColumnAvailable);
+    if (revision !== dataRevision || epoch !== syncEpoch || hasUnsavedChanges() || sessionIsSigningOut() || !ownsActiveCache(userId)) return false;
+    // Apply the capability with the restored items below. A separate store
+    // write here would persist an empty Space over pending work on startup.
+    if (!options.skipLibrary) libraryHideColumn = hideColumnAvailable;
     const remoteItems = (libRes.data || []).map(rowToLibraryItem);
     const remoteCategories = (catRes.data || []).map(rowToCategory);
+    // A reconnect may just be an acknowledgment of this device's edits.
+    // Preserve undo history and mounted editors if all rows are unchanged.
+    if (!options.restart && !options.skipTasks && !options.skipLibrary && !options.skipCategories
+        && syncStatus === 'loaded' && useLibraryStore.getState().nestingAvailable === nestingAvailable
+        && useLibraryStore.getState().hideAvailable === hideColumnAvailable
+        && snapshotTasks(remoteTasks) === lastSyncedTaskSnapshot
+        && snapshotLib(remoteItems) === lastSyncedLibSnapshot
+        && snapshotCats(remoteCategories) === lastSyncedCatSnapshot) return true;
     const cachedTaskState = options.restart?.entries['task-storage'] ? JSON.parse(options.restart.entries['task-storage']).state : null;
     const cachedTasks = cachedTaskState?.tasks ?? null;
     const cachedLibrary = options.restart?.entries['do-library-store'] ? JSON.parse(options.restart.entries['do-library-store']).state : null;
@@ -853,19 +985,31 @@ export async function loadFromDB(
     const dirtyTasks = cachedTasks && (!base || snapshotTasks(cachedTasks) !== base.tasks);
     const dirtyLibrary = cachedLibrary && (!base || snapshotLib(cachedLibrary.items || []) !== base.library);
     const dirtyCategories = cachedLibrary && (!base || snapshotCats(cachedLibrary.categories || []) !== base.categories);
-    const canRestore = Boolean(base && (!dirtyTasks || snapshotTasks(remoteTasks) === base.tasks)
-      && (!dirtyLibrary || snapshotLib(remoteItems) === base.library)
+    const restoredTasks = dirtyTasks && base
+      ? restorePendingRows<Task>(base.tasks, cachedTasks, remoteTasks, taskSnapshotFields) : remoteTasks;
+    const restoredItems = dirtyLibrary && base
+      ? restorePendingRows<LibraryTask>(base.library, cachedLibrary.items ?? [], remoteItems,
+        item => ({ ...libraryItemToRow(item, userId), hidden_until: item.hiddenUntil ?? null }))
+      : remoteItems;
+    // Keep linked Space/schedule changes together. A conflicting row or a
+    // changed tag hierarchy needs review before any part can be replayed.
+    const canRestore = Boolean(base && restoredTasks && restoredItems
       && (!dirtyCategories || snapshotCats(remoteCategories) === base.categories));
     if ((dirtyTasks || dirtyLibrary || dirtyCategories) && !canRestore) {
       // Keep exact pending bytes before fresh server state overwrites this cache.
       retainOwnedReviewCopy(options.restart!);
+      toast.error('Some offline changes conflict with another device. Your schedule shows the server version. A private copy was kept on this device.',
+        { id: 'offline-changes-retained', duration: 10000 });
     }
 
     if (!options.skipTasks) {
-      const tasks = canRestore && dirtyTasks ? cachedTasks : remoteTasks;
+      const tasks = canRestore ? restoredTasks! : remoteTasks;
       // Restore only UI/window preferences from the verified owner's cache;
       // never rehydrate stale tasks over the freshly loaded rows.
-      const taskPrefs = options.restart ? normalizeTaskPreferences(cachedTaskState) : {};
+      const taskPrefs = options.restart ? {
+        ...normalizeTaskPreferences(cachedTaskState),
+        ...readDayWindowPreference(currentOwnedCacheOwner()),
+      } : {};
       // Server state is not an undoable change, and earlier steps may no longer apply.
       withoutHistory(() => useTaskStore.setState({ ...taskPrefs, tasks }));
       clearHistory();
@@ -885,8 +1029,8 @@ export async function loadFromDB(
         // Restore only these view preferences from the verified owner's cache;
         // never rehydrate stale library content over the freshly loaded rows.
         ...(options.restart && !options.skipLibrary ? { showDetails: cachedLibrary?.showDetails === true, dueHorizon: normalizeLibraryDueHorizon(cachedLibrary?.dueHorizon, cachedLibrary?.hideFutureTasks) } : {}),
-        ...(!options.skipLibrary ? { items: canRestore && dirtyLibrary ? cachedLibrary.items : remoteItems } : {}),
-        ...(!options.skipCategories ? { categories: canRestore && dirtyCategories ? cachedLibrary.categories : remoteCategories } : {}),
+        ...(!options.skipLibrary ? { items: canRestore ? restoredItems! : remoteItems, hideAvailable: hideColumnAvailable } : {}),
+        ...(!options.skipCategories ? { nestingAvailable, categories: canRestore && dirtyCategories ? cachedLibrary.categories : remoteCategories } : {}),
       }));
       if (!options.skipLibrary) lastSyncedLibSnapshot = snapshotLib(remoteItems);
       if (!options.skipCategories) lastSyncedCatSnapshot = snapshotCats(remoteCategories);
@@ -919,7 +1063,10 @@ export function isInitialSyncComplete() {
 export function useDataSync(user: User | null, authLoading = false) {
   const [readyUserId, setReadyUserId] = useState<string | null>(null);
   const [connectionError, setConnectionError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const reconnectRef = useRef<(() => void) | null>(null);
   const initialLoadDone = useRef(false);
+  const continuity = useRef<ReturnType<typeof startContinuity> | null>(null);
   const userIdRef = useRef<string | null>(null);
   const accessTokenRef = useRef<string | null>(null);
   const flushPendingWrites = useCallback(async (activeUserId: string): Promise<boolean> => {
@@ -941,19 +1088,25 @@ export function useDataSync(user: User | null, authLoading = false) {
 
   // Keep access token up to date for beforeunload
   useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    let active = true;
+    let observedEvent = false;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      observedEvent = true;
+      if (event === 'SIGNED_OUT' && userIdRef.current) markSigningOut();
       accessTokenRef.current = session?.access_token ?? null;
     });
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      accessTokenRef.current = session?.access_token ?? null;
-    });
-    return () => subscription.unsubscribe();
+    void supabase.auth.getSession().then(({ data: { session } }) => {
+      if (active && !observedEvent) accessTokenRef.current = session?.access_token ?? null;
+    }).catch(() => {});
+    return () => { active = false; subscription.unsubscribe(); };
   }, []);
 
   // ─── Initial load & user change ──────────────────────
   useEffect(() => {
     if (authLoading) return;
     let cancelled = false;
+    let removeContinuity = () => {};
     setReadyUserId(null);
     setConnectionError(false);
     initialLoadDone.current = false;
@@ -979,8 +1132,21 @@ export function useDataSync(user: User | null, authLoading = false) {
         if (cancelled) return;
       }
       userIdRef.current = user.id;
-      const ok = await loadFromDB(user.id, { restart });
-      if (cancelled) return;
+      const epoch = syncEpoch;
+      const current = () => !cancelled && epoch === syncEpoch && userIdRef.current === user.id &&
+        !sessionIsSigningOut() && ownsActiveCache(user.id);
+      const optional = import.meta.env.MODE !== 'sample' ? startContinuity(user.id, current) : null;
+      if (optional) {
+        continuity.current = optional;
+        removeContinuity = () => {
+          optional.dispose();
+          if (continuity.current === optional) continuity.current = null;
+        };
+      }
+      // Hydrate the guide before TutorialRoot decides whether this is a new
+      // workspace. Optional preferences cannot fail the schedule load.
+      const [ok] = await Promise.all([loadFromDB(user.id, { restart }), optional?.ready]);
+      if (!current()) return;
       if (ok && userIdRef.current === user.id) {
         initialLoadDone.current = true;
         initialSyncComplete = true;
@@ -988,13 +1154,23 @@ export function useDataSync(user: User | null, authLoading = false) {
         // A failed load leaves status at 'idle' so a debounced save cannot
         // push a half-empty store back at the database.
         if (syncStatus !== 'signing_out') syncStatus = 'loaded';
+        // Restoring a pending edit happens before the store listeners are
+        // armed. Retry now, but only after owner and remote baseline checks.
+        if (restart && hasUnsavedChanges()) void flushPendingWrites(user.id);
         setReadyUserId(user.id);
         try { window.dispatchEvent(new CustomEvent('data-sync:initial-loaded')); } catch {}
       } else { setConnectionError(true); }
     };
     void initialize().catch(() => { if (!cancelled) setConnectionError(true); });
-    return () => { cancelled = true; };
-  }, [user?.id, authLoading]);
+    return () => { cancelled = true; removeContinuity(); };
+  }, [user?.id, authLoading, retry, flushPendingWrites]);
+
+  useEffect(() => {
+    if (!user || !connectionError || authLoading) return;
+    const retryStartup = () => setRetry(n => n + 1);
+    window.addEventListener('online', retryStartup);
+    return () => window.removeEventListener('online', retryStartup);
+  }, [user?.id, connectionError, authLoading]);
 
   // ─── Subscribe to task store → write-through save ────
   useEffect(() => {
@@ -1068,6 +1244,7 @@ export function useDataSync(user: User | null, authLoading = false) {
     if (!user) return;
 
     let reloadTimeout: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
     const taskWritePending = () => Boolean(taskSaveTimeout || taskSaveInFlight);
     const anyWritePending = () => Boolean(taskSaveTimeout || libSaveTimeout || catSaveTimeout || taskSaveInFlight || libSaveInFlight || catSaveInFlight);
     const pruneSelfEchoIds = () => {
@@ -1081,6 +1258,11 @@ export function useDataSync(user: User | null, authLoading = false) {
       const rowId = payload?.new?.id ?? payload?.old?.id;
       const now = Date.now();
       if (rowId && pendingTaskSelfEchoIds.get(rowId) && (pendingTaskSelfEchoIds.get(rowId) as number) > now) {
+        // An id alone is not evidence of origin. A phone can edit this
+        // same row before the Mac receives its own realtime acknowledgment.
+        const previous = parseSnapshotObjectsById(lastSyncedTaskSnapshot).get(rowId);
+        if (!previous || !payload.new?.date || !payload.new?.title ||
+            JSON.stringify(taskSnapshotFields(rowToTask(payload.new))) !== JSON.stringify(previous)) return false;
         syncLog('realtime event ignored (self echo)', {
           platform: currentPlatform(),
           table: 'tasks',
@@ -1119,15 +1301,20 @@ export function useDataSync(user: User | null, authLoading = false) {
       if (hasUnsavedChanges()) return;
       if (reloadTimeout) clearTimeout(reloadTimeout);
       reloadTimeout = setTimeout(() => {
-        if (userIdRef.current === user.id) {
+        reloadTimeout = null;
+        if (!disposed && userIdRef.current === user.id) {
           syncLog('realtime change detected — refetching', {
             platform: currentPlatform(),
             ...source,
           });
-          loadFromDB(user.id, {
-            skipTasks: false,
-            skipLibrary: false,
-            skipCategories: false,
+          const revision = dataRevision + 1;
+          void loadFromDB(user.id).then(ok => {
+            // A foreground save during this read invalidates the response.
+            // Retry the remote edit once writes settle instead of losing it.
+            if (!ok && !disposed && userIdRef.current === user.id &&
+                (anyWritePending() || dataRevision !== revision) && !reloadTimeout) {
+              scheduleReload(source);
+            }
           });
         }
       }, RELOAD_DEBOUNCE_MS);
@@ -1154,6 +1341,9 @@ export function useDataSync(user: User | null, authLoading = false) {
       .on('postgres_changes' as any, { event: '*', schema: 'public', table: 'library_items', filter: `user_id=eq.${user.id}` }, handleRealtimeEvent('library_items'))
       .on('postgres_changes' as any, { event: '*', schema: 'public', table: 'library_categories', filter: `user_id=eq.${user.id}` }, handleRealtimeEvent('library_categories'))
       .subscribe((status) => {
+        // Postgres changes missed while disconnected are not replayed.
+        if (status === 'SUBSCRIBED' && !disposed && initialLoadDone.current &&
+            userIdRef.current === user.id) reconnectRef.current?.();
         syncLog('realtime subscription status', {
           platform: currentPlatform(),
           status,
@@ -1166,6 +1356,7 @@ export function useDataSync(user: User | null, authLoading = false) {
     });
 
     return () => {
+      disposed = true;
       if (reloadTimeout) clearTimeout(reloadTimeout);
       supabase.removeChannel(channel);
     };
@@ -1178,12 +1369,23 @@ export function useDataSync(user: User | null, authLoading = false) {
       isCurrent: () => userIdRef.current === user.id && initialLoadDone.current,
       flush: () => flushPendingWrites(user.id),
       load: async () => {
-        const ok = await loadFromDB(user.id);
+        const [ok] = await Promise.all([loadFromDB(user.id), continuity.current?.sync()]);
         if (ok && userIdRef.current === user.id) initialLoadDone.current = true;
         return ok;
       },
       entry: (generation, phase) => emitEntryRefresh({ userId: user.id, generation, phase }),
     });
+    // Network restoration and realtime subscription often arrive together.
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const reconnect = () => {
+      if (retryTimer || !initialLoadDone.current || userIdRef.current !== user.id) return;
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        void refresh.reconnect();
+      }, 150);
+    };
+    reconnectRef.current = reconnect;
+    window.addEventListener('online', reconnect);
     const removeActivity = subscribeAppActivity(active => { void refresh.activity(active); });
 
     // Also flush on beforeunload
@@ -1198,24 +1400,43 @@ export function useDataSync(user: User | null, authLoading = false) {
         const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
         if (!url || !key) return;
 
+        const userId = userIdRef.current;
+        if (!ownsActiveCache(userId) || !accessTokenRef.current) return;
         const state = useTaskStore.getState();
         const validTasks = state.tasks.filter(t => isValidUUID(t.id));
         if (validTasks.length > 0 && snapshotTasks(state.tasks) !== lastSyncedTaskSnapshot) {
-          const rows = validTasks.map(t => taskToRow(t, userIdRef.current!));
-          try {
-            // Use fetch with keepalive instead of sendBeacon for auth headers
-            fetch(`${url}/rest/v1/tasks?on_conflict=id`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'apikey': key,
-                'Authorization': `Bearer ${accessTokenRef.current || key}`,
-                'Prefer': 'resolution=merge-duplicates',
-              },
-              body: JSON.stringify(rows),
-              keepalive: true,
-            }).catch(() => {});
-          } catch (_) {}
+          // Keepalive is best-effort. Use the normal projection and field
+          // diff, never rewrite unrelated tasks from a stale closing tab.
+          // The owned cache retains the unsynced local state.
+          const previous = parseSnapshotObjectsById(lastSyncedTaskSnapshot);
+          if (previous.size === 0 && lastSyncedTaskSnapshot !== '[]') return;
+          const headers = {
+            'Content-Type': 'application/json',
+            'apikey': key,
+            'Authorization': `Bearer ${accessTokenRef.current}`,
+          };
+          for (const task of validTasks) {
+            const write = buildCompatibleTaskWrite(task, userId, previous.get(task.id));
+            if (!write) continue;
+            const filter = `?id=eq.${encodeURIComponent(task.id)}&user_id=eq.${encodeURIComponent(userId)}`;
+            // A concurrent create may already exist. Never overwrite it on close.
+            const creating = write.kind === 'new';
+            let endpoint = creating ? '?on_conflict=id' : filter;
+            if (!creating && 'reminder_offsets' in write.row) {
+              const prior = previous.get(task.id);
+              const expected = '{' + normalizeReminderOffsets(prior?.reminders).join(',') + '}';
+              endpoint += '&reminder_offsets=eq.'+encodeURIComponent(expected)
+                +'&reminders_muted=eq.'+String(!!prior?.remindersMuted);
+            }
+            try {
+              fetch(`${url}/rest/v1/tasks${endpoint}`, {
+                method: creating ? 'POST' : 'PATCH',
+                headers: creating ? {...headers, Prefer:'resolution=ignore-duplicates'} : headers,
+                body: JSON.stringify(write.row),
+                keepalive: true,
+              }).catch(() => {});
+            } catch (_) {}
+          }
         }
       }
     };
@@ -1223,11 +1444,20 @@ export function useDataSync(user: User | null, authLoading = false) {
     window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
+      window.removeEventListener('online', reconnect);
+      if (retryTimer) clearTimeout(retryTimer);
+      reconnectRef.current = null;
       refresh.dispose();
       removeActivity();
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
   }, [flushPendingWrites, user?.id]);
 
-  return { ready: readyUserId === user?.id, connectionError };
+  const prepareSignOut = async () => {
+    if (!user || user.id !== userIdRef.current || syncStatus !== 'loaded') return false;
+    if (!hasUnsavedChanges() && !taskSaveInFlight && !libSaveInFlight && !catSaveInFlight) return true;
+    return flushPendingWrites(user.id);
+  };
+
+  return { ready: readyUserId === user?.id, connectionError, prepareSignOut };
 }

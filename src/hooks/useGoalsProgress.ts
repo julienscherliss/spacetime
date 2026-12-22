@@ -48,7 +48,7 @@ export function useGoalsProgress(weekStart?: string): GoalProgress[] {
       const { start, end, key, label } = periodRange(goal.period, ref, weekStart);
       const first = format(start, 'yyyy-MM-dd');
       const last = format(end, 'yyyy-MM-dd');
-      const inRange = tasks.filter(t => t.date >= first && t.date <= last && tagMatches(t.category, goal.tag));
+      const inRange = tasks.filter(t => t.date >= first && t.date <= last && tagMatches(t.category, goal.tag, categories));
 
       const totals = taskTotals(inRange);
       const current = goal.metric === 'completed-tasks' ? totals.completedCount

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SplitDay } from '@/components/SplitDay';
+import { DayView } from '@/components/DayView';
 import { useCalendarStore } from '@/store/calendarStore';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
 import { isInsideTimelineViewport } from '@/lib/scheduleViewport';
@@ -8,7 +9,7 @@ import { useTaskStore, type Task } from '@/store/taskStore';
 
 const date = '2026-12-09';
 const initialCalendar = useCalendarStore.getState();
-const initialTasks = useTaskStore.getState().tasks;
+const initialTasks = useTaskStore.getState();
 
 function task(time: string, duration: number, title: string): Task {
   return {
@@ -18,16 +19,17 @@ function task(time: string, duration: number, title: string): Task {
   };
 }
 function show(tasks: Task[], nowMinutes = 630) {
-  const expand = vi.fn();
   useTaskStore.setState({ tasks });
-  render(<SplitDay tasks={tasks} date={date} isToday nowMinutes={nowMinutes} startHour={7} endHour={17} expand={expand} />);
+  render(<SplitDay tasks={tasks} date={date} isToday nowMinutes={nowMinutes} startHour={7} endHour={17} />);
   return { am: within(screen.getByRole('region', { name: 'Morning' })),
-    pm: within(screen.getByRole('region', { name: 'Afternoon' })), expand };
+    pm: within(screen.getByRole('region', { name: 'Afternoon' })) };
 }
 
 beforeEach(() => {
   useScheduledDragStore.getState().cancel();
   vi.stubGlobal('PointerEvent', MouseEvent);
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  useTaskStore.setState({ listReturnZoom: null, showListReturn: false, editingTaskId: null });
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
 });
 afterEach(() => {
@@ -37,20 +39,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   useCalendarStore.setState(initialCalendar);
-  useTaskStore.setState({ tasks: initialTasks });
+  useTaskStore.setState(initialTasks);
 });
 
 it('splits exactly at noon and expands the selected half', () => {
-  const { am, pm, expand } = show([task('11:00', 60, 'Edit'), task('12:00', 30, 'Lunch')]);
+  const { am, pm } = show([task('11:00', 60, 'Edit'), task('12:00', 30, 'Lunch')]);
   expect(am.getByText('Edit')).toBeVisible();
   expect(pm.queryByText('Edit')).toBeNull();
   expect(am.queryByText('Lunch')).toBeNull();
   expect(pm.getByText('Lunch')).toBeVisible();
-  expect(am.queryByText('12 PM')).toBeNull();
+  expect(am.getByText('12 PM')).toBeVisible();
   expect(pm.getByText('12 PM')).toBeVisible();
   expect(document.querySelectorAll('.paper-now')).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: 'Afternoon' }));
-  expect(expand).toHaveBeenCalledWith(14 * 60);
+  expect(screen.getByRole('button', { name: 'Exit zoom' })).toBeVisible();
+  expect(am.getByText('Edit')).toBeVisible();
+  expect(pm.getByText('Lunch')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Exit zoom' }));
+  expect(screen.queryByRole('button', { name: 'Exit zoom' })).toBeNull();
 });
 
 it('keeps one task identity across noon and extends both outer edges', () => {
@@ -175,4 +181,73 @@ it('moves the drag preview across columns immediately and preserves the grab off
   expect(preview).not.toHaveAttribute('data-current');
   fireEvent.pointerUp(window, {clientX: 270, clientY: top + scale * 1.75});
   expect(useTaskStore.getState().tasks[0]).toMatchObject({ time: '12:30', duration: 90 });
+});
+
+it.each([390, 1024])('opens a short task outside the configured window without switching layouts at %ipx', (width) => {
+  vi.stubGlobal('innerWidth', width);
+  vi.useFakeTimers();
+  vi.stubGlobal('innerHeight', 350);
+  useTaskStore.setState({ currentDate: date, navigateToDate: null, dayStartHour: 6, dayEndHour: 17,
+    tasks: [task('09:00', 30, 'Morning task'), task('17:45', 15, 'TEST')] });
+  render(<DayView />);
+  const am = screen.getByRole('region', { name: 'Morning' });
+  const pm = screen.getByRole('region', { name: 'Afternoon' });
+  const late = pm.querySelector<HTMLElement>('[data-task-id="TEST"]')!;
+  expect(late).toBeInTheDocument();
+  fireEvent.pointerDown(late, { clientX: 250, clientY: 300, button: 0 });
+  fireEvent.pointerUp(window, { clientX: 250, clientY: 300 });
+  act(() => vi.advanceTimersByTime(400));
+  expect(useTaskStore.getState().editingTaskId).toBe('TEST');
+  expect(am).toBeInTheDocument();
+  expect(pm).toBeInTheDocument();
+  expect(document.querySelectorAll('[data-timeline-column]')).toHaveLength(2);
+});
+
+it('reveals a list-navigation target in split Day and retains the return-to-list button', () => {
+  useTaskStore.setState({ currentDate: date, navigateToDate: null, dayStartHour: 6, dayEndHour: 17,
+    tasks: [task('19:00', 30, 'Late appointment')], daySubMode: 'timeline', showListReturn: true,
+    listReturnZoom: { taskTime: '19:00', taskDuration: 30 } });
+  render(<DayView />);
+  expect(screen.getByRole('region', { name: 'Morning' })).toBeInTheDocument();
+  expect(within(screen.getByRole('region', { name: 'Afternoon' })).getByText('Late appointment')).toBeVisible();
+  expect(useTaskStore.getState().listReturnZoom).toBeNull();
+  expect(screen.getByRole('button', { name: 'Exit zoom' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'LIST' }));
+  expect(useTaskStore.getState().daySubMode).toBe('list');
+});
+
+it('keeps both panes when zooming into adjacent short tasks or using Zoom to now', () => {
+  vi.stubGlobal('innerHeight', 350);
+  show([task('14:00', 15, 'First'), task('14:15', 15, 'Second')]);
+  const cluster = document.querySelector<HTMLElement>('[data-cluster-block]')!;
+  expect(cluster).toBeInTheDocument();
+  fireEvent.click(cluster);
+  expect(screen.getByRole('region', { name: 'Morning' })).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Afternoon' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Exit zoom' })).toBeVisible();
+  act(() => window.dispatchEvent(new CustomEvent('focus-current')));
+  expect(document.querySelectorAll('[data-timeline-column]')).toHaveLength(2);
+  act(() => window.dispatchEvent(new CustomEvent('frame-all')));
+  expect(screen.queryByRole('button', { name: 'Exit zoom' })).toBeNull();
+});
+
+it('keeps split layout for a touch spread and pinch reset', () => {
+  vi.stubGlobal('innerWidth', 390);
+  show([task('09:00', 30, 'Edit')]);
+  const grid = document.querySelector<HTMLElement>('.split-day-grid')!;
+  vi.spyOn(grid, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 390, 400));
+  const fingers = (distance: number) => [
+    { clientX: 265, clientY: 300 - distance / 2 },
+    { clientX: 265, clientY: 300 + distance / 2 },
+  ];
+  fireEvent.touchStart(grid, { touches: fingers(40) });
+  fireEvent.touchMove(grid, { touches: fingers(80) });
+  fireEvent.touchEnd(grid, { touches: [] });
+  expect(screen.getByRole('button', { name: 'Exit zoom' })).toBeVisible();
+  expect(document.querySelectorAll('[data-timeline-column]')).toHaveLength(2);
+  fireEvent.touchStart(grid, { touches: fingers(80) });
+  fireEvent.touchMove(grid, { touches: fingers(40) });
+  fireEvent.touchEnd(grid, { touches: [] });
+  expect(screen.queryByRole('button', { name: 'Exit zoom' })).toBeNull();
+  expect(document.querySelectorAll('[data-timeline-column]')).toHaveLength(2);
 });

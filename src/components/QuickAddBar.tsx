@@ -10,7 +10,6 @@ import { useNaturalTitleMeta } from '@/hooks/useNaturalTitleMeta';
 import { NaturalMetaChips } from '@/components/NaturalMetaChips';
 import { commitQuickEntry } from '@/lib/quickEntryCommit';
 import { DateAutocomplete } from '@/components/DateAutocomplete';
-import { useLibraryDuePrompt } from '@/components/LibraryDueDatePrompt';
 import { InlineLibraryDetails, LibraryExpandButton, useInlineLibraryDraft } from '@/components/InlineLibraryDetails';
 import { QuickDuePicker, getRelativeQuickDueLabel } from '@/components/LibraryPanel';
 import {
@@ -39,24 +38,6 @@ export function QuickAddBar() {
   const { parsed, dismissSpan, resetIgnored, reparse } = useNaturalTitleMeta(input, categories, { allowHide: hideAvailable });
   const [chipDismissed, setChipDismissed] = useState(() => hasDismissedNaturalChip());
   const inputRef = useRef<HTMLInputElement>(null);
-  const awaitingPromptRef = useRef(false);
-
-  // When we hand off to the date prompt we keep the bar mounted so its input
-  // stays a valid popover anchor. Close the bar once the prompt resolves.
-  useEffect(() => {
-    if (!open) return;
-    let sawPending = false;
-    const unsub = useLibraryDuePrompt.subscribe((state) => {
-      if (!awaitingPromptRef.current) return;
-      if (state.pending) {
-        sawPending = true;
-      } else if (sawPending) {
-        awaitingPromptRef.current = false;
-        close();
-      }
-    });
-    return () => unsub();
-  }, [open, close]);
 
   // Sync local input with the keystroke that opened the bar.
   useEffect(() => {
@@ -67,11 +48,9 @@ export function QuickAddBar() {
       setChipDismissed(hasDismissedNaturalChip());
       resetIgnored();
       details.reset();
-      awaitingPromptRef.current = false;
       void import('@/lib/browserTitleModel').then(m => m.warmBrowserTitleModel());
       // Focus and move caret to the end after the bar mounts.
       requestAnimationFrame(() => {
-        if (awaitingPromptRef.current) return;
         const el = inputRef.current;
         if (el) {
           el.focus();
@@ -85,8 +64,6 @@ export function QuickAddBar() {
   const cleanTitle = (text: string) => reparse(text).title;
 
   const handleAdd = (overrides?: { dueDate?: string; category?: string; title?: string }) => {
-    // Already handed off to the date prompt — let it own confirmation.
-    if (awaitingPromptRef.current) return;
     const typed = reparse(overrides?.title ?? input);
     if (!typed.title) return;
     const autoCategory = overrides?.category ?? (quickCategory || typed.category);
@@ -102,12 +79,8 @@ export function QuickAddBar() {
       scheduledTime: typed.time,
       durationTouched: details.durationTouched,
       parsedDuration: typed.duration,
-      expanded: details.expanded,
-      anchor: inputRef.current,
-      promptSide: 'bottom',
       onScheduled: () => { incrementEntryCount(); close(); },
       onLibrarySaved: () => { incrementEntryCount(); close(); },
-      onDuePromptOpened: () => { awaitingPromptRef.current = true; incrementEntryCount(); },
     });
   };
 

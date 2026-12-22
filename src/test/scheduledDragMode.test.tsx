@@ -87,3 +87,27 @@ it('keeps the right-side copy gesture for ordinary tasks', () => {
   expect(useTaskStore.getState().tasks).toHaveLength(2);
   expect(useTaskStore.getState().tasks.map(t => t.time).sort()).toEqual(['09:00', '10:00']);
 });
+
+it('shows one snapped task and commits the time shown on release', () => {
+  useTaskStore.setState({ tasks: [{ ...base, id: 'plain', date, type: 'one-time', title: 'Edit interview',
+    linked: false, recurrence: undefined, linkedGroupId: undefined, seriesId: undefined }] });
+  const { container } = setup();
+  const drag = (clientY: number) => fireEvent.pointerMove(window, { clientX: 100, clientY });
+  drag(254);
+  const preview = container.querySelector<HTMLElement>('[data-scheduled-drag-fragment]')!;
+  expect(container.querySelectorAll('[data-scheduled-drag-fragment]')).toHaveLength(1);
+  expect(container.querySelector('[data-task-id="plain"]')).toHaveAttribute('aria-hidden', 'true');
+  expect(container.querySelector('.drag-destination')).toBeNull();
+  expect(preview).toHaveTextContent('Edit interview');
+  expect(preview).toHaveTextContent('10:00 AM');
+  expect(preview.style.translate).toBeFalsy();
+  const top = parseFloat(preview.style.top);
+  drag(260);
+  expect(preview).toHaveTextContent('10:15 AM');
+  expect(parseFloat(preview.style.top) - top).toBe(15);
+  expect(useTaskStore.getState().tasks[0].time).toBe('09:00');
+  fireEvent.pointerUp(window, { clientX: 100, clientY: 260 });
+  expect(useTaskStore.getState().tasks[0].time).toBe('10:15');
+  expect(container.querySelector('[data-scheduled-drag-fragment]')).toBeNull();
+  expect(container.querySelector('[data-task-id="plain"]')).not.toHaveAttribute('aria-hidden');
+});

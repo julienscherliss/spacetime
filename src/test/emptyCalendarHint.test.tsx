@@ -40,6 +40,7 @@ beforeEach(() => {
   mockIsMobile = false;
   useScheduledDragStore.getState().cancel();
   vi.useFakeTimers();
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   vi.setSystemTime(new Date('2026-12-09T12:00:00Z'));
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   localStorage.clear();
@@ -113,15 +114,15 @@ describe('Empty calendar onboarding hint', () => {
     expect(screen.queryByText('Start typing or drag anywhere to add a task')).not.toBeInTheDocument();
   });
 
-  it('defaults to split Day on mobile and desktop, expands and returns', () => {
+  it('keeps the two panes while zooming on mobile and desktop', () => {
     mockIsMobile = true;
     const view = render(<DayView />);
     expect(screen.getByRole('region', { name: 'Morning' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Afternoon' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Afternoon' }));
-    expect(screen.queryByRole('region', { name: 'Morning' })).toBeNull();
-    expect(view.container.querySelectorAll('[data-timeline-column]')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Split day' }));
+    expect(screen.getByRole('region', { name: 'Morning' })).toBeInTheDocument();
+    expect(view.container.querySelectorAll('[data-timeline-column]')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Exit zoom' }));
     expect(view.container.querySelectorAll('[data-timeline-column]')).toHaveLength(2);
     view.unmount();
     mockIsMobile = false;
@@ -130,13 +131,13 @@ describe('Empty calendar onboarding hint', () => {
     expect(screen.getByRole('region', { name: 'Morning' })).toBeInTheDocument();
   });
 
-  it('supports desktop split Day and returns from the full-width timeline', () => {
+  it('zooms and resets desktop Day without switching to a full-width timeline', () => {
     const view = render(<DayView />);
     expect(view.container.querySelector('.schedule-rail')).toBeInTheDocument();
     expect(view.container.querySelectorAll('[data-timeline-column]')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Morning' }));
-    expect(view.container.querySelectorAll('[data-timeline-column]')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Split day' }));
+    expect(view.container.querySelectorAll('[data-timeline-column]')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Exit zoom' }));
     expect(view.container.querySelectorAll('[data-timeline-column]')).toHaveLength(2);
   });
 

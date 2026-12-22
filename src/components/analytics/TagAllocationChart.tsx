@@ -12,6 +12,7 @@ import { DIRECT_TAG_SUFFIX, formatMinutes, progressPercent } from '@/lib/analyti
  */
 
 type Row = TagBreakdown;
+const rowPath = (item: Row) => item.path ?? item.tag.split('/').map((_, i, parts) => parts.slice(0, i + 1).join('/'));
 
 function add(into: Row, item: Row) {
   into.scheduledMinutes += item.scheduledMinutes;
@@ -24,7 +25,7 @@ function add(into: Row, item: Row) {
 export function aggregateToParent(data: Row[]): Row[] {
   const parents = new Map<string, Row>();
   for (const item of data) {
-    const tag = item.tag.split('/')[0];
+    const tag = rowPath(item)[0];
     const existing = parents.get(tag);
     if (existing) add(existing, item);
     else parents.set(tag, { ...item, tag, label: item.label.split('/')[0].trim() });
@@ -34,14 +35,14 @@ export function aggregateToParent(data: Row[]): Row[] {
 
 /** Direct children of a parent tag, with work tagged on the parent itself as its own row. */
 function getSubtags(data: Row[], parent: string): Row[] {
-  const prefix = parent + '/';
-  const depth = parent.split('/').length + 1;
   const children = new Map<string, Row>();
   for (const item of data) {
-    if (item.tag !== parent && !item.tag.startsWith(prefix)) continue;
-    const key = item.tag === parent ? parent + DIRECT_TAG_SUFFIX : item.tag.split('/').slice(0, depth).join('/');
+    const path = rowPath(item);
+    const index = path.indexOf(parent);
+    if (index < 0) continue;
+    const key = item.tag === parent ? parent + DIRECT_TAG_SUFFIX : path[index + 1];
     const label = item.tag === parent ? 'No subtag'
-      : item.label.split('/')[depth - 1]?.trim() || item.tag.split('/')[depth - 1];
+      : item.label.split('/')[index + 1]?.trim() || key;
     const existing = children.get(key);
     if (existing) add(existing, item);
     else children.set(key, { ...item, tag: key, label });
@@ -50,7 +51,7 @@ function getSubtags(data: Row[], parent: string): Row[] {
 }
 
 function hasSubtags(data: Row[], parent: string) {
-  return !parent.endsWith(DIRECT_TAG_SUFFIX) && data.some(item => item.tag.startsWith(parent + '/'));
+  return !parent.endsWith(DIRECT_TAG_SUFFIX) && data.some(item => item.tag !== parent && rowPath(item).includes(parent));
 }
 
 export function measureValue(item: Pick<Row, 'scheduledMinutes' | 'completedMinutes' | 'taskCount' | 'completedCount'>, dataType: string) {
@@ -198,7 +199,9 @@ export function TagAllocationChart({ data, dataType, previous, goals = [], onTag
     if (!list) return undefined;
     const top = aggregateToParent(list).find(r => r.tag === tag);
     if (top) return top;
-    const parent = tag.split('/')[0].replace(DIRECT_TAG_SUFFIX, '');
+    const match = list.find(item => rowPath(item).includes(tag.replace(DIRECT_TAG_SUFFIX, '')));
+    if (!match) return undefined;
+    const parent = rowPath(match)[0];
     return getSubtags(list, parent).find(r => r.tag === tag);
   };
   const hovered = hover && hover !== pinned ? lookup(hover, data) : undefined;

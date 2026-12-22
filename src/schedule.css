@@ -1,6 +1,6 @@
 /* Quiet, warm scheduling surface. Keep custom priority palettes outside the
    minimal theme; all dimensions below leave timeline hit-testing in minutes. */
-.app-workspace, .paper-sheet-overlay, .paper-library, .paper-pop, .paper-menu, .paper-menu-pop {
+.app-workspace, .st-tags, .paper-sheet-overlay, .paper-library, .paper-pop, .paper-menu, .paper-menu-pop {
   --paper-rail: clamp(212px, 20vw, 340px);
   --paper-inset: clamp(22px, 3.05vw, 72px);
   --paper-font: "Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -17,7 +17,7 @@
   background: hsl(var(--background));
   color: hsl(var(--foreground));
 }
-.dark .app-workspace, .dark .paper-sheet-overlay, .dark .paper-library, .dark .paper-pop, .dark .paper-menu, .dark .paper-menu-pop {
+.dark .app-workspace, .dark .st-tags, .dark .paper-sheet-overlay, .dark .paper-library, .dark .paper-pop, .dark .paper-menu, .dark .paper-menu-pop {
   --background: 48 3% 13%;
   --foreground: 45 12% 93%;
   --muted-foreground: 40 3% 72%;
@@ -59,7 +59,8 @@ body:has(.app-workspace),
 .paper-tools {gap:14px}
 .paper-nav button, .rail-date button {min-height:40px; min-width:32px; position:relative; display:inline-flex; align-items:center; justify-content:center; letter-spacing:inherit}
 .paper-nav button:hover,.rail-date button:hover,.rail-open:hover,.rail-rest:hover {color:var(--paper-dim)}
-.paper-views [aria-current]::after {
+.view-dot { display: none; }
+.paper-views [aria-current] .view-dot { display: block;
   content:''; background:currentColor; border-radius:50%; width:5px; height:5px;
   position:absolute; bottom:-1px; left:calc(50% - 2.5px);
 }
@@ -121,6 +122,7 @@ body:has(.app-workspace),
   border:1px dashed color-mix(in srgb, var(--paper-ink) 30%, transparent);
   border-radius:5px;
 }
+.paper-grid .paper-create-preview.paper-drop-slot { border-style:solid; }
 .paper-grid .paper-create-preview[data-blocked=true] {
   background:hsl(var(--destructive) / .06);
   border-color:hsl(var(--destructive) / .5);
@@ -128,7 +130,7 @@ body:has(.app-workspace),
 .paper-grid .paper-create-preview[data-blocked=true] .paper-create-meta {color:hsl(var(--destructive) / .75)}
 .paper-grid .paper-drop-preview {
   background:var(--paper-fill); color:var(--paper-ink);
-  border:1.5px dashed color-mix(in srgb, var(--paper-ink) 36%, transparent);
+  border:1px solid color-mix(in srgb, var(--paper-ink) 36%, transparent);
   border-radius:5px;
 }
 .paper-grid .paper-drop-preview .paper-create-title {color:var(--paper-ink)}
@@ -138,11 +140,24 @@ body:has(.app-workspace),
 .paper-grid .paper-drop-preview[data-blocked=true] .paper-create-title,
 .paper-grid .paper-drop-preview[data-blocked=true] .paper-create-meta {color:hsl(var(--destructive) / .85)}
 .paper-grid .paper-drag-target {border-radius:5px}
-.paper-grid .paper-drag-target.paper-drag-neutral {
-  background:color-mix(in srgb, var(--paper-fill) 72%, transparent);
-  border-color:color-mix(in srgb, var(--paper-ink) 32%, transparent);
+/* The lifted task is the drop preview. Keep its clock legible in short slots. */
+.paper-moving-task {
+  display:flex; flex-direction:column; gap:2px; height:100%; overflow:hidden;
+  padding:5px var(--ui-space-md, 6px); border-radius:5px;
+  background:var(--paper-fill); color:var(--paper-ink);
+  box-shadow:0 3px 10px rgb(0 0 0 / 14%);
+  font:400 var(--ui-task-title, 15px)/1.15 var(--paper-font); letter-spacing:-.025em;
 }
-.paper-grid .paper-drag-target.paper-drag-neutral .paper-create-meta {color:var(--paper-dim)}
+[data-scheduled-drag-fragment][data-current=true] .paper-moving-task {
+  background:var(--paper-ink); color:var(--paper-fill);
+}
+.paper-moving-task .paper-moving-time {
+  flex:none; white-space:nowrap; font:11px/1.1 'JetBrains Mono', monospace; letter-spacing:-.04em;
+}
+.paper-moving-task[data-compact] {
+  flex-direction:row; align-items:center; gap:4px; padding-block:0; padding-inline:4px;
+}
+.paper-moving-task[data-compact] .paper-moving-time { margin-left:auto; }
 /* Keep complete lines in the block and the full title in its tooltip and editor. */
 .paper-label {
   display:block;
@@ -166,7 +181,6 @@ body:has(.app-workspace),
   color:#fff!important;
 }
 .paper-grid [data-overdue=true] .paper-title {color:inherit!important}
-.paper-grid [data-overdue=true] .paper-priority {box-shadow:0 0 0 1px rgb(255 255 255 / .65)}
 /* Completed work recedes: a slightly dimmer block, a muted title and a small,
    thin checkmark in the top-right corner. No strikethrough, circle or green. */
 .paper-grid [data-paper-task=minimal][data-completed=true] .paper-block {
@@ -183,7 +197,6 @@ body:has(.app-workspace),
 }
 .paper-grid [data-completed=true]:hover .paper-title {color:var(--paper-ink)!important}
 .paper-grid [data-completed=true][data-icon-only] .paper-block::after {display:none}
-.paper-grid [data-priority="0"] .paper-priority {display:none}
 .paper-grid .paper-remaining {display:none}
 .paper-grid .paper-block {outline:1px solid transparent}
 .paper-grid .paper-block:hover {outline:1px solid color-mix(in srgb,var(--paper-ink) 30%,transparent)}
@@ -850,7 +863,10 @@ button.paper-meta[data-active=true] { text-decoration: underline; text-decoratio
 .paper-month-day:hover { background: color-mix(in srgb, var(--paper-ink) 3%, transparent); }
 .paper-month-num { font: 400 17px/1.1 var(--paper-font); letter-spacing: -.02em; color: var(--paper-ink); font-variant-numeric: tabular-nums; }
 .paper-month-day[data-outside] .paper-month-num { color: var(--paper-dim); opacity: .55; }
-.paper-month-count { margin-top: auto; font: 400 12px 'JetBrains Mono', monospace; color: var(--paper-dim); }
+.paper-month-count { display: flex; align-items: center; gap: 6px; margin-top: auto; font: 400 12px 'JetBrains Mono', monospace; color: var(--paper-dim); }
+.paper-month-event-count { display: inline-flex; align-items: center; gap: 2px; }
+.paper-month-event-count svg { flex-shrink: 0; }
+.paper-month-event .paper-list-title svg { display: inline-block; vertical-align: -.08em; color: var(--paper-dim); }
 .paper-month-day[aria-current=date] .paper-month-num::before {
   content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 6px 2px 0; border-radius: 50%; background: var(--paper-now);
 }
@@ -925,6 +941,8 @@ button.paper-meta[data-active=true] { text-decoration: underline; text-decoratio
 @media (max-width: 767px) {
   .paper-month-day { aspect-ratio: 1 / 1; padding: 6px; }
   .paper-month-num { font-size: 15px; }
+  .paper-month-count { font-size: 10px; gap: 4px; }
+  .paper-month-event-count svg { width: 10px; height: 10px; }
   .paper-month-weekdays > div { padding-inline: 6px; font-size: 12px; }
 }
 
@@ -949,7 +967,7 @@ button.paper-meta[data-active=true] { text-decoration: underline; text-decoratio
   min-width: 56px; height: 52px; color: var(--paper-dim); font: 400 11px/1 var(--paper-font); letter-spacing: -.005em; background: none;
 }
 .paper-tab[aria-current=page] { color: var(--paper-ink); }
-.paper-tab[aria-current=page]::after { content: ''; position: absolute; bottom: 1px; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.paper-tab[aria-current=page] .view-dot { display:block; position: absolute; bottom: 1px; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
 .paper-tab-more { min-width: 44px; }
 .paper-nav-limbo { min-width: 40px; }
 .paper-count {
@@ -2531,3 +2549,61 @@ button.paper-pricing-status:not(:disabled):hover { text-decoration-color: curren
 /* Task-source rows support native panning until an intentional hold. */
 .paper-library-row, .paper-day-row, .paper-list-row { touch-action: pan-y; }
 [data-task-press-ready="true"] { background: color-mix(in srgb, var(--paper-ink) 5%, transparent); }
+
+/* Native modal top layer: use the whole viewport without the UA's dialog inset. */
+.attachment-preview { margin: 0; width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; border: 0; }
+.attachment-preview[open] { display: flex; align-items: center; justify-content: center; }
+.attachment-preview::backdrop { background: hsl(var(--background)); }
+
+/* A picked-up task keeps the scale and finish of its calendar block. */
+.paper-carry {
+  position: fixed;
+  z-index: 200;
+  inset-inline: 0;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  margin-inline: auto;
+  width: fit-content;
+  max-width: min(384px, calc(100% - 32px));
+  display: flex;
+  align-items: center;
+  padding-left: 14px;
+  border-radius: 5px;
+  background: var(--paper-fill);
+  color: var(--paper-ink);
+  box-shadow: 0 0 0 1px var(--paper-line), 0 2px 6px rgb(0 0 0 / 6%);
+  font: 400 16px/1.2 var(--paper-font);
+  letter-spacing: -.025em;
+}
+.paper-carry .paper-label { max-block-size: 2lh; margin-block: 8px; }
+.paper-carry-duration {
+  margin-left: 20px;
+  white-space: nowrap;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--paper-dim);
+}
+.paper-carry button {
+  flex: 0 0 44px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--paper-dim);
+}
+.paper-carry button:hover, .paper-carry button:focus-visible { color: var(--paper-ink); }
+@media (max-width: 767px) {
+  .paper-carry { bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
+}
+.comfort .paper-carry { font-size: 18px; }
+
+/* Preserve the gesture owner without drawing a placeholder at the old time. */
+[data-paper-task][data-origin] { pointer-events:none; }
+[data-paper-task][data-origin] .paper-block { opacity:0; }
+.paper-grid [data-paper-task] .paper-block { transition-duration:160ms; }
+.paper-grid [data-paper-task] .paper-title { transition:opacity 160ms, color 160ms; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-paper-task][data-carrying] .paper-block { animation:carry-out 180ms ease-out; }
+  @keyframes carry-out { from { opacity:1; transform:translateY(0); } to { opacity:0; transform:translateY(18px); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-paper-task], [data-paper-task] .paper-block, [data-paper-task] .paper-title { transition:none!important; }
+}

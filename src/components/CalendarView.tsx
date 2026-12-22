@@ -1,8 +1,10 @@
 import { useTaskRowPress } from '@/hooks/useTaskRowPress';
 import { useMemo, useState, useEffect, useRef, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useTaskStore, Task } from '@/store/taskStore';
 import { useTimezoneStore } from '@/store/timezoneStore';
+import { eventSpansDate, useCalendarStore } from '@/store/calendarStore';
+import { calendarEventKey, convertedCalendarEventKeys } from '@/lib/calendarConversion';
 import { useCarryStore } from '@/store/carryStore';
 import { useDragHandoffStore } from '@/store/dragHandoffStore';
 
@@ -11,7 +13,7 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { getLocalDateKeyFromIso, getTaskScheduleDate, shouldShowScheduledTask } from '@/utils/taskVisibility';
 import { useCurrentTime, formatTime12h } from '@/hooks/useCurrentTime';
 import { useTrackpadSwipe } from '@/hooks/useTrackpadSwipe';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
 
 
 export function CalendarView() {
@@ -20,8 +22,10 @@ export function CalendarView() {
     setViewMode, setNavigateToDate, setDaySubMode,
     setListReturnZoom, setShowListReturn, completeTask, uncompleteTask,
   } = useTaskStore();
+  const { connected, events, calendars, deletedEventIds, completedEventIds, fetchEvents, setEditingEvent } = useCalendarStore();
   const showCompletedTasks = useTimezoneStore((s) => s.showCompletedTasks);
   const isMobile = useIsMobile();
+  const reduced = useReducedMotion();
   const { dateStr: today } = useCurrentTime();
   const [currentMonth, setCurrentMonth] = useState(() => new Date(today + 'T12:00:00'));
   const [lockedDate, setLockedDate] = useState<string | null>(null);
@@ -206,13 +210,35 @@ export function CalendarView() {
     return counts;
   }, [filteredTasks]);
 
-  const maxTasks = Math.max(1, ...Object.values(taskCountByDate));
+  useEffect(() => {
+    if (connected && calendarData.length) {
+      void fetchEvents(calendarData[0].date, calendarData[calendarData.length - 1].date);
+    }
+  }, [connected, calendars, calendarData, fetchEvents]);
+
+  const visibleEvents = useMemo(() => {
+    const converted = convertedCalendarEventKeys(tasks);
+    const visibleCalendars = new Set(calendars.filter(c => c.visible).map(c => c.google_calendar_id));
+    return events.filter(e => visibleCalendars.has(e.calendarId) && !deletedEventIds.includes(e.id)
+      && !converted.has(calendarEventKey(e)));
+  }, [events, calendars, deletedEventIds, tasks]);
+
+  const eventsByDate = useMemo(() => Object.fromEntries(calendarData.map(day =>
+    [day.date, visibleEvents.filter(event => eventSpansDate(event, day.date))])),
+  [calendarData, visibleEvents]);
+
 
   const selectedTasks = selectedDate
     ? filteredTasks
       .filter((t) => getTaskScheduleDate(t) === selectedDate)
       .sort((a, b) => (a.time || '').localeCompare(b.time || ''))
     : [];
+
+  const selectedEvents = selectedDate ? visibleEvents.filter(e => eventSpansDate(e, selectedDate)) : [];
+  const agendaRows = [
+    ...selectedTasks.map(task => ({ kind: 'task' as const, task, time: task.time ?? '' })),
+    ...selectedEvents.map(event => ({ kind: 'event' as const, event, time: event.isAllDay ? '' : event.time ?? '' })),
+  ].sort((a, b) => a.time.localeCompare(b.time));
 
   // ─── Interactions matching DayListView ───────────────────
   // Tap to edit; intentional hold → move or persistent carry.
@@ -308,14 +334,15 @@ export function CalendarView() {
       {/* Calendar grid */}
       <motion.div
         key={monthKey}
-        initial={slideDirRef.current === 0 ? false : { opacity: 0.65, x: slideDirRef.current * 24 }}
+        initial={reduced || slideDirRef.current === 0 ? false : { opacity: 0.45, x: slideDirRef.current * 12 }}
         animate={{ opacity: 1, x: swiping ? swipeOffset * 0.25 : 0 }}
-        transition={swiping ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+        transition={swiping || reduced ? { duration: 0 } : { duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
         className="paper-month-grid grid grid-cols-7 touch-pan-y"
         onMouseLeave={() => setHoveredDate(null)}
       >
         {calendarData.map((day, i) => {
           const count = taskCountByDate[day.date] || 0;
+          const eventCount = eventsByDate[day.date]?.length || 0;
           const isToday = day.date === today;
           const isLocked = day.date === lockedDate;
 
@@ -333,6 +360,7 @@ export function CalendarView() {
                 if (isLocked) {
                   // Second tap on locked date → navigate to day view
                   setNavigateToDate(day.date);
+                  setDaySubMode('timeline');
                   setViewMode('day');
                   setLockedDate(null);
                 } else {
@@ -344,10 +372,13 @@ export function CalendarView() {
               data-outside={!day.inMonth || undefined}
               aria-current={isToday ? 'date' : undefined}
               aria-pressed={isLocked}
-              aria-label={`${new Date(day.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}${count ? `, ${count} task${count === 1 ? '' : 's'}` : ''}`}
+              aria-label={`${new Date(day.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}${count ? `, ${count} task${count === 1 ? '' : 's'}` : ''}${eventCount ? `, ${eventCount} calendar event${eventCount === 1 ? '' : 's'}` : ''}`}
             >
               <span className="paper-month-num">{day.day}</span>
-              {count > 0 && <span className="paper-month-count" aria-hidden="true">{count}</span>}
+              {(count > 0 || eventCount > 0) && <span className="paper-month-count" aria-hidden="true">
+                {count > 0 && <span>{count}</span>}
+                {eventCount > 0 && <span className="paper-month-event-count"><Calendar size={11} strokeWidth={1.5} />{eventCount}</span>}
+              </span>}
             </button>
           );
         })}
@@ -384,12 +415,30 @@ export function CalendarView() {
                   <X size={16} strokeWidth={1.5} />
                 </button>
               </div>
-              {selectedTasks.length === 0 ? (
+              {agendaRows.length === 0 ? (
                 <p className="paper-list-empty">Nothing scheduled</p>
               ) : (
                 <div className="paper-list-rows">
-                  {selectedTasks.map((task) => (
-                    <div
+                  {agendaRows.map(row => {
+                    if (row.kind === 'event') {
+                      const { event } = row;
+                      const completed = completedEventIds.includes(event.id);
+                      return (
+                        <button type="button" key={'calendar:' + calendarEventKey(event)}
+                          className="paper-list-row paper-month-event w-full text-left touch-pan-y"
+                          data-completed={completed} aria-label={event.title + ', calendar event'}
+                          onClick={() => setEditingEvent(event.id)}>
+                          <span className="paper-list-time">{event.isAllDay ? 'All day' : event.time ? formatTime12h(event.time).replace(':00', '').toLowerCase() : ''}</span>
+                          <span className="paper-list-title">
+                            <Calendar size={13} strokeWidth={1.5} aria-hidden="true" /> {event.title}
+                            {completed && <span className="paper-list-check" aria-label="Completed" />}
+                          </span>
+                          <span className="paper-list-duration">{!event.isAllDay && event.duration ? formatMinutes(event.duration) : ''}</span>
+                        </button>
+                      );
+                    }
+                    const { task } = row;
+                    return <div
                       key={task.id}
                       onPointerDown={(event) => taskRowPress.begin(event, () => carryPickup(task),
                         task.time && task.type !== 'group' ? (ev) => {
@@ -408,8 +457,8 @@ export function CalendarView() {
                         {task.completed && <span className="paper-list-check" aria-label="Completed" />}
                       </span>
                       <span className="paper-list-duration">{task.duration ? formatMinutes(task.duration) : ''}</span>
-                    </div>
-                  ))}
+                    </div>;
+                  })}
                 </div>
               )}
             </div>

@@ -1,3 +1,4 @@
+import { observeRecovery } from '@/utils/passwordRecovery';
 // Owned-backend auth is opt-in until the production cutover is approved.
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
@@ -18,3 +19,7 @@ export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABL
     autoRefreshToken: true,
   }
 });
+
+if (typeof window !== 'undefined' && window.location.pathname === '/reset-password') {
+  supabase.auth.onAuthStateChange((event, session) => observeRecovery(event, session?.user.id));
+}

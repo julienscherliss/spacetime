@@ -1,7 +1,11 @@
+import { useTaskStudy } from './TaskStudy';
+import { TaskResizeEdge, type ResizeStart } from './TaskResizeEdge';
+import { isPractice, useTutorialStore, WELCOME, MOVE } from '@/tutorial/tutorialStore';
+import { useTaskTap } from '@/hooks/useTaskTap';
 import { bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, TOUCH_CARRY_HOLD_MS, TASK_PRESS_SLOP } from '@/lib/taskPress';
-import { MutableRefObject, useRef, useCallback, useEffect, useState } from 'react';
+import { motionAllowed } from '@/hooks/useScheduleMotion';
+import { MutableRefObject, useLayoutEffect, useRef, useCallback, useEffect, useState } from 'react';
 import { Check } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { useTimezoneStore, getTodayInTz } from '@/store/timezoneStore';
 import { Task, useTaskStore, isTaskStillRecurring } from '@/store/taskStore';
 import { HoldToConfirmRing } from '@/components/HoldToConfirmRing';
@@ -38,7 +42,7 @@ interface TimelineTaskBlockProps {
   dragOffsetRef: MutableRefObject<number>;
   completeTask: (taskId: string) => void;
   handleTaskClick: (taskId: string) => void;
-  handleResizeStart: (e: React.MouseEvent | React.TouchEvent, task: Task, edge: 'top' | 'bottom') => void;
+  handleResizeStart: ResizeStart;
   setDragMsg: (message: string) => void;
   formatDuration: (mins: number) => string;
   hourHeight: number;
@@ -111,12 +115,12 @@ function IconOnlyGlyph({ task }: { task: Task }) {
       />
     );
   }
-  // Fallback: priority dot.
+  // Neutral compact marker when there is no room for a title.
   return (
     <span
       aria-label={task.title}
       className="rounded-full bg-current opacity-60"
-      style={{ width: 6, height: 6 }}
+      style={{ width: 10, height: 2 }}
     />
   );
 }
@@ -126,8 +130,8 @@ export function TimelineTaskBlock({
   top,
   height,
   clippedStartPx = 0,
-  isActive,
-  isLocked,
+  isActive: isCurrent,
+  isLocked: lockedByParent,
   showUnlinkedOutline,
   isResizingThis,
   showTimeLabels,
@@ -151,6 +155,11 @@ export function TimelineTaskBlock({
   leftInsetPx = 0,
   budgetPulseMode = null,
 }: TimelineTaskBlockProps) {
+  const study = useTaskStudy();
+  const isLocked = lockedByParent || !!study?.locked.has(task.id);
+  const indicator = study && !task.completed ? study.indicator(task) : null;
+  const practice = isPractice(task.id);
+  const isActive = isCurrent && !practice;
   const checkInsRollout = useTimezoneStore((s) => s.checkInsRollout);
   const timezone = useTimezoneStore((s) => s.timezone);
   const taskMinutes = task.time ? parseInt(task.time.split(':')[0], 10) * 60 + parseInt(task.time.split(':')[1], 10) : 0;
@@ -161,7 +170,7 @@ export function TimelineTaskBlock({
   const todayStr = getTodayInTz(timezone);
   const isPastDate = task.date < todayStr;
   const isTodayDate = task.date === todayStr;
-  const isOverdue = !task.completed && !!task.time && (isPastDate || (isTodayDate && taskEndMinutes <= nowMinutes));
+  const isOverdue = !practice && !task.completed && !!task.time && (isPastDate || (isTodayDate && taskEndMinutes <= nowMinutes));
   const isDraggingThis = useScheduledDragStore((s) => s.active && s.taskId === task.id);
   const isBundleTarget = useScheduledDragStore((s) => s.active && s.bundleTargetId === task.id);
   const isCarried = useCarryStore((s) => s.carried?.taskId === task.id);
@@ -173,24 +182,21 @@ export function TimelineTaskBlock({
   const flexVisuals = !checkInsRollout && task.priority === 0;
   const semiVisuals = !checkInsRollout && task.priority === 1;
 
-  // Minimal dot rendering mode (set in Visual Themes panel). When on, every
-  // task block uses the same neutral surface and shows the priority color as
-  // a small filled circle next to the title instead of a full color fill.
+  // Keep the stored rendering preference for compatibility; minimal mode
+  // uses neutral task blocks with no priority indicator.
   const dotMode = useColorSchemeStore((s) => s.dotMode);
-  // Pull the active scheme so the dot gets the user's chosen fill colors
-  // even when we bypass the per-priority CSS variables for the block fill.
-  const activeScheme = useColorSchemeStore((s) => s.getActiveScheme());
-  const dotFillRaw = activeScheme.priorities[task.priority as 0 | 1 | 2 | 3]?.fill
-    ?? activeScheme.priorities[0].fill;
-  const dotStrokeRaw = activeScheme.priorities[task.priority as 0 | 1 | 2 | 3]?.stroke
-    ?? activeScheme.priorities[0].stroke;
-  // Always use the scheme's FILL color for the dot so the indicator matches
-  // exactly what the user picked in the theme editor.
-  const dotColor = dotFillRaw;
-
 
   const pointerStartRef = useRef<{ x: number; y: number; pointerId: number; time: number; touch: boolean } | null>(null);
   const elRef = useRef<HTMLDivElement | null>(null);
+  const lastResize = useRef<Keyframe | null>(null);
+  useLayoutEffect(() => {
+    const from = lastResize.current;
+    const box = { top: top + 'px', height: height + 'px' };
+    lastResize.current = isResizingThis ? box : null;
+    if (isResizingThis || !from || !elRef.current?.animate || !motionAllowed()) return;
+    const settle = elRef.current.animate([from, box], { duration: 100, easing: 'ease-out' });
+    return () => settle.cancel();
+  }, [isResizingThis, top, height]);
   const edgeScroll = useRef<ReturnType<typeof createTimelineDragAutoScroll> | null>(null);
   useEffect(() => () => edgeScroll.current?.stop(), [task.id]);
   const touchGuardRef = useRef<(() => void) | null>(null);
@@ -347,6 +353,7 @@ export function TimelineTaskBlock({
     });
 
     // Start pickup hold timer (hold still = pick up into carry mode)
+    if (task.id === WELCOME) return;
     if (!handoff) startPickupTimer();
     else { dragReadyFired.current = true; setDragReady(true); }
   }, [isLocked, isResizingThis, task.id, task.date, task.time, task.duration, task.title, task.linked, task.linkedGroupId, dragOffsetRef, handleTaskClick, startPickupTimer, clippedStartPx]);
@@ -405,7 +412,15 @@ export function TimelineTaskBlock({
       const distance = Math.hypot(dx, dy);
       const elapsed = Date.now() - pointerStartRef.current.time;
 
-      const lockMs = pointerStartRef.current.touch ? TOUCH_DRAG_HOLD_MS : LOCK_MS;
+      if (task.id === WELCOME) {
+        if (distance >= TASK_PRESS_SLOP) {
+          pointerStartRef.current = null;
+          useScheduledDragStore.getState().cancel();
+        }
+        return;
+      }
+
+      const lockMs = pointerStartRef.current.touch ? TOUCH_DRAG_HOLD_MS : task.id === MOVE ? 0 : LOCK_MS;
       // Once a finger starts swiping before the hold, this entire press is
       // navigation, even if it later slows or pauses. Never resurrect it.
       if (elapsed < lockMs) {
@@ -636,21 +651,7 @@ export function TimelineTaskBlock({
       if (!s.active) {
         useScheduledDragStore.getState().cancel();
         if (pendingHandoff.current) { pointerStartRef.current = null; return; }
-        // Defer single click to allow double-click detection
-        if (clickTimerRef.current) {
-          clearTimeout(clickTimerRef.current);
-          clickTimerRef.current = null;
-          handleDoubleComplete();
-        } else {
-          clickTimerRef.current = setTimeout(() => {
-            clickTimerRef.current = null;
-            if (isCompact && onZoomIn) {
-              onZoomIn();
-            } else {
-              handleTaskClick(task.id);
-            }
-          }, 250);
-        }
+        handleTap();
       }
       pointerStartRef.current = null;
       setTimeout(() => { didDragRef.current = false; }, 50);
@@ -698,48 +699,51 @@ export function TimelineTaskBlock({
   const titleLines = height >= titleThreshold + 54 ? 3 : height >= titleThreshold + 29 ? 2 : 1;
   const canShowActiveMeta = !isCompact && height > metaThreshold;
   const canShowFooter = !isCompact && height > footerThreshold;
-  const canShowResizeHandles = !isCompact && height >= 18;
 
   // Double-click/tap to complete
-  const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [completionFlash, setCompletionFlash] = useState(false);
-
   const handleDoubleComplete = useCallback(() => {
-    // Completed library-item blocks (id prefix `lib:`) are synthesized and
-    // don't live in the task store — route to libraryStore.
-    if (task.id.startsWith('lib:')) {
-      const libId = task.id.slice(4);
-      if (task.completed) {
-        useLibraryStore.getState().uncompleteItem(libId);
-        if (navigator.vibrate) navigator.vibrate(20);
-      } else {
-        setCompletionFlash(true);
-        if (navigator.vibrate) navigator.vibrate(20);
-        setTimeout(() => {
-          useLibraryStore.getState().completeItem(libId);
-          setCompletionFlash(false);
-        }, 400);
-      }
+    if (isPractice(task.id)) {
+      useTutorialStore.getState().completePractice(task.id);
       return;
     }
-    if (task.completed) {
-      // Uncomplete
+    if (navigator.vibrate) navigator.vibrate(20);
+    if (task.id.startsWith('lib:')) {
+      const library = useLibraryStore.getState();
+      const id = task.id.slice(4);
+      if (task.completed) library.uncompleteItem(id);
+      else library.completeItem(id);
+    } else if (task.completed) {
       useTaskStore.getState().uncompleteTask(task.id);
-      if (navigator.vibrate) navigator.vibrate(20);
     } else {
-      setCompletionFlash(true);
-      if (navigator.vibrate) navigator.vibrate(20);
-      setTimeout(() => {
-        completeTask(task.id);
-        setCompletionFlash(false);
-      }, 400);
+      completeTask(task.id);
     }
   }, [completeTask, task.id, task.completed]);
+  const handleTap = useTaskTap(task.id, () => {
+    if (isCompact && onZoomIn) onZoomIn();
+    else if (!isPractice(task.id)) handleTaskClick(task.id);
+  }, handleDoubleComplete);
 
   return (
     <div
       ref={elRef}
       data-task-block
+      role={practice ? 'button' : undefined}
+      tabIndex={practice ? 0 : undefined}
+      aria-label={practice ? (task.id === WELCOME ? 'Complete Welcome to Spacetime' : 'Move practice task one hour') : undefined}
+      onKeyDown={practice ? e => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (task.id === WELCOME) handleDoubleComplete();
+        else {
+          const hour = Math.floor(taskMinutes / 60);
+          const next = hour + 1 < useTaskStore.getState().dayEndHour ? hour + 1 : hour - 1;
+          useTutorialStore.getState().move(task.id, task.time, String(next).padStart(2, '0') + ':00');
+        }
+      } : undefined}
+      data-origin={isDraggingThis || isCarried || undefined}
+      aria-hidden={isDraggingThis || isCarried || undefined}
+      data-carrying={isCarried || undefined}
       data-task-id={task.id}
       data-paper-task={dotMode ? 'minimal' : 'color'}
       data-current={isActive && !task.completed}
@@ -776,7 +780,7 @@ export function TimelineTaskBlock({
                   : lockedVisuals
                     ? 'z-[11]' // LOCK sits flat at the bottom of the stack
                     : 'z-10'
-      } ${(isDraggingThis || isCarried) ? 'opacity-0' : 'opacity-100'}`}
+      }`}
       style={(() => {
         const leftBase = leftInsetPx > 0
           ? (showTimeLabels ? `calc(3.25rem + ${leftInsetPx}px)` : `${2 + leftInsetPx}px`)
@@ -791,8 +795,8 @@ export function TimelineTaskBlock({
           WebkitUserSelect: 'none',
           WebkitTouchCallout: 'none',
           userSelect: 'none',
-          transition: 'opacity 200ms, box-shadow 200ms, transform 150ms ease-out',
-          transform: dragReady && !dragActivated.current ? 'scale(1.02)' : undefined,
+          transition: 'box-shadow 120ms, transform 120ms ease-out',
+          transform: dragReady && !dragActivated.current ? 'translateY(-3px)' : undefined,
           boxShadow: dragReady && !dragActivated.current ? '0 4px 12px hsl(var(--primary) / 0.12)' : undefined,
         };
         if (laneCount > 1) {
@@ -862,20 +866,6 @@ export function TimelineTaskBlock({
           boxShadow: 'none',
         }}
       >
-        {!isLocked && canShowResizeHandles && (
-          <div
-            data-touch-ignore
-            onMouseDown={(e) => handleResizeStart(e, task, 'top')}
-            onTouchStart={(e) => handleResizeStart(e, task, 'top')}
-            className="absolute top-0 right-0 cursor-ns-resize z-20 opacity-0 group-hover:opacity-100 touch:opacity-100 flex items-start justify-end pr-1 pt-[2px]"
-            style={{ width: 'var(--ui-resize-w)', height: 'var(--ui-resize-handle)', touchAction: 'none' }}
-          >
-            <svg width="8" height="8" viewBox="0 0 8 8" className="text-muted-foreground/30 group-hover:text-muted-foreground/60 transition-colors">
-              <line x1="1" y1="7" x2="7" y2="1" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-              <line x1="4" y1="7" x2="7" y2="4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-            </svg>
-          </div>
-        )}
 
         <div
           className={`h-full overflow-hidden ${iconOnly || isCompact || shortLabelFits ? 'flex items-center justify-center' : 'flex flex-col justify-between py-1'}`}
@@ -885,13 +875,13 @@ export function TimelineTaskBlock({
             <IconOnlyGlyph task={task} />
           ) : shortLabelFits ? (
             <span
-              className="paper-title paper-label w-full text-left font-normal"
+              className={indicator ? "paper-title study-compact-title" : "paper-title paper-label w-full text-left font-normal"}
               style={{
                 fontSize: height >= 20 ? 'var(--ui-task-title)' : height >= 14 ? '13px' : '11.5px',
                 lineHeight: 1.05,
               }}
             >
-              {task.title}
+              {indicator ? <><span className="paper-label">{task.title}</span>{indicator}</> : task.title}
             </span>
           ) : isCompact ? (
             <div className="h-[2px] w-full rounded-full bg-foreground/20" title={task.title} />
@@ -926,19 +916,8 @@ export function TimelineTaskBlock({
                               : {}),
                         }}
                       >
-                      {dotMode && !checkInsRollout && (
-                        <span
-                          aria-hidden
-                          className="paper-priority mt-1 shrink-0 rounded-full"
-                          style={{
-                            width: 8,
-                            height: 8,
-                            backgroundColor: `hsl(${dotColor})`,
-                          }}
-                          title={`Priority ${task.priority}`}
-                        />
-                      )}
                       <span className="paper-label" style={{ maxBlockSize: titleLines + 'lh' }}>{task.title}</span>
+                      {indicator}
                     </div>
                   )}
                   {canShowActiveMeta && isActive && (
@@ -983,19 +962,8 @@ export function TimelineTaskBlock({
           />
         )}
 
-        {!isLocked && canShowResizeHandles && (
-          <div
-            data-touch-ignore
-            onMouseDown={(e) => handleResizeStart(e, task, 'bottom')}
-            onTouchStart={(e) => handleResizeStart(e, task, 'bottom')}
-            className="absolute bottom-0 right-0 cursor-ns-resize z-20 opacity-0 group-hover:opacity-100 touch:opacity-100 flex items-end justify-end pr-1 pb-[2px]"
-            style={{ width: 'var(--ui-resize-w)', height: 'var(--ui-resize-handle)', touchAction: 'none' }}
-          >
-            <svg width="8" height="8" viewBox="0 0 8 8" className="text-muted-foreground/30 group-hover:text-muted-foreground/60 transition-colors">
-              <line x1="1" y1="1" x2="7" y2="7" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-              <line x1="4" y1="1" x2="7" y2="4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-            </svg>
-          </div>
+        {!isLocked && !practice && (
+          <TaskResizeEdge task={task} height={height} compact={isCompact} onStart={handleResizeStart} />
         )}
       </div>
       {showHoldRing && (
@@ -1006,25 +974,6 @@ export function TimelineTaskBlock({
           </div>
         </div>
       )}
-      <AnimatePresence>
-        {completionFlash && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.8 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 1.1 }}
-            transition={{ duration: 0.35, ease: 'easeOut' }}
-            className="absolute inset-0 flex items-center justify-center z-40 pointer-events-none rounded-[2px] bg-primary/10"
-          >
-            <motion.div
-              initial={{ scale: 0 }}
-              animate={{ scale: 1 }}
-              transition={{ type: 'spring', stiffness: 400, damping: 15 }}
-            >
-              <Check size={24} className="text-primary" strokeWidth={3} />
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }

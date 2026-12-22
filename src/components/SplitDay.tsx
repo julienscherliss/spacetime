@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DayOverviewProps } from '@/components/DayView';
 import { TimelineColumn } from '@/components/TimelineColumn';
 import { timeToMinutes } from '@/hooks/useCurrentTime';
@@ -8,10 +8,11 @@ import { calendarEventKey, convertedCalendarEventKeys } from '@/lib/calendarConv
 import { useTaskStore } from '@/store/taskStore';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
 import { computeEffectiveTimelineWindow } from '@/lib/timelineWindow';
-import { getTimelineScrollContainer, scrollTimelineTo } from '@/lib/scheduleViewport';
+import { getScheduleTopOffset, getScheduleViewportHeight, getTimelineScrollContainer, getTimelineScrollTop, scrollTimelineTo } from '@/lib/scheduleViewport';
+import { getEffectiveMax, HOTKEY_ZOOM_STEP, isTimelineHotkeyBlocked } from '@/hooks/useTimeScale';
 import './splitDay.css';
 
-export function SplitDay({ tasks, date, nowMinutes, isToday, startHour, endHour, expand }: DayOverviewProps) {
+export function SplitDay({ tasks, date, nowMinutes, isToday, startHour, endHour }: DayOverviewProps) {
   const grid = useRef<HTMLDivElement>(null);
   const [space, setSpace] = useState(500);
   const { events, calendars, deletedEventIds } = useCalendarStore();
@@ -29,26 +30,91 @@ export function SplitDay({ tasks, date, nowMinutes, isToday, startHour, endHour,
   // configured hours without forcing the user to scroll immediately.
   const activeDrag = useScheduledDragStore(s => s.active);
   const preferredScale = Math.max(fit ? 32 : 48, Math.floor(space / rows));
-  const lastScale = useRef(preferredScale);
-  if (!activeDrag) lastScale.current = preferredScale;
-  const scale = activeDrag ? lastScale.current : preferredScale;
+  // All zoom requests operate on the same two panes. A minute is relative to
+  // that pane's start, not to a hidden full-day column.
+  const [zoom, setZoom] = useState<{ date: string; minute: number; scale: number } | null>(null);
+  const zoomed = zoom?.date === date ? zoom : null;
+  const desiredScale = Math.max(preferredScale, zoomed?.scale ?? 0);
+  const lastScale = useRef(desiredScale);
+  if (!activeDrag) lastScale.current = desiredScale;
+  const scale = activeDrag ? lastScale.current : desiredScale;
+  const listReturnZoom = useTaskStore(s => s.listReturnZoom);
+  const setListReturnZoom = useTaskStore(s => s.setListReturnZoom);
+  const lastScrolled = useRef<typeof zoom>(null);
+
+  const focusAt = useCallback((minute: number, targetScale?: number) => {
+    const maxScale = Math.max(getEffectiveMax(), preferredScale * 2);
+    setZoom({
+      date,
+      minute: Math.max(0, Math.min(1439, minute)),
+      scale: activeDrag ? scale : Math.max(preferredScale, Math.min(maxScale, targetScale ?? scale * 1.6)),
+    });
+  }, [date, preferredScale, scale, activeDrag]);
+
+  const resetZoom = useCallback(() => {
+    setZoom(null);
+    scrollTimelineTo(0, getTimelineScrollContainer(grid.current));
+  }, []);
+
+  // Requests from Focus, Month, Week and Day lists must reveal their slot in
+  // Split Day too. Consume the transient store request only after mounting.
+  useLayoutEffect(() => {
+    if (!listReturnZoom) return;
+    const start = timeToMinutes(listReturnZoom.taskTime);
+    const end = Math.min(start < 720 ? 720 : 1440, start + listReturnZoom.taskDuration);
+    const pad = Math.min(240, Math.max(75, listReturnZoom.taskDuration * 1.5));
+    focusAt((start + end) / 2, space / Math.max(1, (end - start + 2 * pad) / 60));
+    setListReturnZoom(null);
+  }, [listReturnZoom, focusAt, space, setListReturnZoom]);
+
+  useLayoutEffect(() => {
+    if (!zoomed || lastScrolled.current === zoomed) return;
+    lastScrolled.current = zoomed;
+    const el = grid.current;
+    if (!el) return;
+    const port = getTimelineScrollContainer(el);
+    const origin = zoomed.minute < 720 ? bounds.startHour * 60 : 720;
+    const focalY = el.getBoundingClientRect().top + (zoomed.minute - origin) / 60 * scale;
+    const topOffset = getScheduleTopOffset();
+    const viewportH = getScheduleViewportHeight(topOffset);
+    scrollTimelineTo(getTimelineScrollTop(port) + focalY - topOffset - viewportH / 2, port);
+  }, [zoomed, bounds.startHour, scale]);
 
   useEffect(() => {
-    const focus = () => expand(nowMinutes);
+    const focus = () => focusAt(nowMinutes);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.altKey || isTimelineHotkeyBlocked(e.metaKey || e.ctrlKey)) return;
+      const plus = e.key === '+' || e.key === '=';
+      const minus = e.key === '-' || e.key === '_';
+      if (!plus && !minus && e.key !== '0') return;
+      e.preventDefault();
+      if (activeDrag) return;
+      const next = scale + (plus ? HOTKEY_ZOOM_STEP : -HOTKEY_ZOOM_STEP);
+      if (e.key === '0' || next <= preferredScale) { resetZoom(); return; }
+      const from = (zoomed?.minute ?? nowMinutes) < 720 ? bounds.startHour : 12;
+      const until = from === 12 ? bounds.endHour : 12;
+      const top = getScheduleTopOffset();
+      const center = top + getScheduleViewportHeight(top) / 2;
+      const relative = (center - (grid.current?.getBoundingClientRect().top ?? center)) / scale;
+      focusAt(Math.max(from * 60, Math.min(until * 60 - 1, (from + relative) * 60)), next);
+    };
     const frame = () => {
       setFit(true);
-      scrollTimelineTo(0);
+      resetZoom();
     };
+    window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('fit-to-tasks', frame);
     window.addEventListener('frame-all', frame);
     window.addEventListener('focus-current', focus);
     return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('fit-to-tasks', frame);
       window.removeEventListener('frame-all', frame);
       window.removeEventListener('focus-current', focus);
     };
-  }, [expand, nowMinutes]);
+  }, [focusAt, nowMinutes, resetZoom, zoomed, scale, preferredScale, activeDrag, bounds.startHour, bounds.endHour]);
 
+  const isZoomed = Boolean(zoomed);
   useLayoutEffect(() => {
     const el = grid.current!;
     const header = document.querySelector('[data-schedule-header]');
@@ -72,23 +138,32 @@ export function SplitDay({ tasks, date, nowMinutes, isToday, startHour, endHour,
     window.addEventListener('resize', measure);
     measure();
     return () => { observer.disconnect(); window.removeEventListener('resize', measure); };
-  }, []);
+  }, [isZoomed]);
 
-  // A spread opens the existing full-width Day timeline at the touched time.
+  // A spread enlarges the split grid around the touched pane; a pinch resets it.
+  const pinchContext = useRef({ startHour: bounds.startHour, scale, focusAt, resetZoom });
+  pinchContext.current = { startHour: bounds.startHour, scale, focusAt, resetZoom };
   useLayoutEffect(() => {
     const el = grid.current!;
-    let pinch: { distance: number; minutes: number } | undefined;
+    let pinch: { distance: number; minutes: number; handled: boolean } | undefined;
     function track(e: TouchEvent) {
       if (e.touches.length !== 2) { pinch = undefined; return; }
       const [a, b] = Array.from(e.touches);
       const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      const context = pinchContext.current;
       if (!pinch) {
         const rect = el.getBoundingClientRect();
-        const from = a.clientX + b.clientX < rect.left + rect.right ? bounds.startHour : 12;
-        const hour = from + Math.max(0, (a.clientY + b.clientY - 2 * rect.top) / (2 * scale));
-        pinch = { distance, minutes: Math.min(1439, Math.round(hour * 60)) };
-      } else if (distance > pinch.distance + 24) {
-        expand(pinch.minutes);
+        const morning = a.clientX + b.clientX < rect.left + rect.right;
+        const from = morning ? context.startHour : 12;
+        const until = morning ? 720 : 1440;
+        const hour = from + Math.max(0, (a.clientY + b.clientY - 2 * rect.top) / (2 * context.scale));
+        pinch = { distance, minutes: Math.min(until - 1, Math.round(hour * 60)), handled: false };
+      } else if (!pinch.handled && distance > pinch.distance + 24) {
+        pinch.handled = true;
+        context.focusAt(pinch.minutes);
+      } else if (!pinch.handled && distance < pinch.distance - 24) {
+        pinch.handled = true;
+        context.resetZoom();
       }
       if (e.cancelable) e.preventDefault();
     }
@@ -102,7 +177,7 @@ export function SplitDay({ tasks, date, nowMinutes, isToday, startHour, endHour,
       el.removeEventListener('touchend', track);
       el.removeEventListener('touchcancel', track);
     };
-  }, [bounds.startHour, expand, scale]);
+  }, []);
 
   // Choose the current task once for the whole date so both visible pieces
   // of a noon-spanning task share the same identity and styling.
@@ -119,9 +194,10 @@ export function SplitDay({ tasks, date, nowMinutes, isToday, startHour, endHour,
     <div className="split-day">
       <div className="split-day-head">
         {panes.map(({ label, from, until }) => (
-          <button type="button" key={label} onClick={() => expand((from + until - 1) * 30)}
+          <button type="button" key={label} onClick={() => focusAt((from + until) * 30)}
             title={'Expand ' + label.toLowerCase()}>{label}</button>
         ))}
+        {zoomed && <button type="button" className="split-day-reset" onClick={resetZoom}>Exit zoom</button>}
       </div>
       <div className="split-day-grid" ref={grid}>
         {panes.map(({ label, from, until }) => {
@@ -138,8 +214,9 @@ export function SplitDay({ tasks, date, nowMinutes, isToday, startHour, endHour,
               <div className="split-day-track" style={{ top: (bounds.startHour - from) * scale }}>
                 <TimelineColumn date={date} tasks={visibleTasks} nowMinutes={nowMinutes}
                   isToday={isToday} activeTaskIdOverride={activeTaskId} hourHeight={scale} {...bounds} visibleHours={{ from, until }}
-                  onZoomToCluster={cluster => expand(cluster.startMin)} />
+                  onZoomToCluster={(_, targetScale, minute) => focusAt(Math.max(from * 60, Math.min(until * 60 - 1, minute)), targetScale)} />
               </div>
+              {until === 12 && <div className="split-day-noon"><span>12 PM</span><span className="split-day-noon-line" /></div>}
             </section>
           );
         })}

@@ -183,8 +183,7 @@ const DARK_PRESETS: ColorScheme[] = [
 export const ALL_PRESETS = [...LIGHT_PRESETS, ...DARK_PRESETS];
 
 // ── Minimal-mode presets (julienscherliss curated) ───────────────
-// Used when dotMode is enabled. Same list applies in both light & dark
-// (the dot indicator reads from the priority fill regardless of mode).
+// Used in minimal mode (legacy dotMode preference). Same list applies in both light & dark.
 
 const MINIMAL_PRESETS: ColorScheme[] = [
   {

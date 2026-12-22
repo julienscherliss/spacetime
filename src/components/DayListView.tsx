@@ -1,6 +1,7 @@
+import { ScheduleRows } from './ScheduleRows';
+import { useScheduleMotion } from '@/hooks/useScheduleMotion';
 import { useTaskRowPress } from '@/hooks/useTaskRowPress';
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { motion } from 'framer-motion';
 import { useTaskStore, Task } from '@/store/taskStore';
 import { useTouchDragStore } from '@/store/touchDragStore';
 import { useCalendarStore } from '@/store/calendarStore';
@@ -78,6 +79,7 @@ export function DayListView() {
   const { minutes: nowMinutes } = useCurrentTime(30000);
   const showCompletedTasks = useTimezoneStore((s) => s.showCompletedTasks);
   const [selectedDate, _setSelectedDate] = useState(navigateToDate || currentDate || today);
+  const dateMotion = useScheduleMotion(selectedDate, 'date');
 
   const setSelectedDate = useCallback((dateOrFn: string | ((prev: string) => string)) => {
     _setSelectedDate(prev => {
@@ -346,7 +348,7 @@ export function DayListView() {
 
       {/* Task list */}
       <div
-        className="py-2"
+        ref={dateMotion} className="py-2"
         style={{
           transform: swiping ? `translateX(${swipeOffset * 0.3}px)` : 'none',
         }}
@@ -356,7 +358,8 @@ export function DayListView() {
             <p className="paper-list-empty">Nothing scheduled</p>
           </div>
         ) : (
-          <div className="flex flex-col">
+          <div className="relative flex flex-col">
+            <ScheduleRows key={selectedDate} stagger>
             {(() => {
               // Compute insertion index for the standalone NOW marker (only on today).
               // If we're currently inside a task, don't render a standalone marker;
@@ -415,17 +418,11 @@ export function DayListView() {
                         showLabel={false}
                       />
                     )}
-                    <motion.div
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: i * 0.03 }}
-                    >
-                      <GroupListRow
-                        group={task}
-                        onGroupTap={(id) => setEditingTask(id)}
-                        renderChild={(child) => renderTaskRow(child, true)}
-                      />
-                    </motion.div>
+                    <GroupListRow
+                      group={task}
+                      onGroupTap={(id) => setEditingTask(id)}
+                      renderChild={(child) => renderTaskRow(child, true)}
+                    />
                     {gapMinutes > 0 && next && !nextRowShowsNowMarker && (
                       <InsertGapButton
                         gapMinutes={gapMinutes}
@@ -457,13 +454,7 @@ export function DayListView() {
                       showLabel={false}
                     />
                   )}
-                  <motion.div
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: i * 0.03 }}
-                  >
-                    {renderTaskRow(task, false)}
-                  </motion.div>
+                  {renderTaskRow(task, false)}
                   {gapMinutes > 0 && next && !nextRowShowsNowMarker && (
                     <InsertGapButton
                       gapMinutes={gapMinutes}
@@ -484,6 +475,7 @@ export function DayListView() {
               );
               });
             })()}
+            </ScheduleRows>
           </div>
         )}
       </div>

@@ -1,3 +1,4 @@
+import { tagHierarchy } from '@/lib/tagHierarchy';
 import { useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
@@ -210,7 +211,7 @@ export function AnalyticsPanel({ open, onClose }: Props) {
           ))}
           {categories.some(c => !c.archived) && <p className="paper-pop-label">Tags</p>}
           {categories.filter(c => !c.archived).map(c => (
-            <MenuOption key={c.value} checked={filters.tags.includes(c.value)} depth={c.value.split('/').length - 1}
+            <MenuOption key={c.value} checked={filters.tags.includes(c.value)} depth={tagHierarchy(categories).depth(c.value) - 1}
               onClick={() => setFilters(f => ({ ...f, tags: f.tags.includes(c.value) ? f.tags.filter(t => t !== c.value) : [...f.tags, c.value] }))}>
               {c.label.split('/').pop()?.trim()}
             </MenuOption>

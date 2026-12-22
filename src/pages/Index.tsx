@@ -1,5 +1,12 @@
+import { consumeCalendarRedirect } from '@/utils/calendarRedirect';
+import { toast } from 'sonner';
+import { APP_ENTRY_REFRESH, type EntryRefreshEvent } from '@/lib/appActivity';
+import { useScheduleMotion } from '@/hooks/useScheduleMotion';
 import '@/schedule.css';
-import { useState, useEffect } from 'react';
+import { useTaskStudy } from '@/components/TaskStudy';
+import { TaskReminders, useReminderTasks } from '@/components/TaskReminders';
+import { AppEntryAccountContext } from '@/hooks/useAppEntryNavigation';
+import { useState, useEffect, useContext } from 'react';
 import { useAppEntryNavigation } from '@/hooks/useAppEntryNavigation';
 import { useTaskStore } from '@/store/taskStore';
 import { useCalendarStore } from '@/store/calendarStore';
@@ -12,7 +19,6 @@ import { isNativePlatform } from '@/utils/nativePlatform';
 import { FocusView } from '@/components/FocusView';
 import { DayView } from '@/components/DayView';
 import { DayListView } from '@/components/DayListView';
-import Sequencer from '@/pages/Sequencer';
 import { WeekView } from '@/components/WeekView';
 import { WeekListView } from '@/components/WeekListView';
 import { CalendarView } from '@/components/CalendarView';
@@ -38,30 +44,30 @@ import { BillingPanel } from '@/components/billing/BillingPanel';
 import { SubtagBillingPrompt } from '@/components/billing/SubtagBillingPrompt';
 import { useBillingSubtagWatcher } from '@/hooks/useBillingSubtagWatcher';
 import { Paywall } from '@/components/Paywall';
-import { useSubscription } from '@/hooks/useSubscription';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useCurrentSubscription } from '@/hooks/useSubscription';
 import { useNativeNotifications } from '@/hooks/useNativeNotifications';
 import { useForegroundReminders } from '@/hooks/useForegroundReminders';
 import { useLiveActivities } from '@/hooks/useLiveActivities';
 import { TutorialRoot } from '@/tutorial/TutorialRoot';
-import { useTutorialStore } from '@/tutorial/tutorialStore';
 import { FeedbackModal } from '@/components/FeedbackModal';
 import { installUndoShortcuts } from '@/lib/undoHistory';
 
 const Index = () => {
   const viewMode = useTaskStore((s) => s.viewMode);
+  const viewMotion = useScheduleMotion(viewMode, 'view');
   const daySubMode = useTaskStore((s) => s.daySubMode);
   const weekSubMode = useTaskStore((s) => s.weekSubMode);
   const moveOverdueToWaitingRoom = useTaskStore((s) => s.moveOverdueToWaitingRoom);
   const librarySidebarOpen = useLibraryStore((s) => s.panelOpen && s.sidebarMode);
   const checkInsRollout = useTimezoneStore((s) => s.checkInsRollout);
-  useNativeNotifications();
-  useForegroundReminders();
+  const reminderTasks = useReminderTasks();
+  useNativeNotifications(reminderTasks);
+  useForegroundReminders(reminderTasks);
   useLiveActivities();
   useBillingSubtagWatcher();
   const [waitingOpen, setWaitingOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsFocusSection, setSettingsFocusSection] = useState<'day-window' | null>(null);
+  const [settingsFocusSection, setSettingsFocusSection] = useState<'day-window' | 'account' | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiveFocus, setArchiveFocus] = useState<ArchiveFocus | null>(null);
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
@@ -69,7 +75,7 @@ const Index = () => {
   const [helpOpen, setHelpOpen] = useState(false);
   const [subscribeOpen, setSubscribeOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const { trialDaysLeft, cancellingDaysLeft, subscription, refresh: refreshSub } = useSubscription();
+  const { trialDaysLeft, subscription, refresh: refreshSub } = useCurrentSubscription();
   const [helpSection, setHelpSection] = useState<string | undefined>();
 
   // Switch tabs from the top of the new view so scroll offset in Month/List never clips Day/Week headers.
@@ -77,24 +83,31 @@ const Index = () => {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, [viewMode]);
 
-  // Handle Google Calendar OAuth callback. The connection is now keyed to the
-  // signed-in user, so we no longer need to copy `state` into localStorage.
+  const accountId = useContext(AppEntryAccountContext);
   useEffect(() => installUndoShortcuts(), []);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const code = params.get('code');
-    if (code) {
-      window.history.replaceState({}, '', window.location.pathname);
-      void useCalendarStore.getState().handleAuthCallback(code);
-    } else {
-      void useCalendarStore.getState().checkStatus();
+    if (!accountId || import.meta.env.MODE === 'sample') return;
+    const result = consumeCalendarRedirect(new URLSearchParams(window.location.search), accountId);
+    if (result) {
+      const query = result.clean.toString();
+      window.history.replaceState(window.history.state, '', window.location.pathname +
+        (query ? '?' + query : '') + window.location.hash);
+      if (result.code) {
+        void useCalendarStore.getState().handleAuthCallback(result.code);
+        return;
+      }
+      if (result.cancelled) toast.message('Calendar connection canceled.');
+      else toast.error('Couldn’t confirm this calendar connection. Try connecting again from Settings.');
     }
-  }, []);
+    void useCalendarStore.getState().checkStatus();
+  }, [accountId]);
 
   // Week starts in the editable grid on every device.
   useEffect(() => {
     const s = useTaskStore.getState();
+    if (s.daySubMode === 'sequencer') s.setDaySubMode('timeline');
+    if (s.dayToggleTarget === 'sequencer') s.setDayToggleTarget('list');
     // Week sub-mode: only set a default on the very first app entry; otherwise
     // respect whatever the user last switched to.
     if (!s.hasInitializedSubModes) {
@@ -131,7 +144,7 @@ const Index = () => {
   useEffect(() => {
     const handler = () => setSettingsOpen((o) => !o);
     const openTargeted = (e: Event) => {
-      const detail = (e as CustomEvent<{ section?: 'day-window' }>).detail;
+      const detail = (e as CustomEvent<{ section?: 'day-window' | 'account' }>).detail;
       setSettingsFocusSection(detail?.section ?? null);
       setSettingsOpen(true);
     };
@@ -139,6 +152,11 @@ const Index = () => {
       setSettingsOpen(false);
       setSettingsFocusSection(null);
     };
+    if (location.hash === '#account' ||
+        (import.meta.env.MODE === 'sample' && new URLSearchParams(location.search).get('preview') === 'accounts')) {
+      setSettingsFocusSection('account');
+      setSettingsOpen(true);
+    }
     window.addEventListener('toggle-settings', handler);
     window.addEventListener('open-settings', openTargeted);
     window.addEventListener('close-settings', close);
@@ -259,14 +277,12 @@ const Index = () => {
       <TutorialRoot />
 
 
-      <div key={viewMode}>
+      <div ref={viewMotion} key={viewMode}>
         {viewMode === 'focus' && <FocusView />}
         {viewMode === 'day' && (
           daySubMode === 'list'
             ? <DayListView />
-            : daySubMode === 'sequencer'
-              ? <Sequencer embedded />
-              : <DayView />
+            : <DayView />
         )}
         {viewMode === 'week' && (weekSubMode === 'list' ? <WeekListView /> : <WeekView />)}
         {viewMode === 'calendar' && <CalendarView />}
@@ -299,34 +315,34 @@ const Index = () => {
       <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
 
       {/* Subscribe dialog */}
-      <AnimatePresence>
-        {subscribeOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[100] bg-background/80 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={() => setSubscribeOpen(false)}
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <Paywall
-                trialDaysLeft={trialDaysLeft}
-                trialExpired={false}
-                onAccessGranted={() => { refreshSub(); setSubscribeOpen(false); }}
-                subscriptionStatus={subscription?.status}
-                cancellingDaysLeft={cancellingDaysLeft}
-              />
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {subscribeOpen && subscription && (
+        <Paywall
+          trialDaysLeft={trialDaysLeft}
+          trialExpired={false}
+          onClose={() => setSubscribeOpen(false)}
+          onAccessGranted={() => { refreshSub(); setSubscribeOpen(false); }}
+          subscription={subscription}
+        />
+      )}
     </div>
   );
 };
 
-export default Index;
+export default function Schedule() {
+  const account = useContext(AppEntryAccountContext);
+  const preview = useTaskStudy();
+  useEffect(() => {
+    if (!account || import.meta.env.MODE === 'sample') return;
+    const resume = (event: Event) => {
+      const { userId, phase } = (event as CustomEvent<EntryRefreshEvent>).detail;
+      if (userId !== account || phase !== 'finish') return;
+      const calendar = useCalendarStore.getState();
+      if (!calendar.lastFetchedAt || Date.now() - calendar.lastFetchedAt >= 300000) {
+        void calendar.checkStatus();
+      }
+    };
+    window.addEventListener(APP_ENTRY_REFRESH, resume);
+    return () => window.removeEventListener(APP_ENTRY_REFRESH, resume);
+  }, [account]);
+  return preview ? <Index /> : <TaskReminders key={account} account={account}><Index /></TaskReminders>;
+}

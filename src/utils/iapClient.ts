@@ -32,9 +32,9 @@ function ensureAvailable() {
 }
 
 /** POST a signed Apple JWS transaction to our verifier edge function. */
-export async function verifyAppleTransaction(signedTransaction: string) {
+export async function verifyAppleTransaction(signedTransaction: string, owner: string) {
   const { data: { session } } = await supabase.auth.getSession();
-  if (!session) throw new Error('Not signed in');
+  if (!owner || session?.user.id !== owner) throw new Error('Sign in to the account used to purchase.');
   const projectId = import.meta.env.VITE_SUPABASE_PROJECT_ID;
   const res = await fetch(
     `https://${projectId}.supabase.co/functions/v1/apple-iap-verify`,
@@ -52,40 +52,27 @@ export async function verifyAppleTransaction(signedTransaction: string) {
   return json as { ok: true; expiresAt: string | null; status: string };
 }
 
-/** Pick the signed JWS payload (StoreKit 2). Falls back to legacy receipt. */
-function extractSignedPayload(tx: any): string | null {
-  return (
-    tx?.jwsRepresentation ||
-    tx?.signedTransaction ||
-    tx?.receipt ||
-    tx?.transactionReceipt ||
-    null
-  );
+/** Use Apple's formatted storefront prices. A missing product cannot be sold. */
+export async function loadApplePrices(): Promise<Partial<Record<IapPlan, string>>> {
+  ensureAvailable();
+  const { products } = await NativePurchases.getProducts({
+    productIdentifiers: Object.values(IAP_PRODUCT_IDS), productType: PURCHASE_TYPE.SUBS,
+  });
+  const prices: Partial<Record<IapPlan, string>> = {};
+  for (const plan of ['monthly', 'yearly'] as const) {
+    const price = products.find(p => p.identifier === IAP_PRODUCT_IDS[plan])?.priceString?.trim();
+    if (price) prices[plan] = price;
+  }
+  return prices;
 }
 
 /** Trigger StoreKit purchase + verify with our backend. */
 export async function purchasePlan(plan: IapPlan) {
   ensureAvailable();
   const productIdentifier = IAP_PRODUCT_IDS[plan];
-  console.log('[IAP] purchasePlan requesting productIdentifier:', productIdentifier);
-
-  // Best-effort: log the products StoreKit can actually see, to diagnose
-  // App Store Connect propagation / capability / agreement issues.
-  try {
-    const anyNP = NativePurchases as any;
-    if (typeof anyNP.getProducts === 'function') {
-      const probe = await anyNP.getProducts({
-        productIdentifiers: [IAP_PRODUCT_IDS.monthly, IAP_PRODUCT_IDS.yearly],
-      });
-      console.log('[IAP] StoreKit returned products:', probe);
-    }
-  } catch (probeErr) {
-    console.warn('[IAP] getProducts probe failed (non-fatal):', probeErr);
-  }
-
   const { data: { user }, error: userError } = await supabase.auth.getUser();
   if (userError || !user) throw new Error('Not signed in');
-  let tx: any;
+  let tx: Awaited<ReturnType<typeof NativePurchases.purchaseProduct>>;
   try {
     tx = await NativePurchases.purchaseProduct({
       productIdentifier,
@@ -95,7 +82,6 @@ export async function purchasePlan(plan: IapPlan) {
     });
   } catch (err: any) {
     const raw = err?.message || err?.errorMessage || String(err);
-    console.error('[IAP] purchaseProduct failed for', productIdentifier, raw);
     if (/cannot find product/i.test(raw)) {
       throw new Error(
         'This subscription is temporarily unavailable. Apple may still be ' +
@@ -105,15 +91,17 @@ export async function purchasePlan(plan: IapPlan) {
     }
     throw err;
   }
-  console.log('[IAP] purchaseProduct succeeded:', { productIdentifier, hasJws: !!tx?.jwsRepresentation });
-  const signed = extractSignedPayload(tx);
+  const signed = tx.jwsRepresentation;
   if (!signed) throw new Error('Purchase did not return a signed transaction');
-  return verifyAppleTransaction(signed);
+  return verifyAppleTransaction(signed, user.id);
 }
 
 /** Restore only current Apple entitlements, verified again by our backend. */
 export async function restorePurchases() {
   ensureAvailable();
+  const { data: { session } } = await supabase.auth.getSession();
+  const owner = session?.user.id;
+  if (!owner) throw new Error('Sign in before restoring purchases.');
   let syncError: unknown;
   try {
     await NativePurchases.restorePurchases();
@@ -135,7 +123,7 @@ export async function restorePurchases() {
     const signed = p?.jwsRepresentation;
     if (!signed) continue;
     try {
-      const verified = await verifyAppleTransaction(signed);
+      const verified = await verifyAppleTransaction(signed, owner);
       if (['active', 'cancelling'].includes(verified.status)) restored++;
     } catch (err) {
       verificationError = err;
@@ -151,24 +139,29 @@ export async function restorePurchases() {
  * (renewals, refunds, ask-to-buy approvals) to the backend.
  * Safe no-op when the plugin isn't available.
  */
-export function startTransactionListener() {
-  if (!isIAPAvailable()) return () => {};
+export function startTransactionListener(owner: string, refresh: () => Promise<void>) {
+  if (!owner || !isIAPAvailable()) return () => {};
   let active = true;
-  const subPromise = NativePurchases.addListener(
-    'transactionUpdated',
-    async (tx: any) => {
-      if (!active) return;
-      const signed = extractSignedPayload(tx);
-      if (!signed) return;
-      try {
-        await verifyAppleTransaction(signed);
-      } catch (err) {
-        console.error('[IAP listener] verify failed', err);
-      }
-    },
-  );
+  const inFlight = new Set<string>();
+  const listener = NativePurchases.addListener('transactionUpdated', async tx => {
+    // Unattributed legacy purchases require an explicit Restore. Never claim
+    // one silently just because someone else signed in on a shared phone.
+    const signed = tx.jwsRepresentation;
+    if (!active || !signed || tx.appAccountToken?.toLowerCase() !== owner.toLowerCase() ||
+        !Object.values(IAP_PRODUCT_IDS).some(id => id === tx.productIdentifier) ||
+        inFlight.has(tx.transactionId)) return;
+    inFlight.add(tx.transactionId);
+    try {
+      await verifyAppleTransaction(signed, owner);
+      if (active) await refresh();
+    } catch {
+      // Keep the last verified state. The regular lookup and Restore can retry.
+    } finally {
+      inFlight.delete(tx.transactionId);
+    }
+  }).catch(() => null);
   return () => {
     active = false;
-    subPromise.then((sub: any) => sub?.remove?.()).catch(() => {});
+    void listener.then(handle => handle?.remove()).catch(() => {});
   };
 }

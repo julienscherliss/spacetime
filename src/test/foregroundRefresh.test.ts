@@ -15,6 +15,31 @@ function fixture() {
   return { coordinator, flush, load, entry, switchAccount: () => { current = false; } };
 }
 describe('foreground refresh ordering', () => {
+  it('defers a hidden reconnect to the next real foreground event', async () => {
+    const h = fixture();
+    await h.coordinator.activity(false);
+    h.flush.mockClear();
+    await h.coordinator.reconnect();
+    expect(h.flush).not.toHaveBeenCalled();
+    expect(h.load).not.toHaveBeenCalled();
+    await h.coordinator.activity(true);
+    expect(h.flush).toHaveBeenCalledOnce();
+    expect(h.load).toHaveBeenCalledOnce();
+  });
+
+  it.each(['account', 'dispose'])('abandons a reconnect after %s changes during a save', async kind => {
+    const h = fixture();
+    const pending = deferred();
+    h.flush.mockReturnValue(pending.promise);
+    const reconnected = h.coordinator.reconnect();
+    await vi.waitFor(() => expect(h.flush).toHaveBeenCalledOnce());
+    if (kind === 'account') h.switchAccount(); else h.coordinator.dispose();
+    pending.resolve(true);
+    await reconnected;
+    expect(h.load).not.toHaveBeenCalled();
+    expect(h.entry).not.toHaveBeenCalled();
+  });
+
   it('deduplicates active events, flushes before reading, and finishes once', async () => {
     const h = fixture();
     await h.coordinator.activity(true);

@@ -1,12 +1,14 @@
 /* nav v2 */
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useViewDot } from '@/hooks/useScheduleMotion';
+import { useState, useContext, useRef, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useTaskStore, ViewMode, DaySubMode, WeekSubMode } from '@/store/taskStore';
+import { useTaskStore, ViewMode } from '@/store/taskStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useTimezoneStore, getTzAbbr } from '@/store/timezoneStore';
-import { useAuth } from '@/hooks/useAuth';
+import { DeviceSignOutContext } from '@/hooks/deviceSignOut';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { useSubscription } from '@/hooks/useSubscription';
+import { planSummary } from '@/lib/planSummary';
+import { useCurrentSubscription } from '@/hooks/useSubscription';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import {
   Focus, List, CalendarDays, Grid3X3, Repeat,
@@ -35,7 +37,6 @@ export function AppNav() {
   const setDaySubMode = useTaskStore((s) => s.setDaySubMode);
   const weekSubMode = useTaskStore((s) => s.weekSubMode);
   const setWeekSubMode = useTaskStore((s) => s.setWeekSubMode);
-  const dayToggleTarget = useTaskStore((s) => s.dayToggleTarget);
   const routinesEnabled = useTaskStore((s) => s.routinesEnabled);
   const toggleRoutines = useTaskStore((s) => s.toggleRoutines);
   const libPanelOpen = useLibraryStore((s) => s.panelOpen);
@@ -79,11 +80,13 @@ export function AppNav() {
       return due <= limit;
     }).length;
   });
-  const { signOut } = useAuth();
-  const { subscription, trialDaysLeft, cancellingDaysLeft, isAdmin } = useSubscription();
+  const signOut = useContext(DeviceSignOutContext);
+  const { subscription, isAdmin } = useCurrentSubscription();
+  const planBadge = subscription && planSummary(subscription).badge;
   const [newUserCount, setNewUserCount] = useState(0);
   const waitingCount = useTaskStore((s) => s.tasks.filter(isLimboTask).length);
   const isMobile = useIsMobile();
+  const tabBar = useViewDot(isMobile && libPanelOpen ? views.length : views.findIndex(v => v.mode === viewMode));
   const [moreOpen, setMoreOpen] = useState(false);
   const [titleReviewOpen, setTitleReviewOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
@@ -134,13 +137,13 @@ export function AppNav() {
     <div className="py-1">
       {!isMobile && (viewMode === 'week' || viewMode === 'day') && (
         <div className="paper-formats">
-          {(viewMode === 'week' ? ['timeline', 'list'] as const : ['timeline', 'list', 'sequencer'] as const).map(mode => (
+          {(['timeline', 'list'] as const).map(mode => (
             <button key={mode} aria-pressed={mode === (viewMode === 'week' ? weekSubMode : daySubMode)}
               onClick={() => {
-                if (viewMode === 'week' && mode !== 'sequencer') setWeekSubMode(mode);
+                if (viewMode === 'week') setWeekSubMode(mode);
                 else setDaySubMode(mode);
                 setMoreOpen(false);
-              }}>{mode === 'timeline' ? 'Grid' : mode === 'list' ? 'List' : 'Sequencer'}</button>
+              }}>{mode === 'timeline' ? (viewMode === 'day' ? 'Split day' : 'Grid') : 'List'}</button>
           ))}
         </div>
       )}
@@ -191,12 +194,12 @@ export function AppNav() {
       <TitleAIStatus />
       <OverflowItem icon={<List size={18} strokeWidth={1.5} />} label="Review upcoming titles" onClick={() => { setMoreOpen(false); setTitleReviewOpen(true); }} />
       <div className="border-t border-border/40 my-1" />
-      <OverflowItem
+      {signOut && <OverflowItem
         icon={<LogOut size={18} strokeWidth={1.5} />}
-        label="Sign out"
+        label="Sign out on this device"
         onClick={() => { signOut(); setMoreOpen(false); }}
         destructive
-      />
+      />}
     </div>
   );
 
@@ -236,7 +239,7 @@ export function AppNav() {
             ) : <div className="w-[40px]" />}
 
             {/* View tabs — primary action */}
-            <div className="paper-tabbar flex items-center">
+            <div ref={tabBar} className="paper-tabbar flex items-center">
               {views.map(({ mode, icon: Icon, label }) => (
                 <button
                   key={mode}
@@ -247,7 +250,7 @@ export function AppNav() {
                       return;
                     }
                     if (mode === 'day' && viewMode === 'day') {
-                      setDaySubMode(daySubMode === 'timeline' ? dayToggleTarget : 'timeline');
+                      setDaySubMode(daySubMode === 'timeline' ? 'list' : 'timeline');
                       return;
                     }
                     if (mode === 'week' && viewMode === 'week') {
@@ -260,7 +263,7 @@ export function AppNav() {
                   className="paper-tab"
                 >
                   <Icon size={19} strokeWidth={1.5} />
-                  <span>{label}</span>
+                  <span>{label}</span><i aria-hidden="true" className="view-dot" />
                 </button>
               ))}
               {/* Library tab — sits alongside view tabs */}
@@ -273,7 +276,7 @@ export function AppNav() {
                 className="paper-tab"
               >
                 <CircleDashed size={19} strokeWidth={1.5} />
-                <span>Space</span>
+                <span>Space</span><i aria-hidden="true" className="view-dot" />
                 {libUrgentCount > 0 && <span className="paper-count" aria-hidden="true">{libUrgentCount}</span>}
               </button>
             </div>
@@ -305,54 +308,23 @@ export function AppNav() {
           <button className="sample-reset" title="Sample data only. Reload to reset the week." onClick={() => location.reload()}>Sample ↺</button>
         )}
       </div>
-      <div className="paper-views">
+      <div ref={tabBar} className="paper-views">
         {views.map(({mode,label}) => (
           <button key={mode} aria-current={viewMode === mode ? 'page' : undefined}
             title={viewMode === mode && (mode === 'week' || mode === 'day') ? 'Switch layout' : undefined}
             onClick={() => {
-              if (mode === 'day' && viewMode === mode) setDaySubMode(daySubMode === 'timeline' ? dayToggleTarget : 'timeline');
+              if (mode === 'day' && viewMode === mode) setDaySubMode(daySubMode === 'timeline' ? 'list' : 'timeline');
               else if (mode === 'week' && viewMode === mode) setWeekSubMode(weekSubMode === 'timeline' ? 'list' : 'timeline');
               else setViewMode(mode);
-            }}>{label}</button>
+            }}>{label}<i aria-hidden="true" className="view-dot" /></button>
         ))}
       </div>
       <div className="paper-tools">
-          {/* Trial indicator — clickable to open subscription */}
-          {subscription?.status === 'trialing' && trialDaysLeft > 0 && (
-            <button
-              onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
-              className="paper-nav-note"
-            >
-              Trial · {trialDaysLeft} {trialDaysLeft === 1 ? 'day' : 'days'} left
+          {planBadge && (
+            <button onClick={() => window.dispatchEvent(new Event('toggle-subscribe'))} className="paper-nav-note">
+              {planBadge}
             </button>
           )}
-
-          {/* Active subscription — show countdown when ≤7 days until renewal */}
-          {subscription?.status === 'active' && subscription.current_period_end && !subscription.lifetime_access && (() => {
-            const end = new Date(subscription.current_period_end);
-            const now = new Date();
-            const daysLeft = Math.max(0, Math.ceil((end.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
-            if (daysLeft > 7 || daysLeft <= 0) return null;
-            return (
-              <button
-                onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
-                className="paper-nav-note"
-              >
-                Renews in {daysLeft} {daysLeft === 1 ? 'day' : 'days'}
-              </button>
-            );
-          })()}
-
-          {/* Cancelling indicator — shows days remaining */}
-          {subscription?.status === 'cancelling' && cancellingDaysLeft > 0 && cancellingDaysLeft <= 7 && (
-            <button
-              onClick={() => window.dispatchEvent(new CustomEvent('toggle-subscribe'))}
-              className="paper-nav-note"
-            >
-              Ends in {cancellingDaysLeft} {cancellingDaysLeft === 1 ? 'day' : 'days'}
-            </button>
-          )}
-
 
         {viewMode !== 'focus' && !hasTimelineLayout && waitingCount > 0 && (
           <button type="button" onClick={openLimbo} aria-label={`Open Limbo, ${waitingCount} overdue`}>Limbo</button>

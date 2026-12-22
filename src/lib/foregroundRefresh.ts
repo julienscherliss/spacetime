@@ -12,6 +12,17 @@ export function createForegroundRefresh(options: {
   let backgroundFlush = Promise.resolve(true);
   const current = (id: number) => !disposed && active && id === generation && options.isCurrent();
   return {
+    // Reconnecting isn't a new app entry. Serialize it with foreground work
+    // without navigating, and let the next resume cover a hidden device.
+    reconnect() {
+      const id = generation;
+      if (!current(id)) return queue;
+      queue = queue.then(async () => {
+        if (!current(id) || !await options.flush() || !current(id)) return;
+        await options.load();
+      }).catch(() => { /* Keep the in-memory copy until the next retry. */ });
+      return queue;
+    },
     activity(isActive: boolean) {
       if (disposed || active === isActive) return queue;
       active = isActive;

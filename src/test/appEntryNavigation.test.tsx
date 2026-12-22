@@ -1,3 +1,4 @@
+import { queueTaskPushTap, clearTaskPushTaps } from '@/lib/taskPushTapQueue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
@@ -37,7 +38,7 @@ function Entry({ blocked, showFocus, showDay }: { blocked: boolean; showFocus: b
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.useFakeTimers(); vi.setSystemTime(new Date('2026-10-06T17:15:00Z'));
-  localStorage.clear(); window.history.replaceState(null, '', '/app');
+  clearTaskPushTaps(); localStorage.clear(); window.history.replaceState(null, '', '/app');
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
   useTimezoneStore.setState({ timezone: 'America/Los_Angeles' });
   useTaskStore.setState({ tasks: [active], viewMode: 'week', daySubMode: 'sequencer',
@@ -58,7 +59,7 @@ describe('entry navigation integration', () => {
     const view = render(<StrictMode><Harness user={null}/></StrictMode>);
     expect(useTaskStore.getState().viewMode).toBe('week');
     view.rerender(<StrictMode><Harness/></StrictMode>);
-    expect(useTaskStore.getState()).toMatchObject({ viewMode: 'focus', focusEntryPanel: 'completed' });
+    expect(useTaskStore.getState()).toMatchObject({ viewMode: 'focus', currentDate: date, focusEntryPanel: 'main' });
     expect(applied).toHaveBeenCalledTimes(1);
     act(() => useTaskStore.getState().setViewMode('calendar'));
     view.rerender(<StrictMode><Harness/></StrictMode>);
@@ -165,11 +166,22 @@ describe('entry navigation integration', () => {
     entry('finish');
     expect(useTaskStore.getState().viewMode).toBe('calendar');
   });
-  it('renders the actual upper Focus list, and switches to the actual subtasks panel on return', async () => {
+  it('opens the new morning on the active timer after a refresh across midnight', () => {
+    const tomorrow = '2026-10-07';
+    act(() => useTaskStore.setState({ tasks: [{ ...active, date: tomorrow }] }));
+    render(<Harness/>);
+    expect(useTaskStore.getState().viewMode).toBe('day');
+    vi.setSystemTime(new Date('2026-10-07T17:15:00Z'));
+    entry('start'); entry('finish');
+    expect(useTaskStore.getState()).toMatchObject({
+      viewMode: 'focus', currentDate: tomorrow, focusEntryPanel: 'main', navigateToDate: null,
+    });
+  });
+  it('renders the main Focus timer, and switches to the actual subtasks panel on return', async () => {
     vi.useRealTimers(); vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-10-06T17:15:00Z'));
     const view = render(<Harness showFocus/>);
-    await waitFor(() => expect(view.getByText('Entry test task')).toBeVisible());
+    await waitFor(() => expect(view.getByRole('button', { name: 'Hold to complete Entry test task' })).toBeVisible());
     expect(view.container.textContent).not.toContain('Entry test subtask');
     entry('start');
     act(() => useTaskStore.setState({ tasks: [{ ...active, subtasks: [checkbox] }] }));
@@ -196,5 +208,24 @@ describe('entry navigation integration', () => {
     fireEvent.change(view.getByRole('textbox'), { target: { value: 'Updated https://example.com/message' } });
     fireEvent.blur(view.getByRole('textbox'));
     await waitFor(() => expect(view.getByRole('link', { name: /example.com/ })).toHaveAttribute('href', 'https://example.com/message'));
+  });
+});
+
+describe('authenticated notification targets',()=>{
+  it('opens a moved task on its current date after the refresh',()=>{
+    render(<Harness/>);
+    entry('start',31);
+    act(()=>queueTaskPushTap({owner:'user-a',delivery:'moved-31',targetIds:['active']}));
+    act(()=>useTaskStore.setState({tasks:[{...active,date:'2026-10-07',time:'11:00'}]}));
+    entry('finish',31);
+    expect(useTaskStore.getState()).toMatchObject({viewMode:'day',currentDate:'2026-10-07',editingTaskId:'active'});
+  });
+  it('does not expose another account target, or reopen completed work',()=>{
+    render(<Harness/>);
+    act(()=>useTaskStore.setState({viewMode:'week',tasks:[{...active,completed:true}]}));
+    act(()=>queueTaskPushTap({owner:'user-b',delivery:'wrong-owner',targetIds:['active']}));
+    expect(useTaskStore.getState().viewMode).toBe('week');
+    act(()=>queueTaskPushTap({owner:'user-a',delivery:'completed-target',targetIds:['active']}));
+    expect(useTaskStore.getState()).toMatchObject({viewMode:'day',editingTaskId:null});
   });
 });

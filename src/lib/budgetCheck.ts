@@ -1,3 +1,4 @@
+import { useLibraryStore } from '@/store/libraryStore';
 import { getWeekBounds } from '@/hooks/useCurrentTime';
 import { tagMatches } from '@/lib/analytics';
 import type { Goal } from '@/store/goalsStore';
@@ -28,7 +29,7 @@ export function computeWeeklyBudgetMinutes(
   for (const t of active) {
     if (groupsWithChildren.has(t.id)) continue;
     if (!t.date || t.date < weekStart || t.date > weekEnd) continue;
-    if (!tagMatches(t.category, tag)) continue;
+    if (!tagMatches(t.category, tag, useLibraryStore.getState().categories)) continue;
     total += t.duration ?? 30;
   }
   return total;
@@ -63,7 +64,7 @@ export function getOverBudgetGoalIdsForPlacement({
 
   const exceeded: string[] = [];
   for (const goal of limits) {
-    if (!tagMatches(category, goal.tag)) continue;
+    if (!tagMatches(category, goal.tag, useLibraryStore.getState().categories)) continue;
     const baseWithoutExcluded = computeWeeklyBudgetMinutes(
       tasks,
       weekStart,

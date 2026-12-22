@@ -31,8 +31,9 @@ describe('failed-save and account recovery guards', () => {
       return Promise.resolve({ error: fail ? { message: 'offline' } : null });
     })]));
     const handlers: Record<string, (payload: any) => void> = {};
+    let status: ((state: string) => void) | undefined;
     const channel = { on: vi.fn((_kind, config, callback) => { handlers[config.table] = callback; return channel; }),
-      subscribe: vi.fn(() => channel) };
+      subscribe: vi.fn((callback) => { status = callback; callback?.('SUBSCRIBED'); return channel; }) };
     let appState: ((value: { isActive: boolean }) => Promise<void>) | undefined;
     vi.doMock('@capacitor/app', () => ({ App: { addListener: vi.fn(async (_event, callback) => {
       appState = callback; return { remove: vi.fn() };
@@ -52,13 +53,18 @@ describe('failed-save and account recovery guards', () => {
     const sync = await import('@/hooks/useDataSync');
     const { useTaskStore: tasks } = await import('@/store/taskStore');
     const { useLibraryStore: library } = await import('@/store/libraryStore');
-    function Harness({ userId }: { userId: string }) { sync.useDataSync({ id: userId } as any); return null; }
+    let prepare!: () => Promise<boolean>;
+    function Harness({ userId }: { userId: string }) {
+      prepare = sync.useDataSync({ id: userId } as any).prepareSignOut;
+      return null;
+    }
     let view = render(React.createElement(Harness, { userId: userA }));
     await waitFor(() => expect(sync.isInitialSyncComplete()).toBe(true));
-    return { rows, ranges, writes, handlers, tasks, library, sync, userA, userB,
+    return { rows, ranges, writes, handlers, tasks, library, sync, userA, userB, prepareSignOut: () => prepare(),
       restart: async () => { view.unmount(); view = render(React.createElement(Harness, { userId: authId })); await waitFor(() => expect(sync.isInitialSyncComplete()).toBe(true)); },
       unmount: () => view.unmount(),
-      denyAuth: () => { authFailure = true; },
+      rejoin: () => status?.('SUBSCRIBED'),
+      denyAuth: () => { authFailure = true; }, allowAuth: () => { authFailure = false; },
       resume: async () => {
         if (native) { await waitFor(() => expect(appState).toBeDefined()); await appState!({ isActive: false }); await appState!({ isActive: true }); }
         else {
@@ -70,6 +76,206 @@ describe('failed-save and account recovery guards', () => {
       }, succeed: () => { fail = false; }, defer: (promise: Promise<any>) => { deferTasks = promise; },
       switchUser: (id = userB) => { authId = id; view.rerender(React.createElement(Harness, { userId: id })); } };
   }
+
+  it('saves the very last task and Space edits on sign-out and keeps them editable after an offline failure', async () => {
+    const h = await harness(false, true);
+    h.tasks.setState({ tasks: h.tasks.getState().tasks.map(task => ({ ...task, title: 'Pending edit' })) });
+    h.library.setState({ items: h.library.getState().items.map(item => ({ ...item, title: 'New Space title' })) });
+    expect(await h.prepareSignOut()).toBe(false);
+    expect(h.tasks.getState().tasks[0].title).toBe('Pending edit');
+    expect(h.library.getState().items[0].title).toBe('New Space title');
+    h.succeed();
+    h.tasks.setState({ tasks: h.tasks.getState().tasks.map(task => ({ ...task, title: 'Final edit' })) });
+    expect(await h.prepareSignOut()).toBe(true);
+    expect(h.rows.tasks[0].title).toBe('Final edit');
+    expect(h.rows.library_items[0].title).toBe('New Space title');
+    expect(await h.prepareSignOut()).toBe(true);
+    expect(h.writes.tasks).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([true, false])('retries open offline edits without moving the user on reconnect (native=%s)', async native => {
+    const h = await harness(native, true);
+    const entry = vi.fn();
+    window.addEventListener('app-entry:refresh', entry);
+    try {
+      h.tasks.setState({ viewMode: 'week', tasks: h.tasks.getState().tasks.map(t => ({ ...t, duration: 45 })) });
+      h.library.setState({
+        items: h.library.getState().items.map(i => ({ ...i, title: 'Scout trail' })),
+        categories: [{ value: 'work', label: 'Film' }],
+      });
+      await waitFor(() => expect(h.writes.library_categories).toHaveBeenCalledOnce());
+      // A failed reconnect must not replace the phone copy with stale server data.
+      fireEvent(window, new Event('online'));
+      await waitFor(() => expect(h.writes.tasks).toHaveBeenCalledTimes(2));
+      expect(h.ranges.tasks).toHaveBeenCalledOnce();
+      expect(h.tasks.getState().tasks[0].duration).toBe(45);
+      h.rows.tasks[0].title = 'Renamed on another device';
+      h.rows.library_items[0].note = 'Added on another device';
+      h.succeed();
+      fireEvent(window, new Event('online'));
+      h.rejoin();
+      await waitFor(() => expect(h.tasks.getState().tasks[0].title).toBe('Renamed on another device'));
+      expect(h.ranges.tasks).toHaveBeenCalledTimes(2);
+      expect(h.rows.tasks[0].duration).toBe(45);
+      expect(h.rows.library_items[0].title).toBe('Scout trail');
+      expect(h.library.getState().items[0].note).toBe('Added on another device');
+      expect(h.rows.library_categories[0].label).toBe('Film');
+      expect(h.tasks.getState().viewMode).toBe('week');
+      expect(entry).not.toHaveBeenCalled();
+    } finally { window.removeEventListener('app-entry:refresh', entry); }
+  });
+
+  it('catches up after a dropped realtime connection without a browser online event', async () => {
+    const h = await harness(true, true);
+    h.rows.tasks[0].title = 'Missed update';
+    h.rejoin();
+    await waitFor(() => expect(h.tasks.getState().tasks[0].title).toBe('Missed update'));
+    expect(h.writes.tasks).not.toHaveBeenCalled();
+  });
+
+  it('automatically sends verified pending edits on next launch without another user action', async () => {
+    const h = await harness(true, true);
+    h.tasks.setState({ tasks: h.tasks.getState().tasks.map(t => ({ ...t, time: '11:15' })) });
+    await waitFor(() => expect(h.writes.tasks).toHaveBeenCalledOnce());
+    h.succeed();
+    await h.restart();
+    await waitFor(() => expect(h.rows.tasks[0].time).toBe('11:15'));
+    expect(h.writes.tasks).toHaveBeenCalledTimes(2);
+    expect(h.rows.tasks).toHaveLength(1);
+  });
+
+  it('replays an offline edit after restart when a different task was added on the Mac', async () => {
+    const h = await harness(true, true);
+    h.tasks.setState({ tasks: h.tasks.getState().tasks.map(t => ({ ...t, duration: 45 })) });
+    await waitFor(() => expect(h.writes.tasks).toHaveBeenCalledOnce());
+    h.rows.tasks.push({ ...h.rows.tasks[0], id: crypto.randomUUID(), title: 'New Mac task', duration: 20 });
+    h.succeed();
+    await h.restart();
+    await waitFor(() => expect(h.rows.tasks[0].duration).toBe(45));
+    expect(h.tasks.getState().tasks.map(t => t.title)).toEqual(['Server task', 'New Mac task']);
+    expect(h.rows.tasks[1].duration).toBe(20);
+    expect(h.writes.tasks).toHaveBeenCalledTimes(2);
+    const { ownedReviewCount } = await import('@/lib/ownedDeviceCache');
+    expect(ownedReviewCount()).toBe(0);
+  });
+
+  it('restores a pending Space note and retains a separate new item from the other device', async () => {
+    const h = await harness(true, true);
+    h.library.getState().updateItem(h.rows.library_items[0].id, { note: 'Pick up by noon' });
+    await waitFor(() => expect(h.writes.library_items).toHaveBeenCalledOnce());
+    h.rows.library_items.push({ id: crypto.randomUUID(), user_id: h.userA, title: 'Pack tripod' });
+    h.succeed();
+    await h.restart();
+    await waitFor(() => expect(h.rows.library_items[0].note).toBe('Pick up by noon'));
+    expect(h.library.getState().items.map(i => i.title)).toEqual(['Server library', 'Pack tripod']);
+    expect(h.writes.library_items).toHaveBeenCalledTimes(2);
+  });
+
+  it('recognizes a lost write acknowledgment after restart without sending a duplicate', async () => {
+    const h = await harness(false, true);
+    h.tasks.setState({ tasks: h.tasks.getState().tasks.map(t => ({ ...t, duration: 45 })) });
+    await waitFor(() => expect(h.writes.tasks).toHaveBeenCalledOnce());
+    h.rows.tasks[0].duration = 45;
+    h.succeed();
+    await h.restart();
+    const { ownedReviewCount } = await import('@/lib/ownedDeviceCache');
+    expect(ownedReviewCount()).toBe(0);
+    expect(h.tasks.getState().tasks[0].duration).toBe(45);
+    expect(h.writes.tasks).toHaveBeenCalledOnce();
+  });
+
+  it('protects concurrent edits to the same task after restart without replaying either over the other', async () => {
+    const h = await harness(true, true);
+    h.tasks.setState({ tasks: h.tasks.getState().tasks.map(t => ({ ...t, title: 'Offline phone' })) });
+    await waitFor(() => expect(h.writes.tasks).toHaveBeenCalledOnce());
+    h.rows.tasks[0].title = 'Online Mac';
+    h.succeed();
+    await h.restart();
+    expect(h.tasks.getState().tasks[0].title).toBe('Online Mac');
+    const { privateOwnedCopy } = await import('@/lib/ownedDeviceCache');
+    expect(privateOwnedCopy()!.review[0].entries['task-storage']).toContain('Offline phone');
+    expect(h.writes.tasks).toHaveBeenCalledOnce();
+  });
+
+  it('saves only moved tags, reloads explicit roots and preserves legacy accounts', async () => {
+    const h = await harness();
+    h.succeed();
+    expect(h.library.getState().nestingAvailable).toBe(false);
+    h.rows.library_categories[0].parent_value = null;
+    h.rows.library_categories.push({ value: 'work/edit', label: 'Work / Edit', parent_value: null },
+      { value: 'work/color', label: 'Work / Color', parent_value: null });
+    await h.resume();
+    await waitFor(() => expect(h.library.getState().nestingAvailable).toBe(true));
+    expect(h.library.getState().reparentTag('work/color', 'work/edit')).toBe(true);
+    await waitFor(() => expect(h.rows.library_categories[2].parent_value).toBe('work/edit'));
+    expect(h.writes.library_categories.mock.calls[0][0]).toHaveLength(1);
+    expect(h.library.getState().reparentTag('work/color', null)).toBe(true);
+    await waitFor(() => expect(h.rows.library_categories[2].parent_value).toBe(''));
+    await h.restart();
+    expect(h.library.getState().categories.find(c => c.value === 'work/color')).toMatchObject({ parentValue: '', label: 'Color' });
+    expect(h.writes.tasks).not.toHaveBeenCalled();
+    expect(h.writes.library_items).not.toHaveBeenCalled();
+  });
+
+  it('opens a Mac schedule on native resume with the chosen time, checklist and reminder', async () => {
+    const h = await harness(true, true);
+    Object.assign(h.rows.tasks[0], { title: 'Glaze the bowls', date: '2026-12-22', time: '09:00', duration: 60,
+      reminder_offsets: [5, 15], reminders_muted: false, subtasks: [{ id: 'a', title: 'Mix glaze', completed: false }] });
+    h.rows.library_items[0].title = 'Wrap the gift';
+    await h.resume();
+    await waitFor(() => expect(h.tasks.getState().tasks[0]).toMatchObject({
+      title: 'Glaze the bowls', time: '09:00', date: '2026-12-22', duration: 60,
+      reminders: [5, 15], subtasks: [{ title: 'Mix glaze' }],
+    }));
+    expect(h.library.getState().items[0].title).toBe('Wrap the gift');
+    expect(h.writes.tasks).not.toHaveBeenCalled();
+  });
+
+  it('a stale Space title edit leaves the other device’s note and completed state intact', async () => {
+    const h = await harness(); h.succeed();
+    Object.assign(h.rows.library_items[0], { note: 'Already wrapped', completed: true, completed_at: '2026-12-21T17:00:00Z' });
+    h.library.setState({ items: h.library.getState().items.map(item => ({ ...item, title: 'Gift for Sam' })) });
+    await waitFor(() => expect(h.rows.library_items[0].title).toBe('Gift for Sam'));
+    expect(h.rows.library_items[0]).toMatchObject({ note: 'Already wrapped', completed: true, completed_at: '2026-12-21T17:00:00Z' });
+  });
+
+  it('ignores a delayed old snapshot even when a newer local save has finished', async () => {
+    const h = await harness(); h.succeed();
+    const before = structuredClone(h.rows.tasks);
+    let release!: (value: unknown) => void;
+    h.defer(new Promise(done => { release = done; }));
+    const stale = h.sync.loadFromDB(before[0].user_id);
+    h.tasks.setState({ tasks: h.tasks.getState().tasks.map(task => ({ ...task, title: 'Newer local edit' })) });
+    expect(await h.sync.saveTasksNow(before[0].user_id)).toBe(true);
+    release({ data: before, error: null });
+    expect(await stale).toBe(false);
+    expect(h.tasks.getState().tasks[0].title).toBe('Newer local edit');
+  });
+
+  it('sends the second Mac edit even if the first save is still in flight', async () => {
+    const h = await harness(); h.succeed();
+    const owner = h.rows.tasks[0].user_id;
+    let finish!: (result: { error: null }) => void;
+    h.writes.tasks.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    h.tasks.setState({ tasks: h.tasks.getState().tasks.map(task => ({ ...task, title: 'First edit' })) });
+    const first = h.sync.saveTasksNow(owner);
+    await waitFor(() => expect(finish).toBeDefined());
+    h.tasks.setState({ tasks: h.tasks.getState().tasks.map(task => ({ ...task, title: 'Second edit' })) });
+    const second = h.sync.saveTasksNow(owner);
+    finish({ error: null });
+    await Promise.all([first, second]);
+    expect(h.rows.tasks[0].title).toBe('Second edit');
+    expect(h.writes.tasks).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not suppress a different edit to a recently saved task', async () => {
+    const h = await harness(); h.succeed();
+    h.tasks.setState({ tasks: h.tasks.getState().tasks.map(task => ({ ...task, duration: 60 })) });
+    await h.sync.saveTasksNow(h.rows.tasks[0].user_id);
+    h.rows.tasks[0].title = 'Phone edit';
+    h.handlers.tasks({ eventType: 'UPDATE', new: structuredClone(h.rows.tasks[0]) });
+    await waitFor(() => expect(h.tasks.getState().tasks[0].title).toBe('Phone edit'), { timeout: 1800 });
+  });
 
   for (const [table, native] of [['tasks', false], ['library_items', false], ['library_categories', false], ['tasks', true]] as const) {
     it(`keeps unsaved ${table} through ${native ? 'native resume' : 'web resume and realtime'} and resolved API errors`, async () => {
@@ -143,6 +349,22 @@ describe('failed-save and account recovery guards', () => {
     await waitFor(() => expect(h.ranges.tasks).toHaveBeenCalledTimes(4));
     await waitFor(() => expect(h.tasks.getState().dayStartHour).toBe(8));
     expect(h.tasks.getState().dayEndHour).toBe(19);
+  });
+
+  it('keeps the Day window after the verified task cache is cleared and on native resume', async () => {
+    const h = await harness(true, true);
+    act(() => h.tasks.getState().setDayHours(9, 18));
+    const cache = await import('@/lib/ownedDeviceCache');
+    cache.accountCacheStorage.removeItem('task-storage');
+    h.unmount();
+    cache.closeOwnedCache();
+    h.tasks.setState({ dayStartHour: 6, dayEndHour: 21, tasks: [] });
+    await h.restart();
+    expect(h.tasks.getState()).toMatchObject({ dayStartHour: 9, dayEndHour: 18 });
+    expect(h.tasks.getState().tasks[0].title).toBe('Server task');
+    await h.resume();
+    expect(h.tasks.getState()).toMatchObject({ dayStartHour: 9, dayEndHour: 18 });
+    expect(h.writes.tasks).not.toHaveBeenCalled();
   });
 
   it('keeps non-owned local Day window intact across authLoading boot and refresh', async () => {
@@ -437,5 +659,10 @@ describe('failed-save and account recovery guards', () => {
     expect(currentOwnedCacheOwner()).toBeNull();
     expect(goals.getState().goals).toEqual([]);
     expect(localStorage.getItem(OWNED_CACHE_PREFIX + h.userA)).toBe(raw);
+    h.allowAuth();
+    fireEvent(window, new Event('online'));
+    await waitFor(() => expect(h.sync.isInitialSyncComplete()).toBe(true));
+    expect(currentOwnedCacheOwner()).toBe(h.userA);
+    expect(goals.getState().goals[0].tag).toBe('kept-private');
   });
 });

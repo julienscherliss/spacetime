@@ -1,3 +1,7 @@
+import { removeDeletedAccountData } from '@/lib/removeAccountData';
+import { useCurrentSubscription } from '@/hooks/useSubscription';
+import { ManageSubscription } from './ManageSubscription';
+import { planSummary } from '@/lib/planSummary';
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AlertTriangle, X } from 'lucide-react';
@@ -6,6 +10,8 @@ import { toast } from 'sonner';
 
 interface Props {
   open: boolean;
+  owner: string;
+  email?: string;
   onClose: () => void;
 }
 
@@ -15,7 +21,10 @@ interface Props {
  * 2) Type "DELETE" to confirm, then call the `delete-account` edge function
  * On success the user is signed out and redirected to /auth.
  */
-export function DeleteAccountModal({ open, onClose }: Props) {
+export function DeleteAccountModal({ open, owner, email, onClose }: Props) {
+  const { subscription } = useCurrentSubscription();
+  const managed = subscription && planSummary(subscription).provider;
+
   const [step, setStep] = useState<1 | 2>(1);
   const [confirmText, setConfirmText] = useState('');
   const [loading, setLoading] = useState(false);
@@ -33,12 +42,12 @@ export function DeleteAccountModal({ open, onClose }: Props) {
   };
 
   const handleDelete = async () => {
-    if (confirmText !== 'DELETE') return;
+    if (loading || !owner || import.meta.env.MODE === 'sample' || confirmText !== 'DELETE') return;
     setLoading(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        toast.error('You are not signed in.');
+      if (!session || session.user.id !== owner) {
+        toast.error('Your session changed. Reopen Settings and check your account.');
         setLoading(false);
         return;
       }
@@ -55,14 +64,22 @@ export function DeleteAccountModal({ open, onClose }: Props) {
         }
       );
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
+      if (!res.ok || json?.ok !== true) {
         toast.error(json?.message || json?.error || 'Failed to delete account.');
         setLoading(false);
         return;
       }
-      // Clear local state and sign out, then navigate.
-      try { await supabase.auth.signOut(); } catch (_) { /* noop */ }
-      try { localStorage.clear(); } catch (_) { /* noop */ }
+      // Another tab may have switched accounts while the request was in flight.
+      try {
+        const current = await supabase.auth.getSession();
+        if (current.data.session?.user.id === owner) {
+          await import('@/lib/taskPushClient').then(m => m.revokeTaskPushBeforeSignOut()).catch(() => {});
+          const latest = await supabase.auth.getSession();
+          if (latest.data.session?.user.id === owner) await supabase.auth.signOut({ scope: 'local' });
+        }
+      } catch { /* The deleted session may already have been invalidated. */ }
+      try { removeDeletedAccountData(localStorage, owner); }
+      catch { toast.error('Account deleted. Some local data could not be removed.'); return; }
       window.location.replace('/auth');
     } catch (e) {
       toast.error('Failed to delete account. Please try again.');
@@ -95,6 +112,7 @@ export function DeleteAccountModal({ open, onClose }: Props) {
                 </span>
               </div>
               <button
+                aria-label="Close account deletion"
                 onClick={handleClose}
                 disabled={loading}
                 className="p-1 text-muted-foreground/60 hover:text-foreground rounded disabled:opacity-40"
@@ -103,6 +121,7 @@ export function DeleteAccountModal({ open, onClose }: Props) {
               </button>
             </div>
 
+            {email && <p className="mb-3 break-all text-sm">{email}</p>}
             {step === 1 ? (
               <>
                 <div className="text-[14px] font-display text-foreground mb-2">
@@ -115,8 +134,10 @@ export function DeleteAccountModal({ open, onClose }: Props) {
                   <li>Your profile and sign-in credentials</li>
                 </ul>
                 <div className="text-[10px] font-mono text-muted-foreground/60 mb-4">
-                  This cannot be undone. If you have an active subscription,
-                  cancel it first to stop future billing.
+                  This cannot be undone. Deleting your account does not cancel a paid subscription.
+                  {managed && subscription && <div className="plan-settings">
+                    <ManageSubscription subscription={subscription} />
+                  </div>}
                 </div>
                 <div className="flex gap-2">
                   <button
