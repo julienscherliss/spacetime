@@ -41,6 +41,10 @@
 .landing p, .lp-description { font-size: 18px; line-height: 1.45; color: var(--dim); max-width: 41ch; margin-top: 18px; text-wrap: pretty; }
 .lp-intro p { font-size: clamp(18px, 1.5vw, 22px); margin-top: 25px; max-width: 36ch; letter-spacing: -.025em; line-height: 1.38; }
 .lp-intro .lp-ios { display: none; }
+.lp-hero h1:focus { outline: none; }
+.landing .lp-offer { display: block; max-width: 43ch; margin-top: 16px; font-size: 15px; line-height: 1.45; color: var(--dim); }
+.landing a.lp-offer, .lp-offer a { text-decoration: underline; text-underline-offset: 3px; }
+.landing a.lp-offer:hover, .lp-offer a:hover { color: var(--ink); }
 .lp-field { position: absolute; width: 64%; max-width: none; height: auto; left: 44%; top: 49%; transform: translateY(-50%); pointer-events: none; }
 .lp-wave { position: absolute; width: 55%; height: auto; right: -2.5%; top: 49%; transform: translateY(-50%); }
 .lp-passage { aspect-ratio: 780 / 460; mix-blend-mode: multiply; }

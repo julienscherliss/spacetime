@@ -1,10 +1,28 @@
 import {createContext, useContext, useEffect, useState, type ReactNode} from 'react';
 import {BetaSignup, SurveyThanks} from './BetaSignup';
 import {useCurrentSubscription} from '@/hooks/useSubscription';
-import {enabled, forget, pending, request, startMeasurement} from './research';
+import {enabled, forget, pending, request, settingsVisit, startMeasurement} from './research';
 
 type ResearchStatus = {member:boolean;usage:boolean;eligible:boolean};
 type Submission = {usage:boolean;trialEnd:string|null};
+
+const Invitation=createContext<{eligible:boolean;open:()=>Promise<void>}|null>(null);
+
+export function QuestionnaireLink() {
+  const invite=useContext(Invitation);
+  const [busy,setBusy]=useState(false);
+  const [failed,setFailed]=useState(false);
+  if(!invite) return null;
+  return <section>
+    <h3>Help shape Spacetime</h3>
+    <p>{invite.eligible ? 'Complete the optional questionnaire to add 7 days to your free trial.' : 'Tell us how you plan your time. Participation is optional.'}</p>
+    <button type="button" className="ss-action" disabled={busy} onClick={async()=>{
+      setBusy(true);setFailed(false);
+      try {await invite.open();} catch {setFailed(true);} finally {setBusy(false);}
+    }}>{busy?'Opening…':'Take the 2-minute questionnaire'}</button>
+    {failed && <p role="alert">Couldn’t open the questionnaire. Please try again.</p>}
+  </section>;
+}
 
 const Participation=createContext<null|(()=>Promise<void>)>(null);
 export function BetaPrivacy() {
@@ -26,6 +44,7 @@ export function BetaPrivacy() {
 export function BetaGate({account,children}:{account:string;children:ReactNode}) {
   const {refresh}=useCurrentSubscription();
   const [status,setStatus]=useState<ResearchStatus>({member:false,usage:false,eligible:false});
+  const [loaded,setLoaded]=useState(false);
   const [receipt,setReceipt]=useState<Submission|null>(null);
   const [offer,setOffer]=useState<ReturnType<typeof pending>>(null);
   useEffect(()=>{
@@ -36,6 +55,7 @@ export function BetaGate({account,children}:{account:string;children:ReactNode})
       const state=await request<ResearchStatus>('status',{account});
       if(disposed) return;
       setStatus(state);
+      setLoaded(true);
       if(!v?.started) return;
       await request('start',v);
       await request('arrive',{account,id:v.id});
@@ -50,11 +70,22 @@ export function BetaGate({account,children}:{account:string;children:ReactNode})
     if(status.member && status.usage) return startMeasurement(account);
   },[account,status.member,status.usage]);
   const dismiss=()=>{setOffer(null);forget();};
+  const open = async () => {
+    const state=await request<ResearchStatus>('status',{account});
+    setStatus(state);
+    if(state.member) return;
+    const v=settingsVisit();
+    await request('start',v);
+    await request('arrive',{account,id:v.id});
+    setOffer(v);
+  };
   return <Participation.Provider value={!status.member?null:async ()=>{
     await request('leave',{account});
     setStatus({member:false,usage:false,eligible:false});
   }}>
-    {children}
+    <Invitation.Provider value={loaded && !status.member ? {eligible:status.eligible,open} : null}>
+      {children}
+    </Invitation.Provider>
     {offer && <BetaSignup eligible={status.eligible} onSkip={dismiss} onSubmit={async data=>{
       const result=await request<Submission>('join',{account,...data,id:offer.id});
       setStatus({member:true,usage:result.usage,eligible:status.eligible});

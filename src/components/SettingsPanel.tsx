@@ -1,4 +1,4 @@
-import { BetaPrivacy } from '@/beta/BetaGate';
+import { BetaPrivacy, QuestionnaireLink } from '@/beta/BetaGate';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { AppEntryAccountContext } from '@/hooks/useAppEntryNavigation';
@@ -339,11 +339,13 @@ function OpenSettings({ owner, onClose, focusSection, onFocusHandled }: Settings
             {page === 'Subscription' && subscription && <section>
               <PlanSettings subscription={subscription} />
             </section>}
+            {page === 'Help & feedback' && <QuestionnaireLink />}
             {page === 'Help & feedback' && <section>
               <button className="ss-line" onClick={() => leaveFor('open-help')}>Help & tips <ChevronRight size={18} /></button>
               <button className="ss-line" disabled={sample} onClick={() => leaveFor('toggle-feedback')}>Send feedback <ChevronRight size={18} /></button>
             </section>}
             {page === 'Privacy & data' && <>
+              <QuestionnaireLink />
               <BetaPrivacy />
               <section>
                 <a className="ss-action" href="https://launchspacetime.com/privacy" target="_blank" rel="noreferrer">Privacy policy</a>

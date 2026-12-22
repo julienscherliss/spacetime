@@ -1,6 +1,6 @@
 import {useEffect, useState} from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import {ArrowUpRight, Play, X} from 'lucide-react';
+import {ArrowUpRight, BookOpen, Play, X} from 'lucide-react';
 import {milestone} from './events';
 import './tutorial.css';
 
@@ -8,6 +8,12 @@ const seen = 'spacetime.tutorial-series.seen.v1';
 // Paste the playlist ID here via the build environment when the series is public.
 const id = import.meta.env.VITE_TUTORIAL_PLAYLIST_ID?.trim();
 const playlist = id && /^[\w-]{10,100}$/.test(id) ? 'https://www.youtube.com/playlist?list='+id : null;
+
+const lessons = [
+  ['Start with Space', 'Open Space and enter “Swim 45m”. You can give a task a duration now and choose a time later.'],
+  ['Plan your day', 'Drag Swim from Space into an open spot in Day. Drag the right edge of the block to change its length.'],
+  ['Build a routine', 'Open Swim, then choose Weekly under Repeat. Select your swim days and turn on Routine to hide or show them together.'],
+];
 
 export function TutorialSeries({location,onPractice}:{location:'invite'|'help'|'footer';onPractice?:()=>void}) {
   const [open,setOpen]=useState(false);
@@ -34,11 +40,11 @@ export function TutorialSeries({location,onPractice}:{location:'invite'|'help'|'
   if (invite && !visible) return null;
   const show = () => { milestone('tutorials'); setOpen(true); };
   const close = () => { setOpen(false); setVisible(false); };
-  const play = <span className="series-play"><Play size={15} strokeWidth={1.6} fill="currentColor" /></span>;
+  const play = <span className="series-play">{playlist ? <Play size={15} strokeWidth={1.6} fill="currentColor" /> : <BookOpen size={18} strokeWidth={1.6} />}</span>;
   return <Dialog.Root open={open} onOpenChange={value=>value ? show() : close()}>
     {invite ? <aside className="series-invite" aria-label="Spacetime tutorials">
       <Dialog.Trigger type="button" className="series-preview">{play}<span><strong>Spacetime tutorials</strong>
-        <small>{playlist?'Explore the video series':'Preview the upcoming series'}</small></span></Dialog.Trigger>
+        <small>{playlist?'Explore the video series':'Try three quick lessons'}</small></span></Dialog.Trigger>
       <button aria-label="Dismiss tutorial invitation" onClick={close}><X size={17} /></button>
     </aside> : <Dialog.Trigger type="button" className={location==='help'?'series-help':'series-footer'}>
       {location==='help' && play}Spacetime tutorials{location==='help' && <ArrowUpRight size={16}/>}
@@ -48,9 +54,14 @@ export function TutorialSeries({location,onPractice}:{location:'invite'|'help'|'
       <Dialog.Content className="series-dialog">
         <div className="series-top">{play}<Dialog.Close aria-label="Close tutorials"><X size={20}/></Dialog.Close></div>
         <Dialog.Title>Spacetime tutorials</Dialog.Title>
-        <Dialog.Description>{playlist?'Learn the basics, one short video at a time.':'The videos are coming soon. You’ll find the series in Help when it’s ready.'}</Dialog.Description>
-        <ol>{['Collect tasks in Space','Plan your day and build routines','Focus on one task'].map((s,i)=>
-          <li key={s}><span>0{i+1}</span>{s}</li>)}</ol>
+        <Dialog.Description>{playlist?'Learn the basics, one short video at a time.':'Start with one task. Open a lesson to try it.'}</Dialog.Description>
+        <ol>{lessons.map(([title,tip],i)=>
+          <li key={title}>
+            <details>
+              <summary><span>0{i+1}</span>{title}</summary>
+              <p>{tip}</p>
+            </details>
+          </li>)}</ol>
         {playlist ? <a href={playlist} target="_blank" rel="noreferrer" className="series-next">Watch on YouTube <ArrowUpRight size={17}/></a>
           : onPractice ? <button className="series-next" onClick={()=>{close();onPractice();}}>Practice the basics</button>
           : document.getElementById('how') ? <a className="series-next" href="#how" onClick={close}>See how it works</a> : null}

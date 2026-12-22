@@ -81,3 +81,36 @@ it('refreshes the plan and shows the server date without requiring activity or c
   expect(rpc.mock.calls.find(([,args])=>args.op==='join')?.[1].payload)
     .toMatchObject({agree:true,usage:false,interview:false,updates:false});
 });
+
+it('offers a direct-install questionnaire from Settings, rechecks eligibility and supports skipping',async()=>{
+  vi.stubEnv('VITE_BETA_RESEARCH','1');
+  const native=await import('@/utils/nativePlatform');
+  const ios=vi.spyOn(native,'isIOSNative').mockReturnValue(true);
+  const {BetaGate,QuestionnaireLink}=await import('@/beta/BetaGate');
+  let eligible=true;
+  rpc.mockImplementation(async (_name,{op})=>({data:op==='status'?{member:false,usage:false,eligible}:true}));
+  try {
+    render(<BetaGate account="tester"><QuestionnaireLink/></BetaGate>);
+    const open=await screen.findByRole('button',{name:/Take the 2-minute/});
+    expect(screen.getByText(/add 7 days/)).toBeVisible();
+    expect(rpc.mock.calls.map(([,a])=>a.op)).toEqual(['status']);
+    eligible=false;
+    fireEvent.click(open);
+    expect(await screen.findByRole('dialog')).toBeVisible();
+    expect(screen.queryByText(/add 7 days/)).toBeNull();
+    expect(rpc.mock.calls.find(([,a])=>a.op==='start')?.[1].payload).toMatchObject({source:'ios',medium:'settings'});
+    fireEvent.click(screen.getByRole('button',{name:'Skip'}));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(open).toBeVisible();
+    expect(rpc.mock.calls.some(([,a])=>a.op==='join')).toBe(false);
+  } finally { ios.mockRestore(); }
+});
+
+it('does not ask an existing member to complete the questionnaire again',async()=>{
+  vi.stubEnv('VITE_BETA_RESEARCH','1');
+  const {BetaGate,BetaPrivacy,QuestionnaireLink}=await import('@/beta/BetaGate');
+  rpc.mockResolvedValue({data:{member:true,usage:false,eligible:false}});
+  render(<BetaGate account="tester"><QuestionnaireLink/><BetaPrivacy/></BetaGate>);
+  expect(await screen.findByText('Leave beta research')).toBeVisible();
+  expect(screen.queryByText(/Take the 2-minute/)).toBeNull();
+});

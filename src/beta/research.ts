@@ -22,6 +22,12 @@ export function pending():Visit|null {
   return null;
 }
 export function forget() { try { localStorage.removeItem(key); } catch { /* optional */ } }
+export function settingsVisit(): Visit {
+  return pending() ?? {
+    ...campaign(''), source: isIOSNative() ? 'ios' : isElectron() ? 'mac' : 'web',
+    medium: 'settings', id: crypto.randomUUID(), expires: Date.now()+7*86400000, started:true,
+  };
+}
 export function visit(start=false) {
   if (!enabled) return;
   try {

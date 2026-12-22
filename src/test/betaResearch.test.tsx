@@ -80,6 +80,9 @@ describe('Beta research',()=>{
     render(<TutorialSeries location="help"/>);
     fireEvent.click(screen.getByRole('button',{name:'Spacetime tutorials'}));
     expect(screen.getByRole('dialog')).toBeVisible();
+    expect(screen.getAllByRole('listitem')).toHaveLength(3);
+    fireEvent.click(screen.getByText('Start with Space'));
+    expect(screen.getByText(/Swim 45m/)).toBeVisible();
     fireEvent.click(screen.getByRole('button',{name:'Maybe later'}));
     expect(screen.queryByRole('dialog')).toBeNull();
   });

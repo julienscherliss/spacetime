@@ -1,7 +1,7 @@
 import { TutorialSeries } from '@/beta/TutorialSeries';
 import { enabled as betaEnabled, visit } from '@/beta/research';
 import { isElectron } from '@/utils/nativePlatform';
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, Download, Smartphone } from 'lucide-react';
 import { SpacetimeMark } from '@/components/SpacetimeMark';
@@ -26,6 +26,14 @@ function Brand() {
 export default function Landing({ hero = 'passage', illustration, beta = false }: { beta?: boolean; hero?: Hero; illustration?: ReactNode }) {
   const navigate = useNavigate();
   const native = isNativePlatform();
+  const heading = useRef<HTMLHeadingElement>(null);
+  // The two routes share a page. A footer click otherwise leaves the new
+  // invitation above the viewport, and the focused link disappears.
+  useLayoutEffect(() => {
+    if (!beta || window.location.hash) return;
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    heading.current?.focus({ preventScroll: true });
+  }, [beta]);
   // Set only after an external build and its public invitation are both available.
   const inviteCode = import.meta.env.VITE_IOS_TESTFLIGHT_CODE?.trim();
   const acceptingTesters = !!inviteCode && /^[A-Za-z0-9]+$/.test(inviteCode);
@@ -65,7 +73,9 @@ export default function Landing({ hero = 'passage', illustration, beta = false }
         toast.error('No macOS build available in the latest release yet.');
       }
     } catch {
-      toast.error('Could not start download. Please try again.');
+      toast.error('Could not start download. Please try again.', {
+        action: { label: 'View Mac release', onClick: () => window.location.assign('https://github.com/julienscherliss/spacetime/releases/latest') },
+      });
     } finally {
       setTimeout(() => setDownloading(false), 1500);
     }
@@ -99,13 +109,13 @@ export default function Landing({ hero = 'passage', illustration, beta = false }
       <main className="lp-wrap">
         <section className={`lp-hero lp-hero-${hero}`}>
           <div className="lp-intro">
-            <h1>Make space for<br /> what matters.</h1>
+            <h1 ref={heading} tabIndex={-1}>Make space for<br /> what matters.</h1>
             <p>Drag tasks onto your calendar to plan your day. Focus on one thing at a time.</p>
             <div className="lp-actions">
               <button className="lp-button" onClick={signUp}>{beta ? 'Join the beta' : 'Try Spacetime'} <ArrowUpRight /></button>
               {!native && !beta && <>{mac}{iphone}</>}
             </div>
-            {beta && <small className="block mt-4">Create an account, then tell us how you plan your week. Research is optional.</small>}
+            {beta && <small className="lp-offer">Complete an optional 2-minute questionnaire after signup to add 7 days to your free trial. Once per eligible account.</small>}
           </div>
           {hero === 'passage' && (illustration ?? <Passage />)}
           {(hero === 'wave' || hero === 'lines') && (
@@ -142,6 +152,7 @@ export default function Landing({ hero = 'passage', illustration, beta = false }
               ? 'Pick up on your iPhone when you head out.'
               : 'The iPhone beta is closed to new testers for now.'}</p>
             <div className="lp-actions">{mac}{iphone}</div>
+            {(betaEnabled || beta) && acceptingTesters && <small className="lp-offer">Already installed the app? <Link to="/auth" onClick={() => visit(true)}>Sign in with the same account</Link> to take the optional questionnaire.</small>}
           </div>
         </section>}
 
@@ -149,6 +160,7 @@ export default function Landing({ hero = 'passage', illustration, beta = false }
           <div>
             <h2>Try it free for 30 days.</h2>
             <p>Everything included. No credit card required. Choose a plan when your trial ends.</p>
+            {betaEnabled && !beta && <Link className="lp-offer" to="/beta" onClick={() => visit()}>Get 7 extra trial days with our optional questionnaire</Link>}
           </div>
           <div>
             <div className="lp-plans" role="group" aria-label="Pricing after the trial">
@@ -164,7 +176,7 @@ export default function Landing({ hero = 'passage', illustration, beta = false }
         <Brand />
         <nav aria-label="Footer">
           <TutorialSeries location="footer" />
-          {betaEnabled && !beta && <Link to="/beta">Join the beta</Link>}
+          {betaEnabled && !beta && <Link to="/beta" onClick={() => visit()}>Join the beta</Link>}
           <a href="mailto:support@launchspacetime.com">Support</a>
           <Link to="/privacy">Privacy</Link>
           <Link to="/terms">Terms</Link>

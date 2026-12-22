@@ -159,3 +159,17 @@ describe('Time field', () => {
     expect(marker).toHaveAttribute('aria-valuetext', '13:00');
   });
 });
+
+it('restores the heading and makes the optional week visible on beta entry', () => {
+  const scroll=vi.fn();
+  vi.stubGlobal('scrollTo', scroll);
+  vi.stubEnv('VITE_IOS_TESTFLIGHT_CODE','AbCd1234');
+  const page=(beta:boolean)=><MemoryRouter><Landing beta={beta}/></MemoryRouter>;
+  const ui=render(page(false));
+  expect(scroll).not.toHaveBeenCalled();
+  ui.rerender(page(true));
+  expect(scroll).toHaveBeenCalledWith({top:0,left:0,behavior:'instant'});
+  expect(screen.getByRole('heading',{level:1})).toHaveFocus();
+  expect(screen.getByText(/optional 2-minute questionnaire after signup/)).toHaveTextContent(/7 days/);
+  expect(screen.getByRole('link',{name:'Sign in with the same account'})).toHaveAttribute('href','/auth');
+});

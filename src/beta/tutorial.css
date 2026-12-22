@@ -21,7 +21,12 @@
 .series-dialog h2 {font:500 30px/1.1 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:-.05em;margin:20px 0 10px}
 .series-dialog p,.series-dialog li span,.series-later {color:var(--muted)}
 .series-dialog ol {margin:22px 0}
-.series-dialog li {display:flex;gap:20px;padding:13px 0;border-top:1px solid var(--rule)}
+.series-dialog li {border-top:1px solid var(--rule)}
+.series-dialog summary {display:flex;align-items:center;gap:16px;cursor:pointer;min-height:50px;list-style:none}
+.series-dialog summary::-webkit-details-marker {display:none}
+.series-dialog summary::after {content:"+";margin-left:auto;color:var(--muted)}
+.series-dialog details[open] summary::after {content:"−"}
+.series-dialog details p {margin:0 16px 16px 32px;font-size:15px}
 .series-dialog li span {font:13px/1.8 monospace}
 .series-next,.series-later {display:flex;align-items:center;justify-content:center;width:100%;gap:10px;min-height:46px}
 .series-next {background:var(--ink);color:var(--surface);border-radius:9px}
