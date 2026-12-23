@@ -15,6 +15,9 @@ const base: Task = { id: 'parent', title: 'Recurring probe', date: '2026-04-01',
   duration: 30, priority: 0, originalPriority: 0, completed: false, createdAt: '2026-04-01T00:00:00Z',
   moveCount: 0, type: 'recurring', recurrence: { type: 'daily' }, linked: true, linkedGroupId: 'series', seriesId: 'series' };
 const initial = useTaskStore.getState();
+// The fixture renders one pixel per minute, with the grab ten minutes into the block.
+const nineAM = (9 - initial.dayStartHour) * 60;
+const tenAMGrab = nineAM + 60 + 10;
 beforeEach(() => {
   vi.useFakeTimers(); vi.setSystemTime(new Date('2026-04-02T12:00:00Z'));
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -34,13 +37,13 @@ function setup() {
   const column = view.container.querySelector('[data-timeline-column]')!;
   const block = view.container.querySelector('[data-task-block]')!;
   vi.spyOn(column, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 300, top: 0, bottom: 1440, width: 300, height: 1440, x: 0, y: 0, toJSON() {} });
-  vi.spyOn(block, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 300, top: 180, bottom: 210, width: 300, height: 30, x: 0, y: 180, toJSON() {} });
-  fireEvent.pointerDown(block, { clientX: 100, clientY: 190, button: 0 });
+  vi.spyOn(block, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 300, top: nineAM, bottom: nineAM + 30, width: 300, height: 30, x: 0, y: nineAM, toJSON() {} });
+  fireEvent.pointerDown(block, { clientX: 100, clientY: nineAM + 10, button: 0 });
   act(() => vi.advanceTimersByTime(300));
   return view;
 }
-const move = (x: number) => fireEvent.pointerMove(window, { clientX: x, clientY: 250 });
-const drop = () => fireEvent.pointerUp(window, { clientX: 100, clientY: 250 });
+const move = (x: number) => fireEvent.pointerMove(window, { clientX: x, clientY: tenAMGrab });
+const drop = () => fireEvent.pointerUp(window, { clientX: 100, clientY: tenAMGrab });
 
 it('defaults a linked drag to moving only this occurrence; the rest of the series and vacated slot survive', () => {
   setup();
@@ -93,7 +96,7 @@ it('shows one snapped task and commits the time shown on release', () => {
     linked: false, recurrence: undefined, linkedGroupId: undefined, seriesId: undefined }] });
   const { container } = setup();
   const drag = (clientY: number) => fireEvent.pointerMove(window, { clientX: 100, clientY });
-  drag(254);
+  drag(tenAMGrab + 4);
   const preview = container.querySelector<HTMLElement>('[data-scheduled-drag-fragment]')!;
   expect(container.querySelectorAll('[data-scheduled-drag-fragment]')).toHaveLength(1);
   expect(container.querySelector('[data-task-id="plain"]')).toHaveAttribute('aria-hidden', 'true');
@@ -102,11 +105,11 @@ it('shows one snapped task and commits the time shown on release', () => {
   expect(preview).toHaveTextContent('10:00 AM');
   expect(preview.style.translate).toBeFalsy();
   const top = parseFloat(preview.style.top);
-  drag(260);
+  drag(tenAMGrab + 10);
   expect(preview).toHaveTextContent('10:15 AM');
   expect(parseFloat(preview.style.top) - top).toBe(15);
   expect(useTaskStore.getState().tasks[0].time).toBe('09:00');
-  fireEvent.pointerUp(window, { clientX: 100, clientY: 260 });
+  fireEvent.pointerUp(window, { clientX: 100, clientY: tenAMGrab + 10 });
   expect(useTaskStore.getState().tasks[0].time).toBe('10:15');
   expect(container.querySelector('[data-scheduled-drag-fragment]')).toBeNull();
   expect(container.querySelector('[data-task-id="plain"]')).not.toHaveAttribute('aria-hidden');

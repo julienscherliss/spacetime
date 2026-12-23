@@ -42,8 +42,8 @@ const MOVE_THRESHOLD_PX = TASK_PRESS_SLOP;
 // Day window is configurable via Settings → Advanced. These mirror the store
 // and are kept in sync via a top-level subscription so all helpers in this
 // module read the live values.
-let START_HOUR = 6;
-let END_HOUR = 21;
+let START_HOUR = useTaskStore.getState().dayStartHour;
+let END_HOUR = useTaskStore.getState().dayEndHour;
 let ROWS = END_HOUR - START_HOUR;
 let SLOTS_PER_DAY = ROWS * COLS;
 

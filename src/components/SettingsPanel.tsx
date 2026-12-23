@@ -1,3 +1,4 @@
+import { DayHourSettings } from '@/components/DayHourFields';
 import { BetaPrivacy, QuestionnaireLink } from '@/beta/BetaGate';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
@@ -267,17 +268,7 @@ function OpenSettings({ owner, onClose, focusSection, onFocusHandled }: Settings
             {page === 'Day & week' && <section data-settings-section="day-window">
               <h3>Visible hours</h3>
               <p>Choose the hours shown in Day and Week.</p>
-              <label className="ss-line">Start
-                <select value={start} onChange={e => setHours(Number(e.target.value), end)}>
-                  {hours.slice(0,end).map((name,i) => <option key={i} value={i}>{name}</option>)}
-                </select>
-              </label>
-              <label className="ss-line">End
-                <select value={end} onChange={e => setHours(start,Number(e.target.value))}>
-                  {hours.map((name,i) => i > start && <option key={i} value={i}>{i === 24 ? 'Midnight' : name}</option>)}
-                </select>
-              </label>
-              <button className="ss-link" onClick={() => setHours(6,21)}>Reset to 6 AM – 9 PM</button>
+              <DayHourSettings start={start} end={end} onChange={setHours} />
             </section>}
             {page === 'Google Calendar' && <section>
               {calendar.connected ? <>

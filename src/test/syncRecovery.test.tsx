@@ -328,7 +328,7 @@ describe('failed-save and account recovery guards', () => {
     h.unmount();
     const cache = await import('@/lib/ownedDeviceCache');
     cache.closeOwnedCache();
-    h.tasks.setState({ dayStartHour: 6, dayEndHour: 21, viewMode: 'day', tasks: [] });
+    h.tasks.setState({ dayStartHour: 7, dayEndHour: 19, viewMode: 'day', tasks: [] });
     await h.restart();
 
     expect(h.tasks.getState().dayStartHour).toBe(8);
@@ -341,8 +341,8 @@ describe('failed-save and account recovery guards', () => {
     h.rows.tasks = []; h.rows.library_items = []; h.rows.library_categories = [];
     act(() => h.switchUser(h.userB));
     await waitFor(() => expect(h.ranges.tasks).toHaveBeenCalledTimes(3));
-    await waitFor(() => expect(h.tasks.getState().dayStartHour).toBe(6));
-    expect(h.tasks.getState().dayEndHour).toBe(21);
+    await waitFor(() => expect(h.tasks.getState().dayStartHour).toBe(7));
+    expect(h.tasks.getState().dayEndHour).toBe(19);
     expect(h.tasks.getState().viewMode).toBe('day');
 
     act(() => h.switchUser(h.userA));
@@ -358,7 +358,7 @@ describe('failed-save and account recovery guards', () => {
     cache.accountCacheStorage.removeItem('task-storage');
     h.unmount();
     cache.closeOwnedCache();
-    h.tasks.setState({ dayStartHour: 6, dayEndHour: 21, tasks: [] });
+    h.tasks.setState({ dayStartHour: 7, dayEndHour: 19, tasks: [] });
     await h.restart();
     expect(h.tasks.getState()).toMatchObject({ dayStartHour: 9, dayEndHour: 18 });
     expect(h.tasks.getState().tasks[0].title).toBe('Server task');

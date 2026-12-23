@@ -47,6 +47,32 @@ describe('desktop update notice', () => {
     await act(async () => resolve(true));
     expect(h.bridge.restart).toHaveBeenCalledOnce(); expect(saved).toHaveBeenCalledOnce();
   });
+  it('keeps the restart dialog locked until a native error allows a fresh save and retry', async () => {
+    const h = fixture('downloaded');
+    const save = vi.fn().mockResolvedValue(true);
+    removeSave = registerDesktopRestartPreparation(save);
+    fireEvent.click(screen.getByRole('button', { name: 'Restart to update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }));
+    await waitFor(() => expect(h.bridge.restart).toHaveBeenCalledOnce());
+    h.emit({ phase: 'restarting' });
+    expect(screen.getByText(/reopen automatically/)).toBeVisible();
+    fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' });
+    expect(screen.getByRole('alertdialog')).toBeVisible();
+    expect(screen.queryByRole('button')).toBeNull();
+    h.emit({ phase: 'error', retry: 'restart' });
+    expect(screen.getByRole('alert')).toHaveTextContent('update couldn’t start');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(h.bridge.restart).toHaveBeenCalledTimes(2));
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+  it('explains a failed install on the old version and offers a manual download', async () => {
+    const h = fixture();
+    h.emit({ interrupted: true });
+    expect(screen.getByText(/last update didn’t install/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(h.bridge.download).toHaveBeenCalledOnce());
+    expect(h.bridge.restart).not.toHaveBeenCalled();
+  });
   it('keeps the app open on failed sync and allows a successful retry', async () => {
     const h = fixture('downloaded');
     const saved = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);

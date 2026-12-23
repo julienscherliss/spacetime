@@ -5,7 +5,7 @@ import { MOVE, practiceTitles, useTutorialStore, WELCOME } from './tutorialStore
 // Practice blocks live only in the Day renderer. Sync, reminders, Insights,
 // undo and billing only ever see the person's own work.
 export function usePracticeBlock(date: string, today: string, start: number, end: number, tasks: Task[]) {
-  const step = useTutorialStore(s => s.active ? s.step : -1);
+  const step = useTutorialStore(s => s.active && !s.hoursPending ? s.step : -1);
   const movedTo = useTutorialStore(s => s.movedTo);
   if (date !== today || (step !== 0 && step !== 1)) return null;
   const id = step === 0 ? WELCOME : MOVE;

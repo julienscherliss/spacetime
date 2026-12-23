@@ -17,6 +17,8 @@ export interface Progress {
   dismissed: boolean;
   completions: string[];
   recordPractice: boolean;
+  // Only the prompt state follows the walkthrough. Visible hours stay on the device.
+  hoursPending?: boolean;
   lessons: LessonProgress | null;
 }
 
@@ -43,6 +45,7 @@ interface TutorialState extends Progress {
   initialize: (account: Account | null, empty: boolean) => void;
   reset: () => void;
   dismiss: () => void;
+  finishHours: () => void;
   skipPractice: () => void;
   completePractice: (id: keyof typeof practiceTitles) => void;
   move: (id: string, from: string | null | undefined, to: string) => void;
@@ -60,7 +63,8 @@ export function parseProgress(value: unknown): Progress | null {
         typeof p.dismissed === 'boolean' && typeof p.recordPractice === 'boolean' &&
         Array.isArray(p.completions) && p.completions.length <= 2 &&
         p.completions.every((v: unknown) => typeof v === 'string' && Number.isFinite(Date.parse(v)))) {
-      return { step: p.step, dismissed: p.dismissed, completions: p.completions, recordPractice: p.recordPractice, lessons: readLessons(p.lessons) };
+      return { step: p.step, dismissed: p.dismissed, completions: p.completions, recordPractice: p.recordPractice, lessons: readLessons(p.lessons),
+        hoursPending: p.hoursPending === true && p.step === 0 && !p.dismissed && p.recordPractice ? true : undefined };
     }
   return null;
 }
@@ -72,12 +76,13 @@ function readProgress(key: string): Progress | null {
 }
 
 const initial = { key: null, replay: 0, active: false, step: 0, dismissed: true, completions: [],
-  movedTo: null, recordPractice: false, lessons: null, placement: null, justFinished: false };
+  movedTo: null, hoursPending: undefined, recordPractice: false, lessons: null, placement: null, justFinished: false };
 
 export const useTutorialStore = create<TutorialState>((set, get) => {
   function save(update: Partial<Progress>) {
     const { key, step, dismissed, completions, recordPractice, lessons } = get();
-    const next = { step, dismissed, completions, recordPractice, lessons, ...update };
+    const next = { step, dismissed, completions, recordPractice, lessons, hoursPending: get().hoursPending, ...update };
+    if (next.step !== 0 || next.dismissed || !next.recordPractice) next.hoursPending = undefined;
     if (key) {
       try {
         const value = JSON.stringify(next);
@@ -109,12 +114,13 @@ export const useTutorialStore = create<TutorialState>((set, get) => {
       const fresh = empty && age >= 0 && age < 24 * 60 * 60 * 1000;
       set({ key });
       if (progress) save(progress);
-      else if (fresh) save({ dismissed: false, recordPractice: true, lessons: startLessons() });
+      else if (fresh) save({ dismissed: false, recordPractice: true, hoursPending: true, lessons: startLessons() });
     },
     reset() {
       set({ replay: get().replay + 1, placement: null });
       save({ step: 0, dismissed: false, recordPractice: false });
     },
+    finishHours: () => save({ hoursPending: undefined }),
     skipPractice: () => { milestone('guide_skip'); save({ step: 2 }); },
     dismiss: () => { milestone('guide_skip'); save({ dismissed: true }); },
     toggleLessons() {

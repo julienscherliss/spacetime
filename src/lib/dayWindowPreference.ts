@@ -1,6 +1,8 @@
 // A device-only preference, independent of task sync and cache recovery.
 export interface DayWindowPreference { dayStartHour: number; dayEndHour: number }
 
+export const DEFAULT_DAY_WINDOW: DayWindowPreference = { dayStartHour: 7, dayEndHour: 19 };
+
 export function normalizeDayWindow(raw: unknown): DayWindowPreference | null {
   if (!raw || typeof raw !== 'object') return null;
   const { dayStartHour: start, dayEndHour: end } = raw as Partial<DayWindowPreference>;

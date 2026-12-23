@@ -1,3 +1,4 @@
+import { DEFAULT_DAY_WINDOW } from '@/lib/dayWindowPreference';
 import { BetaPreview } from './BetaPreview';
 import type { PlanInfo } from '@/lib/planSummary';
 import { Paywall } from '@/components/Paywall';
@@ -223,8 +224,10 @@ useTaskStore.setState({
   viewMode,
   ...(listLayout ? { daySubMode: 'list' as const, hasInitializedSubModes: true } : {}),
   currentDate: listDemo ? '2027-08-23' : onboarding ? getTodayInTz(useTimezoneStore.getState().timezone) : '2026-12-09',
-  dayStartHour: listLayout ? 6 : splitDay ? 7 : 8,
-  dayEndHour: listLayout ? 21 : splitDay ? 17 : 19,
+  ...(emptyPreview || settingsDemo ? DEFAULT_DAY_WINDOW : {
+    dayStartHour: listLayout ? 6 : splitDay ? 7 : 8,
+    dayEndHour: listLayout ? 21 : splitDay ? 17 : 19,
+  }),
 });
 useTimezoneStore.setState({ soundEnabled:false, notificationLevel:'manual' });
 if (reminders || listLayout) {

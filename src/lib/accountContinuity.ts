@@ -63,6 +63,7 @@ export function mergePreferences(base: Preferences | null, local: Preferences, r
       } else if (x && old?.lessons?.start === y?.start) lessons = x;
       const best = a.step > b.step ? a : b;
       progress = { ...best, dismissed: a.dismissed || b.dismissed,
+        hoursPending: a.hoursPending && b.hoursPending ? true : undefined,
         completions: a.completions.length > b.completions.length ? a.completions : b.completions, lessons };
     }
   }

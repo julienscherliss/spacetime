@@ -33,6 +33,24 @@ function device(port: ContinuityPort) {
 }
 
 describe('Mac to iPhone preferences', () => {
+  it('retires the hours prompt after a concurrent lesson edit without copying device hours', async () => {
+    const port = shared(), mac = device(port), phone = device(port);
+    const prompt = { ...first, step: 0, completions: [], hoursPending: true };
+    mac.set(hunt, prompt);
+    await mac.sync();
+    await phone.sync();
+    expect(phone.get(hunt).hoursPending).toBe(true);
+    mac.set(hunt, { ...prompt, hoursPending: undefined });
+    mac.set('spacetime.dayWindow.' + owner, { dayStartHour: 8, dayEndHour: 20 });
+    phone.set(hunt, { ...prompt, lessons: { ...prompt.lessons, enabled: false } });
+    await phone.sync();
+    await mac.sync();
+    await phone.sync();
+    expect(phone.get(hunt).hoursPending).toBeUndefined();
+    expect(mac.get(hunt).lessons.enabled).toBe(false);
+    expect(phone.get('spacetime.dayWindow.' + owner)).toBeNull();
+  });
+
   it('continues a guide on a second device, keeps permissions local and never reseeds completed lessons', async () => {
     const port = shared(), mac = device(port), phone = device(port);
     mac.set(hunt, first); mac.set(tags, { film: [5] }); mac.set('do-timezone', { notificationLevel: 'all' });

@@ -6,7 +6,7 @@ import { create } from 'zustand';
 import { eligibleTodayTasks, getAppClock, type FocusEntryPanel } from '@/lib/appEntryDestination';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { accountCacheStorage, currentOwnedCacheOwner } from '@/lib/ownedDeviceCache';
-import { normalizeDayWindow, rememberDayWindowPreference } from '@/lib/dayWindowPreference';
+import { DEFAULT_DAY_WINDOW, normalizeDayWindow, rememberDayWindowPreference } from '@/lib/dayWindowPreference';
 import { getWeekBounds } from '@/hooks/useCurrentTime';
 import type { Subtask } from '@/components/SubtaskList';
 import { getTodayInTz, useTimezoneStore } from '@/store/timezoneStore';
@@ -38,8 +38,7 @@ export const DEFAULT_TASK_PREFERENCES = {
   weekSubMode: 'timeline' as WeekSubMode,
   dayToggleTarget: 'list' as DayToggleTarget,
   hasInitializedSubModes: false,
-  dayStartHour: 6,
-  dayEndHour: 21,
+  ...DEFAULT_DAY_WINDOW,
   routinesEnabled: true,
 };
 
@@ -185,9 +184,9 @@ interface TaskState {
   daySubMode: DaySubMode;
   weekSubMode: WeekSubMode;
   dayToggleTarget: DayToggleTarget;
-  /** Hour of day (0–23) the timeline starts at. Default 6 (6am). */
+  /** Hour of day (0–23) the timeline starts at. */
   dayStartHour: number;
-  /** Hour of day (0–23) the timeline ends at. Default 21 (9pm). */
+  /** Hour of day (1–24) the timeline ends at. */
   dayEndHour: number;
   routinesEnabled: boolean;
   focusTaskId: string | null;

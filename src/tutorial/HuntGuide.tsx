@@ -1,6 +1,8 @@
 import { useCarryStore } from '@/store/carryStore';
 import { useLibraryStore } from '@/store/libraryStore';
-import type { Task } from '@/store/taskStore';
+import { useState } from 'react';
+import { DayHourFields } from '@/components/DayHourFields';
+import { useTaskStore, type Task } from '@/store/taskStore';
 import { MOVE, useTutorialStore } from './tutorialStore';
 import { tomorrowInApp } from './dates';
 import './hunt.css';
@@ -14,12 +16,41 @@ interface Props {
   tasks: Task[];
 }
 
+function ChooseHours() {
+  const [start, setStart] = useState(() => useTaskStore.getState().dayStartHour);
+  const [end, setEnd] = useState(() => useTaskStore.getState().dayEndHour);
+  const finish = useTutorialStore(s => s.finishHours);
+  return (
+    <div className="hunt-guide hunt-hours" role="region" aria-label="Choose visible hours">
+      <div className="hunt-question">
+        <div>What does a typical day look like for you?</div>
+        <p>Choose the hours shown in Day and Week. You can change them in Settings.</p>
+      </div>
+      <div className="hunt-range">
+        <DayHourFields compact start={start} end={end} onChange={(from, to) => {
+          setStart(from);
+          setEnd(to);
+        }} />
+      </div>
+      <div className="hunt-actions">
+        <button type="button" className="hunt-skip" onClick={finish}>Skip</button>
+        <button type="button" className="hunt-continue" onClick={() => {
+          useTaskStore.getState().setDayHours(start, end);
+          finish();
+        }}>Continue</button>
+      </div>
+    </div>
+  );
+}
+
 export function HuntGuide({ date, today, mobile, navigate, hasBlock, tasks }: Props) {
   const step = useTutorialStore(s => s.active ? s.step : -1);
+  const hoursKey = useTutorialStore(s => s.hoursPending ? s.key ?? 'preview' : null);
   const moved = useTutorialStore(s => s.movedTo);
   const placement = useTutorialStore(s => s.placement);
   const justFinished = useTutorialStore(s => s.justFinished);
   const carrying = useCarryStore(s => s.carried);
+  if (step === 0 && hoursKey) return <ChooseHours key={hoursKey} />;
   if (justFinished) return <div className="hunt-guide" role="status">You’re all set.</div>;
 
   // The drop already counted. Offer practice only while its actual block

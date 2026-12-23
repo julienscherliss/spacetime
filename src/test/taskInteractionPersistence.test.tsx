@@ -171,7 +171,7 @@ describe('task interactions save once and retain their semantics', () => {
     const { TimelineColumn } = await import('@/components/TimelineColumn');
     const view = render(<TimelineColumn date={date} tasks={[]} nowMinutes={0} isToday={false} hourHeight={60} />);
     const column = view.container.querySelector('[data-timeline-column]')!;
-    fireEvent.mouseDown(column, { clientY: 120 });
+    fireEvent.mouseDown(column, { clientY: 60 });
     fireEvent.mouseUp(window);
     const boxWrap = view.container.querySelector('[data-timeline-new-task]') as HTMLElement;
     expect(boxWrap.querySelector('.paper-create-meta')).toBeNull();
@@ -180,7 +180,7 @@ describe('task interactions save once and retain their semantics', () => {
     const input = screen.getByPlaceholderText(/^Task name/);
     fireEvent.change(input, { target: { value: 'Coffee at 10am for 90 minutes' } });
     expect(boxWrap.style.minHeight).toBe('90px');
-    expect(boxWrap.style.top).toBe('240px');
+    expect(boxWrap.style.top).toBe('180px'); // 10 AM, three hours after the 7 AM default.
   });
   it('requests timeline zoom immediately when creating a 15-minute task via click or natural duration', async () => {
     const { store } = await fixture();
@@ -190,7 +190,7 @@ describe('task interactions save once and retain their semantics', () => {
     const view = render(<TimelineColumn date={date} tasks={[]} nowMinutes={0} isToday={false} hourHeight={60} onZoomToSlot={onZoomToSlot} />);
     const column = view.container.querySelector('[data-timeline-column]')!;
     // Click on empty slot creates a 15-minute slot and triggers immediate zoom
-    fireEvent.mouseDown(column, { clientY: 120 });
+    fireEvent.mouseDown(column, { clientY: 60 });
     fireEvent.mouseUp(window);
     expect(onZoomToSlot).toHaveBeenCalledTimes(1);
     expect(onZoomToSlot).toHaveBeenCalledWith('08:00', 15);
@@ -198,8 +198,8 @@ describe('task interactions save once and retain their semantics', () => {
     // Drag >=30m does not zoom initially, but typing "15m" zooms immediately
     fireEvent.keyDown(screen.getByPlaceholderText(/^Task name/), { key: 'Escape' });
     onZoomToSlot.mockClear();
-    fireEvent.mouseDown(column, { clientY: 120 });
-    fireEvent.mouseMove(window, { clientY: 180 });
+    fireEvent.mouseDown(column, { clientY: 60 });
+    fireEvent.mouseMove(window, { clientY: 120 });
     fireEvent.mouseUp(window);
     expect(onZoomToSlot).not.toHaveBeenCalled();
     fireEvent.change(screen.getByPlaceholderText(/^Task name/), { target: { value: 'Quick check for 15m' } });
@@ -330,7 +330,8 @@ describe('task interactions save once and retain their semantics', () => {
     Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => null });
     try {
       const { store } = await fixture();
-      store.setState({ tasks: [] });
+      // These mocked group rectangles are measured from a custom 6 AM start.
+      store.setState({ tasks: [], dayStartHour: 6 });
       const a = store.getState().addTask({ title: 'Test 1', date, time: '09:00', duration: 15, priority: 0, type: 'one-time' });
       const b = store.getState().addTask({ title: 'Test 2', date, time: '09:15', duration: 15, priority: 0, type: 'one-time' });
       const groupId = store.getState().createGroupFromTasks([a, b], 'Study Block')!;
@@ -409,7 +410,8 @@ describe('task interactions save once and retain their semantics', () => {
     Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => null });
     try {
       const { store } = await fixture();
-      store.setState({ tasks: [] });
+      // These mocked group rectangles are measured from a custom 6 AM start.
+      store.setState({ tasks: [], dayStartHour: 6 });
       store.getState().addTask({ title: 'Call Dave', date, time: '09:00', duration: 15, priority: 0, type: 'one-time' });
       store.getState().addTask({ title: 'Send invoice', date, time: '09:15', duration: 15, priority: 0, type: 'one-time' });
 

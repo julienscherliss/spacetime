@@ -41,3 +41,40 @@
   font: 400 14px/1.45 var(--paper-font);
   letter-spacing: -.01em;
 }
+
+.hunt-guide.hunt-hours {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 22px;
+  padding-block: 18px;
+}
+.hunt-question { flex: 1 1 310px; font-size: 17px; line-height: 1.25; }
+.hunt-question p { font-size: 14px; line-height: 1.4; color: var(--paper-dim); margin: 5px 0 0; }
+.hunt-range, .hunt-actions { display: flex; align-items: center; gap: 8px; }
+.hunt-actions { margin-left: auto; gap: 16px; }
+.hunt-hour select, .hunt-hours .hunt-continue {
+  min-height: 40px;
+  border-radius: 7px;
+  padding: 0 12px;
+  color: var(--paper-ink);
+  background: var(--paper-fill);
+  font: inherit;
+  cursor: pointer;
+}
+.hunt-hour select { padding-inline: 8px; }
+.hunt-hours .hunt-continue {
+  text-decoration: none;
+  color: var(--paper-fill);
+  background: var(--paper-ink);
+  padding-inline: 16px;
+}
+.hunt-hours .hunt-continue:hover { opacity: .85; }
+.hunt-hours .hunt-skip { min-height: 40px; margin-block: 0; }
+@media (max-width: 767px) {
+  .paper-grid .hunt-hours { gap: 10px; padding-block: 14px; }
+  .hunt-question { flex-basis: 100%; }
+  .hunt-actions { gap: 8px; }
+  .hunt-range { gap: 4px; }
+  .hunt-hour select { font-size: 16px; padding-inline: 4px; }
+  .hunt-hours .hunt-continue { padding-inline: 12px; }
+}

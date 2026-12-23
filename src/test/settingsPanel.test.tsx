@@ -134,8 +134,8 @@ describe('shared Settings', () => {
     fireEvent.click(button(/^Day & week/));
     fireEvent.change(screen.getByRole('combobox', {name:'End'}), {target:{value:'24'}});
     expect(useTaskStore.getState().dayEndHour).toBe(24);
-    fireEvent.click(button(/^Reset to/));
-    expect(useTaskStore.getState()).toMatchObject({dayStartHour:6,dayEndHour:21});
+    fireEvent.click(button('Reset to 7 AM – 7 PM'));
+    expect(useTaskStore.getState()).toMatchObject({dayStartHour:7,dayEndHour:19});
     back();
     fireEvent.click(button(/^Time zone/));
     fireEvent.click(toggle('Use current time zone'));

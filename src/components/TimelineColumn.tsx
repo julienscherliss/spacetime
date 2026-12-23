@@ -104,8 +104,8 @@ export const HOUR_HEIGHT = DEFAULT_HOUR_HEIGHT;
 // Day window is user-configurable via Settings → Advanced. These exports are
 // live bindings — they update whenever the store changes, and components that
 // subscribe to `dayStartHour`/`dayEndHour` will re-render with fresh values.
-export let START_HOUR = 6;
-export let END_HOUR = 21;
+export let START_HOUR = useTaskStore.getState().dayStartHour;
+export let END_HOUR = useTaskStore.getState().dayEndHour;
 export let HOURS: number[] = Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i);
 
 function _syncHoursFromStore(s: { dayStartHour: number; dayEndHour: number }) {

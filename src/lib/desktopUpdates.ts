@@ -1,5 +1,6 @@
 export interface DesktopUpdateState {
-  phase: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'downloaded' | 'error';
+  phase: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'downloaded' | 'restarting' | 'error';
+  interrupted?: boolean;
   visible: boolean;
   revision: number;
   version?: string;

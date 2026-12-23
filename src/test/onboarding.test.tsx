@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CarryIndicator } from '@/components/CarryIndicator';
 import { DayView } from '@/components/DayView';
-import { useTaskStore } from '@/store/taskStore';
+import { normalizeTaskPreferences, useTaskStore } from '@/store/taskStore';
 import { useTimezoneStore } from '@/store/timezoneStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useCarryStore } from '@/store/carryStore';
@@ -83,6 +83,43 @@ it.each([
   expect(tasks().tasks.map(t => t.title)).toEqual(['Scout the pier', 'Record ocean sounds']);
 });
 
+it('defaults to 7 AM–7 PM, preserves earlier settings, and saves the chosen hours before practice', () => {
+  expect(normalizeTaskPreferences({})).toMatchObject({ dayStartHour: 7, dayEndHour: 19 });
+  const previous = { dayStartHour: 6, dayEndHour: 21 };
+  expect(normalizeTaskPreferences(previous)).toMatchObject(previous);
+  useTaskStore.setState(normalizeTaskPreferences({}));
+  const view = show();
+  const start = screen.getByRole('combobox', { name: 'Start' });
+  const end = screen.getByRole('combobox', { name: 'End' });
+  expect(start).toHaveDisplayValue('7 AM');
+  expect(end).toHaveDisplayValue('7 PM');
+  expect(screen.queryByText('Welcome to Spacetime')).toBeNull();
+  fireEvent.change(start, { target: { value: '10' } });
+  fireEvent.change(end, { target: { value: '24' } });
+  expect(tasks()).toMatchObject({ dayStartHour: 7, dayEndHour: 19 });
+  fireEvent.click(screen.getByText('Continue'));
+  expect(tasks()).toMatchObject({ dayStartHour: 10, dayEndHour: 24, tasks: [] });
+  expect(screen.getByText('Welcome to Spacetime')).toBeVisible();
+  expect(guide()).toMatchObject({ active: true, step: 0, completions: [] });
+  view.unmount();
+  show();
+  expect(screen.queryByText(/typical day/)).toBeNull();
+  expect(screen.getByText('Welcome to Spacetime')).toBeVisible();
+});
+
+it('discards drafts when skipping hours, including after a reload or replay', () => {
+  const view = show();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Start' }), { target: { value: '9' } });
+  fireEvent.click(screen.getByText('Skip'));
+  expect(tasks()).toMatchObject({ dayStartHour: 7, dayEndHour: 17 });
+  view.unmount();
+  show();
+  expect(screen.getByText('Welcome to Spacetime')).toBeVisible();
+  act(() => guide().reset());
+  expect(screen.queryByText(/typical day/)).toBeNull();
+  expect(tasks()).toMatchObject({ dayStartHour: 7, dayEndHour: 17 });
+});
+
 it('starts after hydration only for new empty accounts and remembers a skip on this device', () => {
   guide().initialize(null, true);
   expect(guide().active).toBe(false);
@@ -94,6 +131,8 @@ it('starts after hydration only for new empty accounts and remembers a skip on t
   mounted.unmount();
   useLibraryStore.setState({ items: [] });
   show();
+  fireEvent.click(screen.getByText('Skip'));
+  expect(screen.getByText('Welcome to Spacetime')).toBeVisible();
   fireEvent.click(screen.getByText('Skip'));
   expect(screen.queryByText('Welcome to Spacetime')).toBeNull();
   act(() => guide().initialize(account, true));
@@ -124,6 +163,7 @@ it('resumes only for the same account, without treating a carry, a same-time dro
 
 it('accepts a double press on either practice task and advances only once per task', () => {
   show();
+  fireEvent.click(screen.getByText('Continue'));
   for (const name of [/Complete Welcome/, /Move practice/]) {
     const block = screen.getByRole('button', { name });
     for (let i = 0; i < 2; i++) {
@@ -140,6 +180,7 @@ it('accepts a double press on either practice task and advances only once per ta
 
 it.each([0, 300])('completes practice with a %i ms mouse hold and keeps only the two real tasks', (hold) => {
   show();
+  fireEvent.click(screen.getByText('Continue'));
   const welcome = screen.getByRole('button', { name: /Complete Welcome/ });
   expect(welcome.dataset.taskId).toBe(WELCOME);
   for (let i = 0; i < 2; i++) {

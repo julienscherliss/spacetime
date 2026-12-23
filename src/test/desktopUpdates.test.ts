@@ -13,7 +13,8 @@ function native(file: string, modules: Record<string, unknown>, globals = {}) {
     { exports, console: { log() {} }, require: (name: string) => modules[name] ?? {}, ...globals });
   return exports;
 }
-function fixture() {
+function fixture(platform = 'win32', interrupted = false) {
+  const squirrel = Object.assign(new EventEmitter(), { checkForUpdates: vi.fn() });
   const app = new EventEmitter();
   const updater = Object.assign(new EventEmitter(), { checkForUpdates: vi.fn().mockResolvedValue({}),
     downloadUpdate: vi.fn().mockResolvedValue([]), quitAndInstall: vi.fn() });
@@ -23,12 +24,13 @@ function fixture() {
   const win = { webContents, isDestroyed: () => false, show: vi.fn(), focus: vi.fn() };
   const event = { sender: webContents, senderFrame: mainFrame };
   const queued: Array<() => void> = [];
-  const install = native('desktopUpdates.ts', { electron: { app, ipcMain: { handle: (name: string, fn: (e: unknown) => unknown) => commands.set(name, fn) } },
-    'electron-updater': { autoUpdater: updater } }, { setInterval: () => ({ unref() {} }), clearInterval() {}, setImmediate: (fn: () => void) => queued.push(fn) }).installDesktopUpdates as (win: () => unknown, scheme: string) => { check: (manual?: boolean) => Promise<unknown> };
-  const controller = install(() => win, 'capacitor-electron');
+  squirrel.on('error', error => updater.emit('error', error));
+  const install = native('desktopUpdates.ts', { electron: { app, autoUpdater: squirrel, ipcMain: { handle: (name: string, fn: (e: unknown) => unknown) => commands.set(name, fn) } },
+    'electron-updater': { autoUpdater: updater } }, { process: { platform }, setTimeout, clearTimeout, setInterval: () => ({ unref() {} }), clearInterval() {}, setImmediate: (fn: () => void) => queued.push(fn) }).installDesktopUpdates as (win: () => unknown, scheme: string, interrupted: boolean) => { check: (manual?: boolean) => Promise<unknown> };
+  const controller = install(() => win, 'capacitor-electron', interrupted);
   const invoke = (name: string, e = event) => commands.get(`spacetime:update:${name}`)!(e);
   const state = () => invoke('state') as { phase: string; visible: boolean; percent: number; retry: string };
-  return { updater, invoke, state, controller, event, win, queued };
+  return { updater, squirrel, invoke, state, controller, event, win, queued };
 }
 afterEach(() => vi.useRealTimers());
 
@@ -98,6 +100,85 @@ describe('desktop updater main process', () => {
     h.invoke('restart'); h.queued[0]();
     expect(h.state()).toMatchObject({ phase: 'error', retry: 'restart', visible: true });
     expect(h.invoke('restart')).toBe(true);
+  });
+});
+
+describe('Mac update handoff', () => {
+  it('waits for native staging, detaches after an async error and installs exactly once on retry', async () => {
+    const h = fixture('darwin');
+    h.updater.emit('update-downloaded', { version: '1.0.38' });
+    h.invoke('restart'); h.queued[0]();
+    expect(h.squirrel.checkForUpdates).toHaveBeenCalledOnce();
+    expect(h.updater.quitAndInstall).not.toHaveBeenCalled();
+    h.invoke('dismiss'); await h.invoke('check');
+    expect(h.state()).toMatchObject({ phase: 'restarting', visible: true });
+    expect(h.invoke('restart')).toBe(false);
+    h.squirrel.emit('error', new Error('private feed'));
+    expect(h.state()).toMatchObject({ phase: 'error', retry: 'restart' });
+    expect(h.squirrel.listenerCount('update-downloaded')).toBe(0);
+    expect(h.invoke('restart')).toBe(true);
+    h.queued[1]();
+    h.squirrel.emit('update-downloaded');
+    h.squirrel.emit('update-downloaded');
+    expect(h.updater.quitAndInstall).toHaveBeenCalledOnce();
+    expect(h.squirrel.listenerCount('update-not-available')).toBe(0);
+  });
+
+  it('does not quit on late native completion after a timeout', () => {
+    vi.useFakeTimers();
+    const h = fixture('darwin');
+    h.updater.emit('update-downloaded', { version: '1.0.38' });
+    h.invoke('restart'); h.queued[0]();
+    vi.advanceTimersByTime(120000);
+    expect(h.state()).toMatchObject({ phase: 'error', retry: 'restart' });
+    h.squirrel.emit('update-downloaded');
+    expect(h.updater.quitAndInstall).not.toHaveBeenCalled();
+  });
+
+  it('identifies a failed install even offline and waits for explicit retry', async () => {
+    const h = fixture('darwin', true);
+    h.updater.checkForUpdates.mockRejectedValueOnce(new Error('offline'));
+    await h.controller.check();
+    expect(h.state()).toMatchObject({ interrupted: true, visible: true, retry: 'check' });
+    h.updater.emit('update-available', { version: '1.0.38' });
+    expect(h.updater.downloadUpdate).not.toHaveBeenCalled();
+    await h.invoke('download');
+    expect(h.state()).toMatchObject({ interrupted: false, phase: 'downloading' });
+    expect(h.updater.quitAndInstall).not.toHaveBeenCalled();
+  });
+
+  it('blocks only the outgoing version during the swap and surfaces a failed install once', () => {
+    vi.useFakeTimers();
+    let marker = '';
+    const launch = (version: string, primary = true) => {
+      const updater = new EventEmitter();
+      const app = { getVersion: () => version, requestSingleInstanceLock: () => primary, getPath: () => '/profile' };
+      const begin = native('macUpdateHandoff.ts', {
+        electron: { app, autoUpdater: updater },
+        'node:path': { join: resolve },
+        'node:fs': {
+          readFileSync: () => marker,
+          writeFileSync: (_: string, content: string) => { marker = content; },
+          unlinkSync: () => { marker = ''; },
+        },
+      }, { Date }).beginMacLaunch as () => string;
+      return { result: begin(), updater };
+    };
+    expect(launch('1.0.37', false).result).toBe('skip');
+    const first = launch('1.0.37');
+    expect(first.result).toBe('start');
+    expect(marker).toBe('');
+    first.updater.emit('before-quit-for-update');
+    vi.advanceTimersByTime(2500);
+    expect(launch('1.0.37').result).toBe('skip');
+    expect(launch('1.0.38').result).toBe('start');
+    expect(marker).toBe('');
+    launch('1.0.38').updater.emit('before-quit-for-update');
+    vi.advanceTimersByTime(8000);
+    expect(launch('1.0.38').result).toBe('interrupted');
+    expect(launch('1.0.38').result).toBe('start');
+    marker = 'invalid';
+    expect(launch('1.0.38').result).toBe('start');
   });
 });
 
