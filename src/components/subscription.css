@@ -73,3 +73,7 @@
 }
 .sub-manage:hover { border-color: currentColor; }
 .sub-panel .sub-manage + p, .sub-panel > p + p { margin-top: 10px; }
+.sub-panel .sub-survey { font-size: 15px; text-decoration: underline; text-underline-offset: 3px; }
+.sub-panel .sub-privacy { margin-top: 16px; font-size: 14px; color: var(--sub-dim); }
+.sub-panel .sub-privacy button { margin-right: 12px; }
+.sub-panel .sub-checkin-date { margin-top: 12px; font-size: 15px; }

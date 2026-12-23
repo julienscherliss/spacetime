@@ -58,10 +58,10 @@ function SettingsSample({children}: {children: React.ReactNode}) {
       id: 'sample', user_id: 'sample', status: paid ? 'active' : 'trialing', plan: paid ? 'yearly' : null,
       payment_source: paid ? scenario === 'apple' ? 'apple_iap' : 'stripe' : null,
       stripe_subscription_id: null, stripe_customer_id: null, trial_start: now,
-      trial_end: new Date(Date.now() + 30 * 86400000).toISOString(), current_period_start: null,
+      trial_end: new Date(Date.now() + 7 * 86400000).toISOString(), current_period_start: null,
       current_period_end: null, created_at: now, updated_at: now, lifetime_access: false,
     },
-    trialDaysLeft: paid ? 0 : 30, cancellingDaysLeft: 0, isAdmin: false, loading: false,
+    trialDaysLeft: paid ? 0 : 7, cancellingDaysLeft: 0, isAdmin: false, loading: false,
     accessUnavailable: false, hasAccess: true, refresh: async () => {},
   }}>{children}</SubscriptionContext.Provider>;
 }
@@ -79,10 +79,10 @@ function PreviewSubscription() {
     status: paid ? scenario === 'cancelling' ? 'cancelling' : 'active' : 'trialing',
     payment_source: paid ? apple ? 'apple_iap' : 'stripe' : null,
     stripe_subscription_id: paid && !apple ? 'sample' : null,
-    current_period_end: paid ? daysFromNow(6) : null, trial_end: daysFromNow(expired || paid ? -1 : 30),
+    current_period_end: paid ? daysFromNow(6) : null, trial_end: daysFromNow(expired || paid ? -1 : 7),
     plan: paid ? 'yearly' : null, lifetime_access: false,
   };
-  return <Screen trialDaysLeft={expired || paid ? 0 : 30} trialExpired={expired} onAccessGranted={() => {}}
+  return <Screen trialDaysLeft={expired || paid ? 0 : 7} trialExpired={expired} onAccessGranted={() => {}}
     email={expired ? 'casey@example.com' : undefined} subscription={subscription}
     onClose={expired ? undefined : () => setOpen(false)} />;
 }
@@ -291,7 +291,7 @@ createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={new QueryClient()}><BrowserRouter><TooltipProvider>
     <TutorialAccountContext.Provider value={onboarding ? { id: 'sample', createdAt: new Date().toISOString(), preview: true } : null}>
       <AppEntryAccountContext.Provider value={morning ? 'sample' : null}>
-        {['beta','beta-signup','welcome'].includes(preview) ? <BetaPreview preview={preview}/> : <StudyWrapper><SettingsSample><Index initialSettingsOpen={settingsDemo} /></SettingsSample>{preview === 'subscription' && <PreviewSubscription />}{tagsPreview && <PreviewTags />}</StudyWrapper>}
+        {['beta','beta-signup','beta-checkin','welcome'].includes(preview) ? <BetaPreview preview={preview}/> : <StudyWrapper><SettingsSample><Index initialSettingsOpen={settingsDemo} /></SettingsSample>{preview === 'subscription' && <PreviewSubscription />}{tagsPreview && <PreviewTags />}</StudyWrapper>}
       </AppEntryAccountContext.Provider>
       {lessonPreview && <PreviewLessons />}
     </TutorialAccountContext.Provider>

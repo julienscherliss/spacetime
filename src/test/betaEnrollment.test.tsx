@@ -114,3 +114,70 @@ it('does not ask an existing member to complete the questionnaire again',async()
   expect(await screen.findByText('Leave beta research')).toBeVisible();
   expect(screen.queryByText(/Take the 2-minute/)).toBeNull();
 });
+
+it('lets an expired nonmember dismiss, reopen and earn the day-12 week without enrolling',async()=>{
+  vi.stubEnv('VITE_BETA_RESEARCH','1');
+  refresh.mockClear();
+  const {BetaGate,QuestionnaireLink,BetaPrivacy}=await import('@/beta/BetaGate');
+  let dismissed=false;
+  let attempts=0;
+  rpc.mockImplementation(async (_name,{op})=>{
+    if(op==='status') return {data:{member:false,usage:false,eligible:false,signupClosed:true,checkinAvailable:true,dismissed}};
+    if(op==='dismiss_checkin') dismissed=true;
+    if(op==='checkin') return ++attempts===1?{error:new Error('offline')}:{data:{trialEnd:'2027-01-20T18:00:00Z'}};
+    return {data:true};
+  });
+  render(<BetaGate account="tester" locked><QuestionnaireLink compact/><BetaPrivacy/></BetaGate>);
+  fireEvent.click(await screen.findByRole('button',{name:'Not now'}));
+  expect(dismissed).toBe(true);
+  fireEvent.click(screen.getByRole('button',{name:/Get 7 more days free/}));
+  const submit=await screen.findByRole('button',{name:'Submit answers'});
+  expect(submit).toBeDisabled();
+  fireEvent.click(screen.getByRole('button',{name:'0'}));
+  fireEvent.click(screen.getByLabelText(/tried it and stopped/));
+  expect(submit).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/agree to share/));
+  fireEvent.click(submit);
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(refresh).not.toHaveBeenCalled();
+  fireEvent.click(submit);
+  expect(await screen.findByText('One more week to plan')).toBeVisible();
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(rpc.mock.calls.filter(([,a])=>a.op==='checkin')[0][1].payload)
+    .toEqual({account:'tester',agree:true,answers:{days:0,outcome:'stopped',feedback:''}});
+  fireEvent.click(screen.getByRole('button',{name:'Done'}));
+  expect(screen.queryByText(/Get 7 more days free/)).toBeNull();
+  expect(screen.getByText('Leave beta research')).toBeVisible();
+  expect(rpc.mock.calls.some(([,a])=>['event','join','start'].includes(a.op))).toBe(false);
+});
+
+it('rechecks the server on day 12 while an active member keeps the app open',async()=>{
+  vi.stubEnv('VITE_BETA_RESEARCH','1');
+  const {BetaGate}=await import('@/beta/BetaGate');
+  const status={member:true,eligible:false,usage:false};
+  rpc.mockResolvedValueOnce({data:{...status,checkinInMs:50}})
+    .mockResolvedValueOnce({data:{...status,checkinAvailable:true}});
+  render(<BetaGate account="tester"><div>Schedule</div></BetaGate>);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(await screen.findByText('How’s it going?')).toBeVisible();
+  expect(rpc.mock.calls.map(([,a])=>a.op)).toEqual(['status','status']);
+});
+
+it('respects a check-in dismissed on another device and leaves it in Settings',async()=>{
+  vi.stubEnv('VITE_BETA_RESEARCH','1');
+  const {BetaGate,QuestionnaireLink}=await import('@/beta/BetaGate');
+  rpc.mockResolvedValue({data:{member:true,eligible:false,usage:false,checkinAvailable:true,dismissed:true}});
+  render(<BetaGate account="tester"><QuestionnaireLink/></BetaGate>);
+  expect(await screen.findByText('Take the 1-minute check-in')).toBeVisible();
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('shows a return date before day 12 on the paywall without granting an early bonus',async()=>{
+  vi.stubEnv('VITE_BETA_RESEARCH','1');
+  const {BetaGate,QuestionnaireLink}=await import('@/beta/BetaGate');
+  rpc.mockResolvedValue({data:{member:false,eligible:false,usage:false,signupClosed:true,checkinInMs:5*86400000}});
+  render(<BetaGate account="tester" locked><QuestionnaireLink compact/></BetaGate>);
+  expect(await screen.findByText(/Return on .* for an optional check-in/)).toBeVisible();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('button')).toBeNull();
+});

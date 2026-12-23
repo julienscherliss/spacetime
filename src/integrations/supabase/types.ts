@@ -866,6 +866,7 @@ export type Database = {
           stripe_customer_id: string | null
           stripe_subscription_id: string | null
           trial_end: string
+          beta_trial_weeks: boolean
           trial_start: string
           updated_at: string
           user_id: string
@@ -888,6 +889,7 @@ export type Database = {
           stripe_customer_id?: string | null
           stripe_subscription_id?: string | null
           trial_end?: string
+          beta_trial_weeks?: boolean
           trial_start?: string
           updated_at?: string
           user_id: string
@@ -910,6 +912,7 @@ export type Database = {
           stripe_customer_id?: string | null
           stripe_subscription_id?: string | null
           trial_end?: string
+          beta_trial_weeks?: boolean
           trial_start?: string
           updated_at?: string
           user_id?: string

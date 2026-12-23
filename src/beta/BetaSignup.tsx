@@ -57,7 +57,7 @@ export function BetaSignup({onSkip,onSubmit,demo=false,eligible=false}:{
               ? 'Choose what you’d like to share.'
               : eligible ? 'Tell us how you plan your time and we’ll add 7 days to your free trial.'
               : 'Tell us how you plan your time. You can skip this and start using Spacetime right away.'}</Dialog.Description>
-            {!next && <small className="beta-duration">About 2 minutes{eligible && ' · One extra week per account'}</small>}
+            {!next && <small className="beta-duration">About 2 minutes{eligible && ' · One week for this survey'}</small>}
             {demo && <small>Preview only. Nothing is sent or saved.</small>}
             {!next ? <>
               <label>What made you interested in trying Spacetime?
@@ -96,8 +96,8 @@ export function BetaSignup({onSkip,onSubmit,demo=false,eligible=false}:{
   </Dialog.Root>;
 }
 
-export function SurveyThanks({trialEnd, offered, demo=false, onClose}:{
-  trialEnd:string|null; offered:boolean; demo?:boolean; onClose:()=>void;
+export function SurveyThanks({trialEnd, offered, nextSurvey=false, demo=false, onClose}:{
+  trialEnd:string|null; offered:boolean; nextSurvey?:boolean; demo?:boolean; onClose:()=>void;
 }) {
   const end=trialEnd && new Date(trialEnd).toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'});
   return <Dialog.Root open onOpenChange={open=>{if(!open) onClose();}}>
@@ -110,6 +110,7 @@ export function SurveyThanks({trialEnd, offered, demo=false, onClose}:{
             ? <>We added 7 days to your free trial. It now ends on <strong>{end}</strong>.</>
             : offered ? 'Your answers were saved. Your trial was no longer eligible for an extension when you submitted.'
             : 'Your answers will help us improve Spacetime.'}</Dialog.Description>
+          {end && nextSurvey && <small>Come back on day 12 for a short check-in to earn another 7 days.</small>}
           {demo && <small>Example only. No answers were saved or trial dates changed.</small>}
         </div>
         <footer><Dialog.Close className="beta-primary">Done</Dialog.Close></footer>

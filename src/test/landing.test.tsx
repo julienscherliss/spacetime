@@ -160,7 +160,7 @@ describe('Time field', () => {
   });
 });
 
-it('restores the heading and makes the optional week visible on beta entry', () => {
+it('restores the heading and makes both optional weeks visible on beta entry', () => {
   const scroll=vi.fn();
   vi.stubGlobal('scrollTo', scroll);
   vi.stubEnv('VITE_IOS_TESTFLIGHT_CODE','AbCd1234');
@@ -170,6 +170,7 @@ it('restores the heading and makes the optional week visible on beta entry', () 
   ui.rerender(page(true));
   expect(scroll).toHaveBeenCalledWith({top:0,left:0,behavior:'instant'});
   expect(screen.getByRole('heading',{level:1})).toHaveFocus();
-  expect(screen.getByText(/optional 2-minute questionnaire after signup/)).toHaveTextContent(/7 days/);
+  expect(screen.getByText(/signup questionnaire/)).toHaveTextContent(/7 extra days.*7 more.*day 12.*optional/);
+  expect(screen.getByText('Try it free for 7 days.')).toBeVisible();
   expect(screen.getByRole('link',{name:'Sign in with the same account'})).toHaveAttribute('href','/auth');
 });

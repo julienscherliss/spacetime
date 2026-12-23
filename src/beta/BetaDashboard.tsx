@@ -1,7 +1,7 @@
 import { CampaignLink } from './CampaignLink';
 import {useEffect, useState} from 'react';
 import {ChevronRight} from 'lucide-react';
-import {changes,delta,has,labels,planned,retention,roles,tools,weekTwo,type Person,type Report,type Kind,type Channel} from './model';
+import {outcomes,type Checkin,changes,delta,has,labels,planned,retention,roles,tools,weekTwo,type Person,type Report,type Kind,type Channel} from './model';
 import {request} from './research';
 import './beta.css';
 
@@ -118,7 +118,7 @@ function Participants({people}:{people:Person[]}) {
           ['Days planned',p.answers.days+' of 7'],['Roles',options(p.answers.roles,roles)],
           ['Tried a new method',changes[p.answers.change]],['Contact permission',[p.interview?'Interview':'',p.updates?'Updates':''].filter(Boolean).join(' and ')||'None'],
           ...(p.contact && (p.interview || p.updates)?[['Email',p.contact]]:[]),
-          ['Subscription',p.status||'—'],['Trial reward',p.rewarded?'7 days added':'None']
+          ['Subscription',p.status||'—'],['Signup reward',p.rewarded?'7 days added':'None']
         ].map(([label,text])=><div key={label}><dt>{label}</dt><dd>{text}</dd></div>)}</dl>
         <h3>Activity</h3>
         {!p.usage ? <p>Activity sharing is off.</p> : p.events.length===0 && <p>No actions recorded yet.</p>}
@@ -126,6 +126,23 @@ function Participants({people}:{people:Person[]}) {
       </div>
     </details>)}
   </>;
+}
+
+function Checkins({entries}:{entries:Checkin[]}) {
+  return <section>
+    <h2>Day 12 check-ins</h2>
+    <p>{entries.length} responses · {entries.filter(c=>!c.code).length} without a signup survey</p>
+    {entries.length>0 && <Bars total={entries.length} rows={Object.entries(outcomes).map(([key,label])=>
+      [label,entries.filter(c=>c.answers.outcome===key).length])}/>}
+    {entries.map(({submitted,answers,channel,code},index)=>
+      <details key={submitted+index}>
+        <summary className="beta-person"><ChevronRight size={16}/><span>{outcomes[answers.outcome]}
+          <small>{date(submitted)} · {channel?display(channel):'No signup survey'}</small></span>
+          <small>{answers.days} of 7 days</small></summary>
+        <div className="beta-detail"><p>{answers.feedback || 'No written feedback'}</p>
+          <small>{code?'Both surveys completed':'Check-in only'} · 7 days added</small></div>
+      </details>)}
+  </section>;
 }
 
 export function BetaDashboard({demo}:{demo?:Report}) {
@@ -146,7 +163,7 @@ export function BetaDashboard({demo}:{demo?:Report}) {
   const people=report.people.filter(p=>!channel || p.channel===channel);
   return <article className="beta-surface beta-report">
     <header className="beta-heading"><span><i/>Beta research</span><small>{demo?'Sample data · ':''}{date(report.now)}</small></header>
-    <nav aria-label="Beta dashboard">{['Overview','Acquisition','Participants'].map(title=>
+    <nav aria-label="Beta dashboard">{['Overview','Acquisition','Participants','Day 12'].map(title=>
       <button key={title} aria-pressed={tab===title} onClick={()=>setTab(title)}>{title}</button>)}
       {tab!=='Acquisition' && <select aria-label="Campaign" value={channel} onChange={e=>setChannel(e.target.value)}>
         <option value="">All campaigns</option>{report.channels.map(c=><option key={c.channel} value={c.channel}>{display(c.channel)}</option>)}
@@ -162,7 +179,7 @@ export function BetaDashboard({demo}:{demo?:Report}) {
           setReport({...report,channels:report.channels.map(v=>v===c?{...c,cents}:v)});
         }}/>)}</div>}
       <small>Joined counts current research members. Planned and Week 2 include only members who share activity. Week 2 shows returns out of eligible members. Spend includes recent arrivals still waiting to qualify.</small>
-    </>:!people.length?<section><h2>No participants yet</h2><p>Responses appear here once someone opts into research.</p></section>:
+    </>:tab==='Day 12'?<Checkins entries={(report.checkins??[]).filter(c=>!channel || c.channel===channel)}/>:!people.length?<section><h2>No participants yet</h2><p>Responses appear here once someone opts into research.</p></section>:
       tab==='Overview'?<Overview people={people} now={report.now}/>:<Participants people={people}/>}
   </article>;
 }

@@ -18,7 +18,7 @@ export type Enrollment = {answers:Answers;interview:boolean;updates:boolean;agre
 export type Milestone = {kind:Kind; at:string; platform:'web'|'mac'|'ios'};
 export type Person = Omit<Enrollment,'agree'> & {code:string;rewarded:boolean;joined:string;channel:string;status:string|null;paid:boolean;contact:string|null;events:Milestone[]};
 export type Channel = {channel:string;visits:number;starts:number;arrivals:number;signups:number;cents:number|null};
-export type Report = {now:string;channels:Channel[];people:Person[]};
+export type Report = {now:string;channels:Channel[];people:Person[];checkins?:Checkin[]};
 const day = (time:string) => Math.floor(Date.parse(time)/86400000);
 export const delta = (p:Person,e:Milestone) => day(e.at)-day(p.joined);
 export const has = (p:Person,k:Kind) => p.events.some(e => e.kind===k);
@@ -39,3 +39,12 @@ export function campaign(search:string) {
   };
   return {source:read('source','direct'),medium:read('medium'),campaign:read('campaign'),creative:read('content')};
 }
+
+export const outcomes = {
+  replaced: 'It replaced part of my usual planning routine.',
+  alongside: 'I use it alongside my usual tools.',
+  stopped: 'I tried it and stopped.',
+  never: 'I haven’t tried it yet.',
+};
+export type CheckinAnswers = { days:number; outcome:keyof typeof outcomes; feedback:string };
+export type Checkin = { submitted:string; answers:CheckinAnswers; code:string|null; channel:string|null };

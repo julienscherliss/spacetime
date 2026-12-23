@@ -1,3 +1,4 @@
+import { BetaPrivacy, QuestionnaireLink } from '@/beta/BetaGate';
 import { DeviceSignOutContext } from '@/hooks/deviceSignOut';
 import { useContext, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -123,6 +124,8 @@ export function SubscriptionView({
         <><h1>{heading}</h1><p>{description}</p></>
       )}
       {email && <p className="sub-account">{email}</p>}
+      {(trialExpired || inTrial) && <QuestionnaireLink compact />}
+      {trialExpired && !onClose && <BetaPrivacy />}
       {managing && subscription ? <>
         {pending && (
           <button className="sub-primary" disabled={!!busy} onClick={() => run('check', async () => { await onAccessGranted(); })}>

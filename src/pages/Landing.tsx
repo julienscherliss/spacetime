@@ -115,7 +115,7 @@ export default function Landing({ hero = 'passage', illustration, beta = false }
               <button className="lp-button" onClick={signUp}>{beta ? 'Join the beta' : 'Try Spacetime'} <ArrowUpRight /></button>
               {!native && !beta && <>{mac}{iphone}</>}
             </div>
-            {beta && <small className="lp-offer">Complete an optional 2-minute questionnaire after signup to add 7 days to your free trial. Once per eligible account.</small>}
+            {beta && <small className="lp-offer">Get 7 extra days for the signup questionnaire and 7 more for a check-in on day 12. Both are optional.</small>}
           </div>
           {hero === 'passage' && (illustration ?? <Passage />)}
           {(hero === 'wave' || hero === 'lines') && (
@@ -158,9 +158,9 @@ export default function Landing({ hero = 'passage', illustration, beta = false }
 
         <section className="lp-section lp-pricing" id="pricing">
           <div>
-            <h2>Try it free for 30 days.</h2>
+            <h2>Try it free for 7 days.</h2>
             <p>Everything included. No credit card required. Choose a plan when your trial ends.</p>
-            {betaEnabled && !beta && <Link className="lp-offer" to="/beta" onClick={() => visit()}>Get 7 extra trial days with our optional questionnaire</Link>}
+            {betaEnabled && !beta && <Link className="lp-offer" to="/beta" onClick={() => visit()}>Earn up to 14 extra days with two optional surveys</Link>}
           </div>
           <div>
             <div className="lp-plans" role="group" aria-label="Pricing after the trial">

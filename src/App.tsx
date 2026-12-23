@@ -170,17 +170,19 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
   const trialExpired = subscription?.status === 'trialing' && Date.parse(subscription.trial_end) <= Date.now();
   return (
     <DeviceSignOutContext.Provider value={signOut}>
-      {!hasAccess ? (
-        <Paywall email={user.email} subscription={subscription} trialDaysLeft={0} trialExpired={trialExpired} onAccessGranted={refresh} />
-      ) : (
-        <SubscriptionContext.Provider value={billing}>
-          <AppEntryAccountContext.Provider value={user.id}>
-            <TutorialAccountContext.Provider value={{ id: user.id, createdAt: user.created_at }}>
-              <BetaGate key={user.id} account={user.id}>{children}</BetaGate>
-            </TutorialAccountContext.Provider>
-          </AppEntryAccountContext.Provider>
-        </SubscriptionContext.Provider>
-      )}
+      <SubscriptionContext.Provider value={billing}>
+        <BetaGate key={user.id} account={user.id} locked={!hasAccess}>
+          {!hasAccess ? (
+            <Paywall email={user.email} subscription={subscription} trialDaysLeft={0} trialExpired={trialExpired} onAccessGranted={refresh} />
+          ) : (
+            <AppEntryAccountContext.Provider value={user.id}>
+              <TutorialAccountContext.Provider value={{ id: user.id, createdAt: user.created_at }}>
+                {children}
+              </TutorialAccountContext.Provider>
+            </AppEntryAccountContext.Provider>
+          )}
+        </BetaGate>
+      </SubscriptionContext.Provider>
       <SetPasswordPrompt key={user.id} userId={user.id} />
     </DeviceSignOutContext.Provider>
   );

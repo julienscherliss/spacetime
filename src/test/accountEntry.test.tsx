@@ -20,7 +20,7 @@ const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('butto
 it('lets signup wait for confirmation instead of signing in an unconfirmed account', async () => {
   auth.signUp.mockResolvedValueOnce({ data: { user: { identities: [{}] }, session: null } });
   render(<MemoryRouter initialEntries={[{ pathname:'/auth', state:{ signup:true } }]}><Auth /></MemoryRouter>);
-  expect(screen.getByText(/Free for 30 days/)).toBeVisible();
+  expect(screen.getByText(/Free for 7 days/)).toBeVisible();
   fill(/^Email/, email);
   fill(/^Password/, 'fixture-only');
   press('Start free trial');

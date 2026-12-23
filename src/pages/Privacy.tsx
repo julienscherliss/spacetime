@@ -55,8 +55,8 @@ export default function Privacy() {
         These events exclude task titles, notes and calendar content. We use this information to improve Spacetime.
         Interview invitations and product updates each require separate permission to use your email.
         Leave in Settings → Privacy &amp; data to stop research and beta emails and remove your responses and events.
-        Anonymous campaign counts remain. If you earn a trial extension, you keep it even if you leave.
-        We keep an account identifier and the extended end date until account deletion to prevent repeat credits.
+        Anonymous campaign counts remain. You keep any extra trial weeks even if you leave.
+        We remember if you dismiss the day-12 check-in. We keep an account identifier and the end date for each credit until account deletion to prevent repeat credits.
         Activity sharing, interviews and product updates are optional and do not affect the reward.
       </p>
       <h2 className="text-base font-medium mt-8 mb-2 text-foreground">How We Use Information</h2>

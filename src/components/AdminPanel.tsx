@@ -338,13 +338,14 @@ export function AdminPanel({ open, onClose }: Props) {
   // ─── User management actions ───
 
   async function resetTrial(userId: string) {
-    const trialEnd = new Date();
-    trialEnd.setDate(trialEnd.getDate() + 30);
-    await supabase.from('subscriptions').update({
-      status: 'trialing', trial_start: new Date().toISOString(),
-      trial_end: trialEnd.toISOString(), updated_at: new Date().toISOString(),
-    }).eq('user_id', userId);
-    toast.success('Trial reset');
+    const start = new Date();
+    const trialEnd = new Date(start.getTime() + 7 * 86400000);
+    const { error } = await supabase.from('subscriptions').update({
+      status: 'trialing', trial_start: start.toISOString(),
+      trial_end: trialEnd.toISOString(), updated_at: start.toISOString(),
+    }).eq('user_id', userId).eq('status', 'cancelled').select('user_id').single();
+    if (error) { toast.error('Couldn’t reset this trial'); return; }
+    toast.success('Trial reset for 7 days');
     loadMetrics();
   }
 

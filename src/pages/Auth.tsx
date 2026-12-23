@@ -1,3 +1,4 @@
+import { enabled as betaEnabled } from '@/beta/research';
 import { clearLinkIntent } from '@/utils/accountLinking';
 import { useState, useRef, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -340,7 +341,9 @@ export default function Auth() {
 
   return (
     <AccountPage title={signup ? 'Create an account' : 'Welcome back'}
-      description={signup ? 'Free for 30 days. No card required. You choose whether to subscribe.' : showApple ? 'Use the same sign-in method on every device to see your schedule.' : 'Use the same email on every device to see your schedule.'}
+      description={signup ? (betaEnabled
+        ? 'Free for 7 days. No card required. Earn another week with the optional questionnaire in Settings.'
+        : 'Free for 7 days. No card required. You choose whether to subscribe.') : showApple ? 'Use the same sign-in method on every device to see your schedule.' : 'Use the same email on every device to see your schedule.'}
       action={<div className="account-switch">
         <span>{signup ? 'Already have an account?' : 'New to Spacetime?'} </span>
         <button disabled={loading} onClick={() => switchTo(signup ? 'login' : 'signup')}>{signup ? 'Sign in' : 'Sign up'}</button>
