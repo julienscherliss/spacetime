@@ -1,17 +1,18 @@
+import { findColumnAtPoint, isSplitDivider, localPlacement, paneStart } from '@/lib/timelineDrop';
 import { TaskResizeEdge, type ResizeStart } from './TaskResizeEdge';
-import { bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, TASK_PRESS_SLOP } from '@/lib/taskPress';
+import { bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, TASK_PRESS_SLOP, MOUSE_DRAG_SLOP, touchIntent } from '@/lib/taskPress';
 import { useCarryStore } from '@/store/carryStore';
 import { useRef, useState, useCallback, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Layers, Check } from 'lucide-react';
 import { Task, useTaskStore } from '@/store/taskStore';
-import { formatTime12h } from '@/hooks/useCurrentTime';
+import { formatTime12h, timeToMinutes } from '@/hooks/useCurrentTime';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
-import { isInsideTimelineViewport, clampTimelineDragPreviewY } from '@/lib/scheduleViewport';
+import { clampTimelineDragPreviewY } from '@/lib/scheduleViewport';
 import { START_HOUR, END_HOUR } from '@/components/TimelineColumn';
 import { expandTimelineForDrag } from '@/lib/timelineDragWindow';
 import { createTimelineDragAutoScroll } from '@/lib/timelineDragAutoScroll';
-import { getOccupiedSlots, findValidPosition } from '@/utils/collisionDetection';
+import { getOccupiedSlots } from '@/utils/collisionDetection';
 
 interface GroupTimelineBlockProps {
   task: Task;
@@ -30,21 +31,6 @@ interface GroupTimelineBlockProps {
 
 const LEFT_INSET_WITH_LABELS = '3.25rem';
 const LEFT_INSET_WITHOUT_LABELS = '2px';
-
-const DRAG_THRESHOLD = 8;
-
-function findColumnAtPoint(x: number, y: number): { date: string; element: HTMLElement } | null {
-  const cols = document.querySelectorAll<HTMLElement>('[data-timeline-column]');
-  for (const col of cols) {
-    if (!isInsideTimelineViewport(col, x, y, true)) continue;
-    const rect = col.getBoundingClientRect();
-    if (x >= rect.left && x <= rect.right && y >= rect.top - 50 && y <= rect.bottom + 50) {
-      const date = col.getAttribute('data-column-date');
-      if (date) return { date, element: col };
-    }
-  }
-  return null;
-}
 
 /**
  * Compact "stacked" representation of a Group on the main timeline.
@@ -94,6 +80,7 @@ export function GroupTimelineBlock({
   // ── Drag-to-move (mirrors TimelineTaskBlock's simpler path) ──────────────
   const pointerStartRef = useRef<{ x: number; y: number; pointerId: number; touch: boolean; startedAt: number } | null>(null);
   const dragActivated = useRef(false);
+  const lastProjection = useRef<PointerEvent | null>(null);
   const touchGuard = useRef<(() => void) | null>(null);
   const readyTimer = useRef<number | null>(null);
   const releaseGuard = () => {
@@ -122,16 +109,22 @@ export function GroupTimelineBlock({
           navigator.vibrate?.(15);
         }, TOUCH_DRAG_HOLD_MS);
         touchGuard.current = bindTaskTouchGuard(
-          () => Boolean(pointerStartRef.current && (dragActivated.current || Date.now() - pointerStartRef.current.startedAt >= TOUCH_DRAG_HOLD_MS)),
+          point => {
+            const start = pointerStartRef.current;
+            return !!start && (dragActivated.current || touchIntent(Date.now() - start.startedAt,
+              Math.hypot(point.clientX - start.x, point.clientY - start.y)) === 'drag');
+          },
           () => { releaseGuard(); pointerStartRef.current = null; suppressClickRef.current = true; if (useScheduledDragStore.getState().taskId === task.id) useScheduledDragStore.getState().cancel(); }, { x: e.clientX, y: e.clientY },
         );
       }
       dragActivated.current = false;
+      lastProjection.current = null;
       const rect = elRef.current?.getBoundingClientRect();
       grabOffsetRef.current = rect ? e.clientY - rect.top + clippedStartPx : 0;
 
       // Prime the scheduled drag store but don't activate yet.
       useScheduledDragStore.getState().startDrag({
+        pointerId: e.pointerId,
         taskId: task.id,
         sourceDate: task.date,
         originalTime: task.time || '09:00',
@@ -150,7 +143,7 @@ export function GroupTimelineBlock({
       const dy = e.clientY - pointerStartRef.current.y;
       const distance = Math.hypot(dx, dy);
 
-      if (pointerStartRef.current.touch && Date.now() - pointerStartRef.current.startedAt < TOUCH_DRAG_HOLD_MS) {
+      if (pointerStartRef.current.touch && !dragActivated.current && touchIntent(Date.now() - pointerStartRef.current.startedAt, distance) !== 'drag') {
         if (distance >= TASK_PRESS_SLOP) {
           releaseGuard(); pointerStartRef.current = null; suppressClickRef.current = true;
           useScheduledDragStore.getState().cancel();
@@ -159,14 +152,15 @@ export function GroupTimelineBlock({
       }
       const s = useScheduledDragStore.getState();
       if (!s.active) {
-        if (distance < DRAG_THRESHOLD) return;
+        if (distance < (pointerStartRef.current.touch ? TASK_PRESS_SLOP : MOUSE_DRAG_SLOP)) return;
         useScheduledDragStore.getState().activate();
         dragActivated.current = true;
         suppressClickRef.current = true;
       }
 
+      lastProjection.current = e;
       const previewY = clampTimelineDragPreviewY(e.clientX, e.clientY);
-      const col = findColumnAtPoint(e.clientX, previewY);
+      const col = findColumnAtPoint(e.clientX, previewY, true);
       if (!fromScroll) {
         edgeScroll.current ??= createTimelineDragAutoScroll();
         edgeScroll.current.update(col?.element ?? null, e.clientX, e.clientY,
@@ -178,14 +172,14 @@ export function GroupTimelineBlock({
       if (col) {
         const colRect = col.element.getBoundingClientRect();
         const yInCol = previewY - colRect.top - useScheduledDragStore.getState().grabOffsetY;
-        const rawMinutes = START_HOUR * 60 + (yInCol / hourHeight) * 60;
         const taskDuration = task.duration || 30;
+        const rawMinutes = paneStart(col.element, START_HOUR * 60 + (yInCol / hourHeight) * 60, timeToMinutes(task.time || '09:00'), taskDuration);
         const dragWindow = expandTimelineForDrag(rawMinutes, taskDuration, hourHeight, START_HOUR, END_HOUR);
         const snapped = dragWindow.minutes;
         const allTasks = useTaskStore.getState().tasks;
         const routinesOn = useTaskStore.getState().routinesEnabled;
         const occupied = getOccupiedSlots(allTasks, col.date, task.id, routinesOn);
-        const { startMin: clamped, blocked } = findValidPosition(snapped, taskDuration, occupied, dragWindow.startHour * 60, dragWindow.endHour * 60);
+        const { startMin: clamped, blocked } = localPlacement(col.element, snapped, taskDuration, occupied, dragWindow.startHour * 60, dragWindow.endHour * 60);
 
         // Priority-constraint violations are no longer marked as blocked during
         // drag — the drop triggers the Reflection prompt instead.
@@ -194,11 +188,16 @@ export function GroupTimelineBlock({
         useScheduledDragStore.getState().updatePosition(clamped);
         useScheduledDragStore.getState().setTargetDate(col.date);
         useScheduledDragStore.getState().setBlocked(moveBlocked);
-      }
+      } else if (!isSplitDivider(e.clientX, e.clientY)) useScheduledDragStore.setState({ currentMinutes: null });
     };
 
     const handleUp = (e: PointerEvent) => {
       if (!pointerStartRef.current || e.pointerId !== pointerStartRef.current.pointerId) return;
+      if (dragActivated.current) {
+        const prev = lastProjection.current;
+        if (prev?.clientX !== e.clientX || prev.clientY !== e.clientY) handleMove(e, true);
+        if (!findColumnAtPoint(e.clientX, e.clientY, false, useScheduledDragStore.getState())) useScheduledDragStore.getState().cancel();
+      }
       edgeScroll.current?.stop();
       releaseGuard();
       pointerStartRef.current = null;
@@ -228,11 +227,11 @@ export function GroupTimelineBlock({
 
     const onPointerMove = (event: PointerEvent) => handleMove(event);
     window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointerup', handleUp, true);
     window.addEventListener('pointercancel', handleCancel);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointerup', handleUp, true);
       window.removeEventListener('pointercancel', handleCancel);
     };
   }, [hourHeight, task.id, task.date, task.duration]);

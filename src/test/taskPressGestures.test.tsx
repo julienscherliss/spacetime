@@ -60,7 +60,7 @@ describe('timeline touch intent', () => {
     expect(edit).not.toHaveBeenCalled();
   });
 
-  it.each([30, 400])('cancels a swipe at %sms permanently, even after pausing on the task', delay => {
+  it.each([30, 250])('cancels a swipe at %sms permanently, even after pausing on the task', delay => {
     const { block, edit } = timeline();
     expect((block as HTMLElement).style.touchAction).toBe('pan-y');
     fireEvent.pointerDown(block, pointer); wait(delay); fireEvent.pointerMove(window, moved);
@@ -84,16 +84,26 @@ describe('timeline touch intent', () => {
     expect(block).not.toHaveAttribute('data-origin');
     expect(useScheduledDragStore.getState().active).toBe(false);
   });
-  it('keeps persistent carry after one second of stillness', () => {
+  it('remains ready to drag after one second without switching into carry', () => {
     const { block, edit } = timeline();
-    fireEvent.pointerDown(block, pointer); wait(TOUCH_CARRY_HOLD_MS - 30);
-    expect(useCarryStore.getState().carried).toBeNull(); wait(80);
-    expect(useCarryStore.getState().carried?.taskId).toBe(task.id);
-    expect(block).toHaveAttribute('data-origin', 'true');
-    fireEvent.pointerUp(window, pointer); wait(300); expect(edit).not.toHaveBeenCalled();
-    act(() => useCarryStore.getState().cancel());
-    expect(block).not.toHaveAttribute('data-origin');
+    fireEvent.pointerDown(block, pointer); wait(1200);
+    expect(useCarryStore.getState().carried).toBeNull();
+    fireEvent.pointerMove(window, moved);
+    expect(useScheduledDragStore.getState().active).toBe(true);
+    fireEvent.pointerCancel(window, moved); wait(300);
+    expect(edit).not.toHaveBeenCalled();
   });
+  it('accepts a slow drift after resting and keeps the gesture through acceleration', () => {
+    const { block } = timeline();
+    fireEvent.pointerDown(block, pointer); wait(190);
+    const drift = { ...pointer, clientY: 211 };
+    expect(fireEvent.touchMove(window, { touches: [drift] })).toBe(false);
+    fireEvent.pointerMove(window, drift);
+    fireEvent.pointerMove(window, moved);
+    expect(useScheduledDragStore.getState().active).toBe(true);
+    fireEvent.pointerCancel(window, moved);
+  });
+
   it('cancels hold on a second finger, without activating drag or carry', () => {
     const { block } = timeline();
     fireEvent.pointerDown(block, pointer); wait(300);
@@ -108,12 +118,13 @@ describe('timeline touch intent', () => {
 describe.each([['Day', DayListView], ['Week', WeekListView]] as const)('%s list touch intent', (_, View) => {
   it('cancels touch movement without portaling, picking up, or activating a row click', () => {
     render(<View />); const title = screen.getByText(task.title); const row = title.closest('.paper-day-row, .paper-list-row')!;
-    fireEvent.pointerDown(row, pointer); wait(400); fireEvent.pointerMove(window, moved); wait(1200); fireEvent.pointerUp(window, moved); fireEvent.click(title); wait(400);
+    fireEvent.pointerDown(row, pointer); wait(200); fireEvent.pointerMove(window, moved); wait(1200); fireEvent.pointerUp(window, moved); fireEvent.click(title); wait(400);
     expect(useCarryStore.getState().carried).toBeNull(); expect(useDragHandoffStore.getState().handoff).toBeNull(); expect(useTaskStore.getState().editingTaskId).toBeNull();
   });
-  it('keeps deliberate long hold', () => {
+  it('keeps the list ready for dragging on a long press', () => {
     render(<View />); const row = screen.getByText(task.title).closest('.paper-day-row, .paper-list-row')!;
-    fireEvent.pointerDown(row, pointer); wait(TOUCH_CARRY_HOLD_MS + 10); expect(useCarryStore.getState().carried?.taskId).toBe(task.id);
+    fireEvent.pointerDown(row, pointer); wait(TOUCH_CARRY_HOLD_MS + 10); expect(useCarryStore.getState().carried).toBeNull();
+    fireEvent.pointerMove(window, moved); expect(useDragHandoffStore.getState().handoff?.taskId).toBe(task.id);
   });
 });
 
@@ -162,7 +173,7 @@ describe('Library and Limbo shared drag source', () => {
   }
   it('cancels a swipe, even if the finger remains down afterwards', () => {
     const tap = vi.fn(), hold = vi.fn(); render(<Source tap={tap} hold={hold}/>);
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Source' }), pointer); wait(400); fireEvent.pointerMove(window, moved); wait(1200); fireEvent.pointerUp(window, moved);
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Source' }), pointer); wait(200); fireEvent.pointerMove(window, moved); wait(1200); fireEvent.pointerUp(window, moved);
     expect(tap).not.toHaveBeenCalled(); expect(hold).not.toHaveBeenCalled();
   });
   it('retains a tap and a deliberate longer hold', () => {

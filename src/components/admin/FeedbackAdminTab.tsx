@@ -24,7 +24,7 @@ function ScreenshotPreview({ reference }: { reference: string }) {
       .then(({ data }) => { if (!cancelled) setUrl(data?.signedUrl ?? null); });
     return () => { cancelled = true; };
   }, [reference]);
-  if (!url) return <div className="text-[11px] font-mono text-muted-foreground p-3">Loading…</div>;
+  if (!url) return <div className="text-sm text-muted-foreground p-3">Loading…</div>;
   return (
     <a href={url} target="_blank" rel="noreferrer" className="block border border-border/40 rounded-md overflow-hidden bg-muted/30 hover:border-border transition-colors">
       <img src={url} alt="Screenshot" className="w-full max-h-64 object-contain" />
@@ -62,9 +62,9 @@ interface FeedbackRow {
 
 const TYPE_META: Record<string, { icon: typeof Bug; tone: string; label: string }> = {
   bug:        { icon: Bug,           tone: 'text-destructive',          label: 'BUG' },
-  feature:    { icon: Sparkles,      tone: 'text-primary',              label: 'FEATURE' },
-  confusion:  { icon: HelpCircle,    tone: 'text-yellow-600',           label: 'CONFUSION' },
-  general:    { icon: MessageSquare, tone: 'text-muted-foreground',     label: 'GENERAL' },
+  feature:    { icon: Sparkles,      tone: 'text-primary',              label: 'Feature' },
+  confusion:  { icon: HelpCircle,    tone: 'text-yellow-600',           label: 'Confusion' },
+  general:    { icon: MessageSquare, tone: 'text-muted-foreground',     label: 'General' },
 };
 
 const STATUS_OPTIONS: { value: FeedbackRow['status']; label: string }[] = [
@@ -90,9 +90,9 @@ function relTime(iso: string): string {
   return new Date(iso).toLocaleDateString();
 }
 
-export function FeedbackAdminTab() {
+export function FeedbackAdminTab({ preview = false }: { preview?: boolean }) {
   const [items, setItems] = useState<FeedbackRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!preview);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -114,7 +114,7 @@ export function FeedbackAdminTab() {
     setLoading(false);
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (!preview) load(); }, [load, preview]);
 
   const filtered = useMemo(() => {
     return items.filter((it) => {
@@ -163,51 +163,51 @@ export function FeedbackAdminTab() {
     <div className="space-y-3">
       {/* Counts */}
       <div className="grid grid-cols-3 gap-2.5">
-        <CountCard label="UNREVIEWED" value={counts.unreviewed} accent={counts.unreviewed > 0} />
-        <CountCard label="IN PROCESS" value={counts.in_process} />
-        <CountCard label="RESOLVED" value={counts.resolved} />
+        <CountCard label="Unreviewed" value={counts.unreviewed} accent={counts.unreviewed > 0} />
+        <CountCard label="In process" value={counts.in_process} />
+        <CountCard label="Resolved" value={counts.resolved} />
       </div>
 
       {/* Search + filter */}
       <div className="flex items-center gap-2">
         <div className="flex-1 relative">
-          <Search size={11} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground/40" />
+          <Search size={15} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search messages, routes, emails…"
-            className="w-full bg-muted/30 border border-border/40 rounded-md pl-7 pr-3 py-1.5 text-[10px] font-mono text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-primary/40"
+            className="w-full bg-muted/30 border border-border/40 rounded-md pl-7 pr-3 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary/40"
           />
         </div>
         <button
           onClick={() => setShowFilters((s) => !s)}
-          className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-[9px] font-mono tracking-wider border transition-colors ${
+          className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-[13px] border transition-colors ${
             showFilters || statusFilter !== 'all' || typeFilter !== 'all' || priorityFilter !== 'all'
               ? 'border-primary/40 text-primary bg-primary/5'
               : 'border-border/40 text-muted-foreground hover:text-foreground'
           }`}
         >
-          <Filter size={10} />
-          FILTERS
+          <Filter size={15} />
+          Filters
         </button>
       </div>
 
       {showFilters && (
         <div className="grid grid-cols-3 gap-2 pb-1">
-          <FilterSelect label="STATUS" value={statusFilter} onChange={setStatusFilter} options={[{ value: 'all', label: 'All' }, ...STATUS_OPTIONS.map((o) => ({ value: o.value, label: o.label }))]} />
-          <FilterSelect label="TYPE" value={typeFilter} onChange={setTypeFilter} options={[{ value: 'all', label: 'All' }, ...Object.entries(TYPE_META).map(([k, m]) => ({ value: k, label: m.label }))]} />
-          <FilterSelect label="PRIORITY" value={priorityFilter} onChange={setPriorityFilter} options={[{ value: 'all', label: 'All' }, ...PRIORITY_OPTIONS.map((p) => ({ value: p, label: p.toUpperCase() }))]} />
+          <FilterSelect label="Status" value={statusFilter} onChange={setStatusFilter} options={[{ value: 'all', label: 'All' }, ...STATUS_OPTIONS.map((o) => ({ value: o.value, label: o.label }))]} />
+          <FilterSelect label="Type" value={typeFilter} onChange={setTypeFilter} options={[{ value: 'all', label: 'All' }, ...Object.entries(TYPE_META).map(([k, m]) => ({ value: k, label: m.label }))]} />
+          <FilterSelect label="Priority" value={priorityFilter} onChange={setPriorityFilter} options={[{ value: 'all', label: 'All' }, ...PRIORITY_OPTIONS.map((p) => ({ value: p, label: p.toUpperCase() }))]} />
         </div>
       )}
 
       {/* List */}
       {loading ? (
         <div className="flex items-center justify-center py-12">
-          <Loader2 size={14} className="animate-spin text-muted-foreground/40" />
+          <Loader2 size={14} className="animate-spin text-muted-foreground" />
         </div>
       ) : filtered.length === 0 ? (
-        <div className="text-center py-12 text-[10px] font-mono text-muted-foreground/40 tracking-[0.18em]">
-          {items.length === 0 ? 'NO FEEDBACK YET' : 'NO MATCHES'}
+        <div className="text-center py-12 text-sm text-muted-foreground">
+          {items.length === 0 ? 'No feedback yet' : 'No matches'}
         </div>
       ) : (
         <div className="space-y-1.5">
@@ -230,7 +230,7 @@ export function FeedbackAdminTab() {
 function CountCard({ label, value, accent }: { label: string; value: number; accent?: boolean }) {
   return (
     <div className={`border rounded-lg p-3 ${accent && value > 0 ? 'border-primary/30 bg-primary/5' : 'border-border/30 bg-card/50'}`}>
-      <div className="text-[7px] font-mono text-muted-foreground/40 tracking-[0.15em] mb-1.5">{label}</div>
+      <div className="text-[13px] text-muted-foreground mb-1.5">{label}</div>
       <div className={`text-xl font-display font-bold leading-none ${accent && value > 0 ? 'text-primary' : 'text-foreground'}`}>
         {value}
       </div>
@@ -241,11 +241,11 @@ function CountCard({ label, value, accent }: { label: string; value: number; acc
 function FilterSelect({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: { value: string; label: string }[] }) {
   return (
     <div>
-      <div className="text-[7px] font-mono text-muted-foreground/35 tracking-[0.15em] mb-1">{label}</div>
+      <div className="text-[13px] text-muted-foreground mb-1">{label}</div>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full bg-muted/30 border border-border/40 rounded-md px-2 py-1.5 text-[10px] font-mono text-foreground focus:outline-none"
+        className="w-full bg-muted/30 border border-border/40 rounded-md px-2 py-1.5 text-sm text-foreground focus:outline-none"
       >
         {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
@@ -308,25 +308,25 @@ function FeedbackItem({
         onClick={onToggle}
         className="w-full flex items-start gap-2.5 p-3 text-left hover:bg-muted/20 transition-colors"
       >
-        <Icon size={12} strokeWidth={1.5} className={`${meta.tone} mt-0.5 shrink-0`} />
+        <Icon size={15} strokeWidth={1.5} className={`${meta.tone} mt-0.5 shrink-0`} />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-0.5 flex-wrap">
-            <span className={`text-[7px] font-mono tracking-[0.12em] px-1.5 py-0.5 rounded ${meta.tone} bg-current/10`}>
+            <span className={`text-[13px] px-1.5 py-0.5 rounded ${meta.tone} bg-current/10`}>
               {meta.label}
             </span>
             <PriorityBadge priority={item.priority} />
             <StatusBadge status={item.status} />
             {isUnreviewed && <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />}
-            <span className="text-[8px] font-mono text-muted-foreground/40 ml-auto">{relTime(item.created_at)}</span>
+            <span className="text-[13px] text-muted-foreground ml-auto">{relTime(item.created_at)}</span>
           </div>
-          <div className="text-[11px] font-mono text-foreground/85 truncate">{summary}</div>
-          <div className="flex items-center gap-2 mt-1 text-[8px] font-mono text-muted-foreground/40">
+          <div className="text-sm text-foreground truncate">{summary}</div>
+          <div className="flex items-center gap-2 mt-1 text-[13px] text-muted-foreground">
             {item.followup_email && <span>{item.followup_email}</span>}
             {item.current_route && <span className="truncate">{item.current_route}</span>}
             {item.platform && <span>{item.platform}</span>}
           </div>
         </div>
-        {expanded ? <ChevronUp size={11} className="text-muted-foreground/40 shrink-0 mt-1" /> : <ChevronDown size={11} className="text-muted-foreground/40 shrink-0 mt-1" />}
+        {expanded ? <ChevronUp size={15} className="text-muted-foreground shrink-0 mt-1" /> : <ChevronDown size={15} className="text-muted-foreground shrink-0 mt-1" />}
       </button>
 
       <AnimatePresence>
@@ -341,59 +341,59 @@ function FeedbackItem({
             <div className="px-3 pb-3 pt-1 space-y-3 border-t border-border/15">
               {/* Full message */}
               <div>
-                <SectionLabel>MESSAGE</SectionLabel>
-                <p className="text-[11px] font-mono text-foreground/85 leading-relaxed whitespace-pre-wrap">{item.message}</p>
+                <SectionLabel>Message</SectionLabel>
+                <p className="text-sm text-foreground leading-relaxed whitespace-pre-wrap">{item.message}</p>
               </div>
 
               {item.expected_behavior && (
                 <div>
-                  <SectionLabel>EXPECTED</SectionLabel>
-                  <p className="text-[11px] font-mono text-foreground/70 leading-relaxed whitespace-pre-wrap">{item.expected_behavior}</p>
+                  <SectionLabel>Expected</SectionLabel>
+                  <p className="text-sm text-foreground leading-relaxed whitespace-pre-wrap">{item.expected_behavior}</p>
                 </div>
               )}
               {item.location_context && (
                 <div>
-                  <SectionLabel>WHERE</SectionLabel>
-                  <p className="text-[11px] font-mono text-foreground/70">{item.location_context}</p>
+                  <SectionLabel>Where</SectionLabel>
+                  <p className="text-sm text-foreground">{item.location_context}</p>
                 </div>
               )}
 
               {/* Screenshot */}
               {item.screenshot_url && (
                 <div>
-                  <SectionLabel>SCREENSHOT</SectionLabel>
+                  <SectionLabel>Screenshot</SectionLabel>
                   <ScreenshotPreview reference={item.screenshot_url} />
                 </div>
               )}
 
               {/* Context grid */}
               <div className="grid grid-cols-3 gap-2 pt-1">
-                <Meta label="ROUTE" value={item.current_route} />
-                <Meta label="PLATFORM" value={item.platform} />
-                <Meta label="BROWSER" value={item.browser} />
+                <Meta label="Route" value={item.current_route} />
+                <Meta label="Platform" value={item.platform} />
+                <Meta label="Browser" value={item.browser} />
                 <Meta label="OS" value={item.os} />
-                <Meta label="SCREEN" value={item.screen_size} />
-                <Meta label="VERSION" value={item.app_version} />
+                <Meta label="Screen" value={item.screen_size} />
+                <Meta label="Version" value={item.app_version} />
               </div>
 
               {/* Status / priority controls */}
               <div className="grid grid-cols-2 gap-2 pt-1">
                 <div>
-                  <SectionLabel>STATUS</SectionLabel>
+                  <SectionLabel>Status</SectionLabel>
                   <select
                     value={item.status}
                     onChange={(e) => onUpdate({ status: e.target.value as FeedbackRow['status'] })}
-                    className="w-full bg-muted/30 border border-border/40 rounded-md px-2 py-1.5 text-[10px] font-mono text-foreground focus:outline-none"
+                    className="w-full bg-muted/30 border border-border/40 rounded-md px-2 py-1.5 text-sm text-foreground focus:outline-none"
                   >
                     {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                   </select>
                 </div>
                 <div>
-                  <SectionLabel>PRIORITY</SectionLabel>
+                  <SectionLabel>Priority</SectionLabel>
                   <select
                     value={item.priority}
                     onChange={(e) => onUpdate({ priority: e.target.value as FeedbackRow['priority'] })}
-                    className="w-full bg-muted/30 border border-border/40 rounded-md px-2 py-1.5 text-[10px] font-mono text-foreground focus:outline-none"
+                    className="w-full bg-muted/30 border border-border/40 rounded-md px-2 py-1.5 text-sm text-foreground focus:outline-none"
                   >
                     {PRIORITY_OPTIONS.map((p) => <option key={p} value={p}>{p.toUpperCase()}</option>)}
                   </select>
@@ -402,21 +402,21 @@ function FeedbackItem({
 
               {/* Internal notes */}
               <div>
-                <SectionLabel>INTERNAL NOTES</SectionLabel>
+                <SectionLabel>Internal notes</SectionLabel>
                 <textarea
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   rows={2}
                   placeholder="Notes only you can see…"
-                  className="w-full bg-muted/30 border border-border/40 rounded-md px-2 py-1.5 text-[10px] font-mono text-foreground placeholder:text-muted-foreground/40 focus:outline-none resize-y"
+                  className="w-full bg-muted/30 border border-border/40 rounded-md px-2 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none resize-y"
                 />
                 {notes !== (item.internal_notes || '') && (
                   <button
                     onClick={saveNotes}
                     disabled={savingNotes}
-                    className="mt-1 text-[9px] font-mono tracking-wider text-primary hover:text-primary/80 px-2 py-0.5 disabled:opacity-50"
+                    className="mt-1 text-[13px] text-primary hover:text-primary px-2 py-0.5 disabled:opacity-50"
                   >
-                    {savingNotes ? 'SAVING…' : 'SAVE NOTES'}
+                    {savingNotes ? 'SAVING…' : 'Save notes'}
                   </button>
                 )}
               </div>
@@ -424,7 +424,7 @@ function FeedbackItem({
               {/* Response */}
               <div>
                 <SectionLabel>
-                  RESPONSE TO USER
+                  Response to user
                   {item.response_sent_at && (
                     <span className="ml-2 text-primary normal-case font-normal">· sent {relTime(item.response_sent_at)}</span>
                   )}
@@ -434,33 +434,33 @@ function FeedbackItem({
                   onChange={(e) => setResponse(e.target.value)}
                   rows={3}
                   placeholder={item.followup_email ? 'Write a reply…' : 'No email provided — draft only'}
-                  className="w-full bg-muted/30 border border-border/40 rounded-md px-2 py-1.5 text-[10px] font-mono text-foreground placeholder:text-muted-foreground/40 focus:outline-none resize-y"
+                  className="w-full bg-muted/30 border border-border/40 rounded-md px-2 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none resize-y"
                 />
                 <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
                   {response !== (item.admin_response || '') && (
                     <button
                       onClick={saveResponse}
                       disabled={savingResponse}
-                      className="text-[9px] font-mono tracking-wider text-primary border border-primary/30 hover:bg-primary/5 px-2 py-1 rounded disabled:opacity-50"
+                      className="text-[13px] text-primary border border-primary/30 hover:bg-primary/5 px-2 py-1 rounded disabled:opacity-50"
                     >
-                      {savingResponse ? 'SAVING…' : 'SAVE'}
+                      {savingResponse ? 'SAVING…' : 'Save'}
                     </button>
                   )}
                   {item.followup_email && (
                     <>
                       <button
                         onClick={copyEmail}
-                        className="flex items-center gap-1 text-[9px] font-mono tracking-wider text-muted-foreground hover:text-foreground border border-border/40 hover:border-border px-2 py-1 rounded"
+                        className="flex items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground border border-border/40 hover:border-border px-2 py-1 rounded"
                       >
-                        <Copy size={9} /> COPY EMAIL
+                        <Copy size={15} /> Copy email
                       </button>
                       {mailtoHref && (
                         <a
                           href={mailtoHref}
                           onClick={() => onUpdate({ response_sent_at: new Date().toISOString(), admin_response: response })}
-                          className="flex items-center gap-1 text-[9px] font-mono tracking-wider text-primary border border-primary/30 hover:bg-primary/5 px-2 py-1 rounded"
+                          className="flex items-center gap-1 text-[13px] text-primary border border-primary/30 hover:bg-primary/5 px-2 py-1 rounded"
                         >
-                          <Mail size={9} /> OPEN MAIL CLIENT
+                          <Mail size={15} /> Open mail client
                         </a>
                       )}
                     </>
@@ -468,15 +468,15 @@ function FeedbackItem({
                   <div className="flex-1" />
                   <button
                     onClick={onDelete}
-                    className="flex items-center gap-1 text-[9px] font-mono tracking-wider text-destructive/70 hover:text-destructive border border-destructive/20 hover:border-destructive/40 px-2 py-1 rounded"
+                    className="flex items-center gap-1 text-[13px] text-destructive hover:text-destructive border border-destructive/20 hover:border-destructive/40 px-2 py-1 rounded"
                   >
-                    <Trash2 size={9} /> DELETE
+                    <Trash2 size={15} /> Delete
                   </button>
                 </div>
               </div>
 
               {/* Meta footer */}
-              <div className="text-[8px] font-mono text-muted-foreground/30 pt-1">
+              <div className="text-[13px] text-muted-foreground pt-1">
                 ID: {item.id} · Created {new Date(item.created_at).toLocaleString()}
                 {item.user_id && <> · User {item.user_id.slice(0, 8)}</>}
               </div>
@@ -489,26 +489,26 @@ function FeedbackItem({
 }
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
-  return <div className="text-[7px] font-mono text-muted-foreground/45 tracking-[0.18em] mb-1 uppercase">{children}</div>;
+  return <div className="text-[13px] text-muted-foreground mb-1">{children}</div>;
 }
 
 function Meta({ label, value }: { label: string; value: string | null }) {
   return (
     <div>
-      <div className="text-[6px] font-mono text-muted-foreground/35 tracking-[0.15em]">{label}</div>
-      <div className="text-[9px] font-mono text-foreground/60 truncate">{value || '—'}</div>
+      <div className="text-[13px] text-muted-foreground">{label}</div>
+      <div className="text-[13px] text-foreground truncate">{value || '—'}</div>
     </div>
   );
 }
 
 function PriorityBadge({ priority }: { priority: FeedbackRow['priority'] }) {
   const colors = {
-    low:    'bg-muted/40 text-muted-foreground/60',
+    low:    'bg-muted/40 text-muted-foreground',
     medium: 'bg-yellow-500/10 text-yellow-600',
     high:   'bg-destructive/10 text-destructive',
   };
   return (
-    <span className={`text-[7px] font-mono tracking-[0.12em] px-1.5 py-0.5 rounded ${colors[priority]}`}>
+    <span className={`text-[13px] px-1.5 py-0.5 rounded ${colors[priority]}`}>
       {priority.toUpperCase()}
     </span>
   );
@@ -519,20 +519,20 @@ function StatusBadge({ status }: { status: FeedbackRow['status'] }) {
     unreviewed: 'bg-primary/10 text-primary',
     in_process: 'bg-yellow-500/10 text-yellow-600',
     resolved: 'bg-green-500/10 text-green-600',
-    closed: 'bg-muted/40 text-muted-foreground/60',
-    duplicate: 'bg-muted/40 text-muted-foreground/60',
+    closed: 'bg-muted/40 text-muted-foreground',
+    duplicate: 'bg-muted/40 text-muted-foreground',
     need_more_info: 'bg-orange-500/10 text-orange-600',
   };
   const labels: Record<string, string> = {
     unreviewed: 'NEW',
-    in_process: 'IN PROCESS',
-    resolved: 'RESOLVED',
-    closed: 'CLOSED',
-    duplicate: 'DUPE',
-    need_more_info: 'NEED INFO',
+    in_process: 'In process',
+    resolved: 'Resolved',
+    closed: 'Closed',
+    duplicate: 'Dupe',
+    need_more_info: 'Need info',
   };
   return (
-    <span className={`text-[7px] font-mono tracking-[0.12em] px-1.5 py-0.5 rounded ${colors[status]}`}>
+    <span className={`text-[13px] px-1.5 py-0.5 rounded ${colors[status]}`}>
       {labels[status]}
     </span>
   );

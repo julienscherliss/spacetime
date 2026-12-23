@@ -50,6 +50,9 @@ export default defineConfig(({ mode }) => {
   server: {
     host: "::",
     port: 8080,
+    // Local campaign originals are not public app assets. Retain Vite's default exclusions.
+    fs: { deny: [".env", ".env.*", "*.{crt,pem,key,p12,pfx,cer,der}", ".npmrc", ".yarnrc.yml", "**/.git/**", "**/Spacetime Creative Library/**"] },
+    watch: { ignored: ["**/Spacetime Creative Library/**"] },
     hmr: {
       overlay: false,
     },

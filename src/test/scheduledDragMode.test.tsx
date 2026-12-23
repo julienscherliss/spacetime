@@ -1,3 +1,4 @@
+import { useCarryStore } from '@/store/carryStore';
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -29,7 +30,7 @@ beforeEach(() => {
     recurrenceParentId: 'parent' }, { ...base, id: 'next', date: '2026-04-03', isRecurrenceInstance: true,
     recurrenceParentId: 'parent' }] });
 });
-afterEach(() => { cleanup(); useTaskStore.setState(initial); useScheduledDragStore.getState().cancel(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); delete (document as any).elementFromPoint; });
+afterEach(() => { cleanup(); useCarryStore.getState().cancel(); useTaskStore.setState(initial); useScheduledDragStore.getState().cancel(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); delete (document as any).elementFromPoint; });
 function setup() {
   function Timeline() { const tasks = useTaskStore(s => s.tasks); return <TimelineColumn date={date}
     tasks={tasks.filter(t => t.date === date)} nowMinutes={0} isToday={false} hourHeight={60} />; }
@@ -42,8 +43,8 @@ function setup() {
   act(() => vi.advanceTimersByTime(300));
   return view;
 }
-const move = (x: number) => fireEvent.pointerMove(window, { clientX: x, clientY: tenAMGrab });
-const drop = () => fireEvent.pointerUp(window, { clientX: 100, clientY: tenAMGrab });
+const move = (x: number, modifiers = {}) => fireEvent.pointerMove(window, { clientX: x, clientY: tenAMGrab, ...modifiers });
+const drop = (modifiers = {}) => fireEvent.pointerUp(window, { clientX: 100, clientY: tenAMGrab, ...modifiers });
 
 it('defaults a linked drag to moving only this occurrence; the rest of the series and vacated slot survive', () => {
   setup();
@@ -58,16 +59,18 @@ it('defaults a linked drag to moving only this occurrence; the rest of the serie
   expect(useTaskStore.getState().tasks.filter(t => t.date === date)).toHaveLength(1);
 });
 
-it('opts into moving the linked series in the rightmost strip', () => {
+it('opts into moving the linked series with Shift only', () => {
   setup(); move(285);
+  expect(useScheduledDragStore.getState().unlinkMode).toBe(true);
+  move(100, { shiftKey: true });
   expect(useScheduledDragStore.getState().unlinkMode).toBe(false);
   expect(screen.getByText('move linked')).toBeInTheDocument();
-  drop();
+  drop({ shiftKey: true });
   expect(useTaskStore.getState().tasks.every(t => t.time === '10:00' && t.linked)).toBe(true);
 });
 
-it('returns to single-occurrence mode when the pointer leaves the right-side option', () => {
-  setup(); move(285); move(100);
+it('returns to single-occurrence mode when Shift is released', () => {
+  setup(); move(285, { shiftKey: true }); move(100);
   expect(useScheduledDragStore.getState().unlinkMode).toBe(true);
   drop();
   expect(useTaskStore.getState().tasks.find(t => t.id === 'next')?.time).toBe('09:00');
@@ -80,13 +83,15 @@ it('cancels without detaching or changing a task', () => {
   expect(useScheduledDragStore.getState().active).toBe(false);
 });
 
-it('keeps the right-side copy gesture for ordinary tasks', () => {
+it('copies only with Option, never from the right edge alone', () => {
   useTaskStore.setState({ tasks: [{ ...base, id: 'plain', date, type: 'one-time', recurrence: undefined,
     linked: false, linkedGroupId: undefined, seriesId: undefined }] });
   setup(); move(285);
+  expect(useScheduledDragStore.getState().copyMode).toBe(false);
+  move(100, { altKey: true });
   expect(useScheduledDragStore.getState().copyMode).toBe(true);
   expect(useScheduledDragStore.getState().unlinkMode).toBe(false);
-  drop();
+  drop({ altKey: true });
   expect(useTaskStore.getState().tasks).toHaveLength(2);
   expect(useTaskStore.getState().tasks.map(t => t.time).sort()).toEqual(['09:00', '10:00']);
 });
@@ -113,4 +118,39 @@ it('shows one snapped task and commits the time shown on release', () => {
   expect(useTaskStore.getState().tasks[0].time).toBe('10:15');
   expect(container.querySelector('[data-scheduled-drag-fragment]')).toBeNull();
   expect(container.querySelector('[data-task-id="plain"]')).not.toHaveAttribute('aria-hidden');
+});
+
+it.each([false, true])('places an editor pickup without changing other repeats (copy %s)', copy => {
+  const { container } = setup();
+  fireEvent.pointerCancel(window);
+  const column = container.querySelector('[data-timeline-column]')!;
+  act(() => useCarryStore.getState().pickup({
+    taskId: copy ? 'copy:occurrence' : 'occurrence', copySourceId: copy ? 'occurrence' : undefined,
+    title: base.title, duration: 30, fromDate: date, fromTime: '09:00', pickedUpAt: Date.now(),
+  }));
+  const point = { clientX: 100, clientY: nineAM + 60 };
+  fireEvent.pointerDown(column, point);
+  fireEvent.pointerUp(column, point);
+  const tasks = useTaskStore.getState().tasks;
+  expect(tasks).toHaveLength(copy ? 4 : 3);
+  expect(tasks.find(t => t.id === 'next')).toMatchObject({ linked: true, time: '09:00' });
+  expect(tasks.find(t => t.id === 'occurrence')?.time).toBe(copy ? '09:00' : '10:00');
+  expect(tasks.find(t => t.time === '10:00')).toMatchObject({ type: 'one-time', title: base.title });
+  expect(useCarryStore.getState().carried).toBeNull();
+});
+
+it.each([false, true])('moving the first repeat preserves the schedule and end date (generated %s)', generated => {
+  useTaskStore.setState({ tasks: [{ ...base, date, recurrence: { type: 'daily', end: { on: '2026-04-05', after: 4 } } }] });
+  if (generated) useTaskStore.getState().generateRecurringInstances(date, '2026-04-04');
+  setup();
+  move(100);
+  drop();
+  act(() => useTaskStore.getState().generateRecurringInstances(date, '2026-04-10'));
+  const tasks = useTaskStore.getState().tasks;
+  expect(tasks.map(t => [t.date, t.time])).toEqual([
+    [date, '10:00'], ['2026-04-03', '09:00'], ['2026-04-04', '09:00'], ['2026-04-05', '09:00'],
+  ]);
+  expect(tasks[0]).toMatchObject({ id: 'parent', detachedFromSeries: true });
+  expect(tasks[1].recurrence?.end).toEqual({ on: '2026-04-05', after: 3 });
+  expect(tasks.slice(2).every(t => t.recurrenceParentId === tasks[1].id)).toBe(true);
 });

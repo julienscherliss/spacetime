@@ -1,8 +1,19 @@
 // A moving finger is a scroll until it has deliberately rested on a task.
 // These timings are shared by the timeline, agenda, and task-source lists.
-export const TOUCH_DRAG_HOLD_MS = 450;
+export const TOUCH_DRAG_HOLD_MS = 300;
 export const TOUCH_CARRY_HOLD_MS = 1000;
 export const TASK_PRESS_SLOP = 8;
+
+export const MOUSE_DRAG_SLOP = 5;
+
+// A quick swipe wins, including on packed days. A rested finger can drift
+// a few pixels into a deliberate drag before the full hold has elapsed.
+export function touchIntent(elapsed: number, distance: number) {
+  if (elapsed >= TOUCH_DRAG_HOLD_MS) return 'drag';
+  if (distance < TASK_PRESS_SLOP) return 'pending';
+  if (elapsed >= 160 && distance <= Math.min(18, elapsed * .08)) return 'drag';
+  return 'navigate';
+}
 
 export function isDirectTouch(pointerType: string) {
   return pointerType === 'touch' || pointerType === 'pen';
@@ -15,10 +26,10 @@ export function isTaskPressMovement(x: number, y: number, originX: number, origi
 // Let native scrolling/pinch work before the hold is armed. On a deliberate
 // hold, cancel the first touchmove before native panning takes over. A pointer
 // cancel still always abandons the gesture. The listener is press-scoped.
-export function bindTaskTouchGuard(shouldClaim: () => boolean, cancel: () => void, origin?: { x: number; y: number }) {
+export function bindTaskTouchGuard(shouldClaim: (touch: Touch) => boolean, cancel: () => void, origin?: { x: number; y: number }) {
   const move = (event: TouchEvent) => {
     if (event.touches.length !== 1) { cancel(); return; }
-    if (shouldClaim()) {
+    if (shouldClaim(event.touches[0])) {
       if (event.cancelable) event.preventDefault();
     } else if (origin && isTaskPressMovement(event.touches[0].clientX, event.touches[0].clientY, origin.x, origin.y)) {
       cancel();

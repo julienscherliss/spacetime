@@ -196,7 +196,7 @@ describe('Month agenda gestures', () => {
   }
   const touch = { pointerType: 'touch', pointerId: 1, clientX: 100, clientY: 200 };
 
-  it.each([50, 400])('scrolls from a task row after %sms without moving, carrying or editing it', delay => {
+  it.each([50, 250])('scrolls from a task row after %sms without moving, carrying or editing it', delay => {
     const row = setupAgenda();
     expect(row).toHaveClass('touch-pan-y');
     fireEvent.pointerDown(row, touch);
@@ -220,14 +220,17 @@ describe('Month agenda gestures', () => {
     expect(useDragHandoffStore.getState().handoff).toBeNull();
   });
 
-  it('keeps deliberate long-press pickup without also opening the editor', () => {
+  it('keeps a long press ready for a timeline drag without carrying or editing', () => {
     const row = setupAgenda();
     fireEvent.pointerDown(row, touch);
     act(() => vi.advanceTimersByTime(999));
     expect(useCarryStore.getState().carried).toBeNull();
     act(() => vi.advanceTimersByTime(1));
-    expect(useCarryStore.getState().carried?.taskId).toBe('agenda');
-    fireEvent.pointerUp(window, touch);
+    expect(useCarryStore.getState().carried).toBeNull();
+    const moved = { ...touch, clientY: 220 };
+    fireEvent.pointerMove(window, moved);
+    expect(useDragHandoffStore.getState().handoff?.taskId).toBe('agenda');
+    fireEvent.pointerUp(window, moved);
     fireEvent.click(row);
     act(() => vi.advanceTimersByTime(500));
     expect(useTaskStore.getState().editingTaskId).toBeNull();

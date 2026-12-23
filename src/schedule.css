@@ -605,6 +605,21 @@ button.paper-meta:hover, button.paper-meta:hover svg { color: var(--paper-ink); 
 .paper-sheet.task-editor-card[data-settings="true"] .task-editor-actions > button { font-size: var(--paper-small); }
 .paper-sheet.task-editor-card[data-settings="true"] .task-editor-actions button[aria-label="Send to Space"] > span { display: inline; }
 .paper-sheet.task-editor-card[data-settings="true"] .task-editor-actions button[aria-label="Delete task"] { color: hsl(var(--destructive)); }
+.paper-sheet .task-editor-actions:has([data-action="place"]) { gap: 4px; justify-content: space-between; }
+.paper-sheet .task-editor-actions:has([data-action="place"]) > button { padding-inline: 3px; white-space: nowrap; }
+.paper-sheet .task-editor-actions:has([data-action="place"]) > .flex-1 { display: none; }
+@media (max-width: 600px) {
+  .paper-sheet.task-editor-card[data-settings="true"] .task-editor-actions:has([data-action="place"]) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding-inline: var(--editor-padding);
+    gap: 0 8px;
+  }
+  .paper-sheet .task-editor-actions:has([data-action="place"]) > button { justify-content: flex-start; padding-inline: 0; }
+  .paper-sheet .task-editor-actions:has([data-action="place"]) > button[aria-label="Delete task"] { grid-column: 3; display: flex; align-items: center; gap: 6px; margin-left: 0; }
+  .paper-sheet .task-editor-actions:has([data-action="place"]) .task-delete-label { display: inline; }
+}
+
 
 /* Other sheets, drawers and full-screen panels share the same type and surface. */
 .paper-type { font-family: var(--paper-font); letter-spacing: -.012em; }
@@ -755,12 +770,12 @@ button.paper-meta[data-active=true] { text-decoration: underline; text-decoratio
 /* Full Library rows use the sidebar's due colors on their due label. */
 .paper-library-row > .flex-1 > div + div > span[data-due=soon] { color: var(--paper-ink); }
 .paper-library-row > .flex-1 > div + div > span[data-due=overdue] { color: var(--paper-now); }
-/* Full-height desktop overlays own the editor inset. Keep the top edge stable
-   as pickers expand, and reserve space for the bottom of a long editor. */
+/* Center desktop editors. Keep equal margins even when the native shell
+   sets safe-area padding on fixed overlays. Long entries scroll inside. */
 @media (min-width: 768px) {
-  .paper-sheet-overlay:is(.task-editor-overlay, .library-editor-overlay) {
-    align-items: flex-start;
-    padding: clamp(24px, 14dvh, 120px) 16px 24px;
+  .paper-sheet-overlay.fixed.inset-0:is(.task-editor-overlay, .library-editor-overlay) {
+    align-items: center;
+    padding: 24px 16px;
   }
   .paper-sheet-overlay:is(.task-editor-overlay, .library-editor-overlay) > .paper-sheet {
     max-height: 100%;

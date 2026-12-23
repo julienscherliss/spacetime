@@ -1,25 +1,25 @@
 import { useTaskStudy } from './TaskStudy';
 import { TaskResizeEdge, type ResizeStart } from './TaskResizeEdge';
-import { isPractice, useTutorialStore, WELCOME, MOVE } from '@/tutorial/tutorialStore';
+import { isPractice, useTutorialStore, WELCOME } from '@/tutorial/tutorialStore';
 import { useTaskTap } from '@/hooks/useTaskTap';
-import { bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, TOUCH_CARRY_HOLD_MS, TASK_PRESS_SLOP } from '@/lib/taskPress';
+import { bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, MOUSE_DRAG_SLOP, touchIntent, TASK_PRESS_SLOP } from '@/lib/taskPress';
 import { motionAllowed } from '@/hooks/useScheduleMotion';
 import { MutableRefObject, useLayoutEffect, useRef, useCallback, useEffect, useState } from 'react';
 import { Check } from 'lucide-react';
 import { useTimezoneStore, getTodayInTz } from '@/store/timezoneStore';
 import { Task, useTaskStore, isTaskStillRecurring } from '@/store/taskStore';
-import { HoldToConfirmRing } from '@/components/HoldToConfirmRing';
-import { formatTime12h } from '@/hooks/useCurrentTime';
+import { findColumnAtPoint, isSplitDivider, localPlacement, paneStart } from '@/lib/timelineDrop';
+import { formatTime12h, timeToMinutes } from '@/hooks/useCurrentTime';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
 import { useCarryStore } from '@/store/carryStore';
 import { useDragHandoffStore } from '@/store/dragHandoffStore';
 import { useColorSchemeStore } from '@/store/colorSchemeStore';
 import { END_HOUR, START_HOUR } from '@/components/TimelineColumn';
-import { getOccupiedSlots, findValidPosition } from '@/utils/collisionDetection';
+import { getOccupiedSlots } from '@/utils/collisionDetection';
 import { TASK_TEXT_FIT_PX, TASK_TEXT_FIT_PX_COMFORT } from '@/utils/taskClustering';
 import { resolveTaskIcon } from '@/lib/resolveTaskIcon';
 import { useLibraryStore } from '@/store/libraryStore';
-import { isInsideTimelineViewport, clampTimelineDragPreviewY } from '@/lib/scheduleViewport';
+import { clampTimelineDragPreviewY } from '@/lib/scheduleViewport';
 import { expandTimelineForDrag } from '@/lib/timelineDragWindow';
 import { createTimelineDragAutoScroll } from '@/lib/timelineDragAutoScroll';
 import type { BudgetPulseMode } from '@/store/budgetPulseStore';
@@ -63,33 +63,7 @@ interface TimelineTaskBlockProps {
   budgetPulseMode?: BudgetPulseMode | null;
 }
 
-const DRAG_THRESHOLD = TASK_PRESS_SLOP;
-const LOCK_MS = 250; // mouse behavior stays the same
-const PICKUP_START_MS = 500;
-const PICKUP_FILL_MS = TOUCH_CARRY_HOLD_MS - PICKUP_START_MS;
-
-function findColumnAtPoint(x: number, y: number, allowVerticalOverflow = false): { date: string; element: HTMLElement } | null {
-  const cols = document.querySelectorAll<HTMLElement>('[data-timeline-column]');
-  for (const col of cols) {
-    if (!isInsideTimelineViewport(col, x, y, true)) continue;
-    const rect = col.getBoundingClientRect();
-    if (x >= rect.left && x <= rect.right && y >= rect.top - 50 && y <= rect.bottom + 50) {
-      const date = col.getAttribute('data-column-date');
-      if (date) return { date, element: col };
-    }
-  }
-  if (allowVerticalOverflow) {
-    for (const col of cols) {
-      if (!isInsideTimelineViewport(col, x, y, true)) continue;
-      const rect = col.getBoundingClientRect();
-      if (x >= rect.left && x <= rect.right) {
-        const date = col.getAttribute('data-column-date');
-        if (date) return { date, element: col };
-      }
-    }
-  }
-  return null;
-}
+const GROUP_DWELL_MS = 450;
 
 function IconOnlyGlyph({ task }: { task: Task }) {
   const categories = useLibraryStore((s) => s.categories);
@@ -202,84 +176,31 @@ export function TimelineTaskBlock({
   const touchGuardRef = useRef<(() => void) | null>(null);
   const fromHandoffRef = useRef(false);
   const pendingHandoff = useRef(false);
-  const pickupRafRef = useRef<number | null>(null);
-  const pickupStartTime = useRef<number | null>(null);
-  const [pickupProgress, setPickupProgress] = useState(0);
+  const readyTimer = useRef<number>();
   const [dragReady, setDragReady] = useState(false);
-  const pickupCommitted = useRef(false);
   const dragActivated = useRef(false);
-  const dragReadyFired = useRef(false);
-
-  const releaseTouchGuard = () => { touchGuardRef.current?.(); touchGuardRef.current = null; };
-  useEffect(() => () => {
-    touchGuardRef.current?.();
-    if (pickupRafRef.current !== null) cancelAnimationFrame(pickupRafRef.current);
-    if (useScheduledDragStore.getState().taskId === task.id) useScheduledDragStore.getState().cancel();
-  }, [task.id]);
-
-  const clearPickupHold = () => {
-    if (pickupRafRef.current !== null) {
-      cancelAnimationFrame(pickupRafRef.current);
-      pickupRafRef.current = null;
-    }
-    pickupStartTime.current = null;
-    setPickupProgress(0);
+  const lastProjection = useRef<PointerEvent | null>(null);
+  const hover = useRef<{ id: string; x: number; y: number; timer: number; armed: boolean }>();
+  const clearHover = () => {
+    window.clearTimeout(hover.current?.timer);
+    hover.current = undefined;
   };
-
-  const startPickupTimer = useCallback(() => {
-    // Pickup ring starts at PICKUP_START_MS and fills over PICKUP_FILL_MS
-    pickupStartTime.current = performance.now();
-    setPickupProgress(0);
-    const tick = () => {
-      if (pickupStartTime.current === null || pickupCommitted.current || dragActivated.current) return;
-      const elapsed = performance.now() - pickupStartTime.current;
-      
-      // At LOCK_MS, fire "drag ready" haptic + visual cue
-      if (elapsed >= (pointerStartRef.current?.touch ? TOUCH_DRAG_HOLD_MS : LOCK_MS) && !dragReadyFired.current) {
-        dragReadyFired.current = true;
-        setDragReady(true);
-        if (navigator.vibrate) navigator.vibrate(15);
-      }
-      
-      // Before PICKUP_START_MS, no ring — just waiting
-      if (elapsed < PICKUP_START_MS) {
-        pickupRafRef.current = requestAnimationFrame(tick);
-        return;
-      }
-      
-      // Ring fills from PICKUP_START_MS to PICKUP_START_MS + PICKUP_FILL_MS
-      const ringElapsed = elapsed - PICKUP_START_MS;
-      const progress = Math.min(1, ringElapsed / PICKUP_FILL_MS);
-      setPickupProgress(progress);
-      
-      if (progress >= 1) {
-        pickupCommitted.current = true;
-        if (navigator.vibrate) navigator.vibrate(30);
-        useCarryStore.getState().pickup({
-          taskId: task.id,
-          title: task.title,
-          duration: task.duration || 30,
-          fromDate: task.date,
-          fromTime: task.time,
-          pickedUpAt: Date.now(),
-        });
-        useScheduledDragStore.getState().cancel();
-        pointerStartRef.current = null;
-        releaseTouchGuard();
-        setDragReady(false);
-        setPickupProgress(0);
-        return;
-      }
-      pickupRafRef.current = requestAnimationFrame(tick);
-    };
-    pickupRafRef.current = requestAnimationFrame(tick);
-  }, [task.id, task.title, task.duration, task.date, task.time]);
+  const releaseTouchGuard = () => {
+    touchGuardRef.current?.();
+    touchGuardRef.current = null;
+    window.clearTimeout(readyTimer.current);
+    clearHover();
+  };
+  useEffect(() => () => {
+    releaseTouchGuard();
+    if (pointerStartRef.current && useScheduledDragStore.getState().taskId === task.id) useScheduledDragStore.getState().cancel();
+  }, [task.id]);
 
   // Leave ordinary touch gestures to the calendar. Two fingers cancel any
   // pending task press so pinch zoom cannot pick up a task.
   const handleTouchStartMulti = useCallback((e: React.TouchEvent) => {
     if (e.touches.length > 1 && pointerStartRef.current) {
-      clearPickupHold(); releaseTouchGuard(); setDragReady(false);
+      releaseTouchGuard(); setDragReady(false);
       pointerStartRef.current = null;
       if (useScheduledDragStore.getState().taskId === task.id) useScheduledDragStore.getState().cancel();
       dragActivated.current = false;
@@ -299,9 +220,8 @@ export function TimelineTaskBlock({
     pointerStartRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId,
       time: Date.now() - (handoff ? TOUCH_DRAG_HOLD_MS : 0), touch };
     releaseTouchGuard();
-    pickupCommitted.current = false;
     dragActivated.current = false;
-    dragReadyFired.current = false;
+    lastProjection.current = null;
     setDragReady(false);
 
     const blockRect = elRef.current?.getBoundingClientRect();
@@ -334,9 +254,13 @@ export function TimelineTaskBlock({
     }
 
     if (touch) touchGuardRef.current = bindTaskTouchGuard(
-      () => Boolean(pointerStartRef.current && (dragActivated.current || Date.now() - pointerStartRef.current.time >= TOUCH_DRAG_HOLD_MS)),
+      point => {
+        const start = pointerStartRef.current;
+        return !!start && (dragActivated.current || touchIntent(Date.now() - start.time,
+          Math.hypot(point.clientX - start.x, point.clientY - start.y)) === 'drag');
+      },
       () => {
-        clearPickupHold(); releaseTouchGuard(); setDragReady(false);
+        releaseTouchGuard(); setDragReady(false);
         pointerStartRef.current = null;
         if (useScheduledDragStore.getState().taskId === task.id) useScheduledDragStore.getState().cancel();
       }, { x: e.clientX, y: e.clientY },
@@ -344,6 +268,7 @@ export function TimelineTaskBlock({
 
     // Prepare drag store (not yet active)
     useScheduledDragStore.getState().startDrag({
+      pointerId: e.pointerId,
       taskId: task.id,
       sourceDate: task.date,
       originalTime: task.time || '09:00',
@@ -352,11 +277,13 @@ export function TimelineTaskBlock({
       isLinkedTask: !!(task.linked && task.linkedGroupId),
     });
 
-    // Start pickup hold timer (hold still = pick up into carry mode)
-    if (task.id === WELCOME) return;
-    if (!handoff) startPickupTimer();
-    else { dragReadyFired.current = true; setDragReady(true); }
-  }, [isLocked, isResizingThis, task.id, task.date, task.time, task.duration, task.title, task.linked, task.linkedGroupId, dragOffsetRef, handleTaskClick, startPickupTimer, clippedStartPx]);
+    if (touch && !handoff && task.id !== WELCOME) {
+      readyTimer.current = window.setTimeout(() => {
+        setDragReady(true);
+        navigator.vibrate?.(15);
+      }, TOUCH_DRAG_HOLD_MS);
+    }
+  }, [isLocked, isResizingThis, task.id, task.date, task.time, task.duration, task.title, task.linked, task.linkedGroupId, dragOffsetRef, handleTaskClick, clippedStartPx]);
 
   // Consume a drag handoff from DayListView: when the user starts dragging a
   // task in list view, we portal them into the timeline and replay a
@@ -406,7 +333,7 @@ export function TimelineTaskBlock({
     if (store.taskId !== task.id) return;
 
     const handleMove = (e: PointerEvent, fromScroll = false) => {
-      if (!pointerStartRef.current || pickupCommitted.current || e.pointerId !== pointerStartRef.current.pointerId) return;
+      if (!pointerStartRef.current || e.pointerId !== pointerStartRef.current.pointerId) return;
       const dx = e.clientX - pointerStartRef.current.x;
       const dy = e.clientY - pointerStartRef.current.y;
       const distance = Math.hypot(dx, dy);
@@ -420,38 +347,27 @@ export function TimelineTaskBlock({
         return;
       }
 
-      const lockMs = pointerStartRef.current.touch ? TOUCH_DRAG_HOLD_MS : task.id === MOVE ? 0 : LOCK_MS;
-      // Once a finger starts swiping before the hold, this entire press is
-      // navigation, even if it later slows or pauses. Never resurrect it.
-      if (elapsed < lockMs) {
-        if (pointerStartRef.current.touch && distance >= TASK_PRESS_SLOP) {
-          clearPickupHold(); releaseTouchGuard(); setDragReady(false);
+      if (!dragActivated.current) {
+        const touch = pointerStartRef.current.touch;
+        if (touch && touchIntent(elapsed, distance) === 'navigate') {
+          releaseTouchGuard();
+          setDragReady(false);
           pointerStartRef.current = null;
           useScheduledDragStore.getState().cancel();
-          didDragRef.current = false;
+          return;
         }
-        return;
-      }
-      if (distance >= TASK_PRESS_SLOP && !dragActivated.current) {
-        clearPickupHold();
+        if (distance < (touch ? TASK_PRESS_SLOP : MOUSE_DRAG_SLOP)) return;
+        window.clearTimeout(readyTimer.current);
+        if (touch && elapsed < TOUCH_DRAG_HOLD_MS) navigator.vibrate?.(15);
         dragActivated.current = true;
         setDragReady(false);
-      }
-
-      const s = useScheduledDragStore.getState();
-      if (!s.active) {
-        // Activate drag once movement exceeds threshold (only after LOCK_MS)
-        if (distance < DRAG_THRESHOLD) return;
-        if (!dragActivated.current) {
-          clearPickupHold();
-          dragActivated.current = true;
-        }
         useScheduledDragStore.getState().activate();
         didDragRef.current = true;
       }
 
       // Find which column the pointer is over
       const dragState = useScheduledDragStore.getState();
+      lastProjection.current = e;
       const previewY = clampTimelineDragPreviewY(e.clientX, e.clientY);
       const col = findColumnAtPoint(e.clientX, previewY, dragState.active);
       if (!fromScroll) {
@@ -462,24 +378,52 @@ export function TimelineTaskBlock({
             return !!pointerStartRef.current && drag.active && drag.taskId === task.id;
           });
       }
+      if (!col) {
+        clearHover();
+        useScheduledDragStore.setState({
+          currentMinutes: isSplitDivider(e.clientX, e.clientY) ? dragState.currentMinutes : null,
+          bundleTargetId: null, dropTargetGroupId: null, relinkMode: false, relinkTargetId: null, reorderGroupOrder: null,
+        });
+        return;
+      }
       if (col) {
         const colRect = col.element.getBoundingClientRect();
         const taskDuration = task.duration || 30;
         const { tasks: allTasks, routinesEnabled: routinesOn } = useTaskStore.getState();
         const yInCol = previewY - colRect.top - dragState.grabOffsetY;
-        const rawMinutes = START_HOUR * 60 + (yInCol / hourHeight) * 60;
+        const rawMinutes = paneStart(col.element, START_HOUR * 60 + (yInCol / hourHeight) * 60, taskMinutes, taskDuration);
+        const copy = !pointerStartRef.current.touch && e.altKey && !practice && !task.id.startsWith('lib:');
+        const series = !pointerStartRef.current.touch && e.shiftKey && dragState.isLinkedTask && !copy;
+        const pointerMin = START_HOUR * 60 + ((previewY - colRect.top) / hourHeight) * 60;
         const dragWindow = expandTimelineForDrag(rawMinutes, taskDuration, hourHeight, START_HOUR, END_HOUR);
         const snapped = dragWindow.minutes;
 
-        // Relink detection BEFORE collision clamping: use raw snapped position
+        // Require a deliberate pause over the same block. Leaving the target,
+        // crossing the divider or holding a modifier resets the dwell.
+        const target = copy || series || practice ? undefined : allTasks.find(t => {
+          if (t.id === task.id || !t.time || t.date !== col.date || t.completed || t.archivedAt || t.inWaitingRoom) return false;
+          const start = timeToMinutes(t.time);
+          return pointerMin >= start && pointerMin < start + (t.duration || 30);
+        });
+        if (!target) clearHover();
+        else if (target.id !== hover.current?.id || Math.hypot(e.clientX - hover.current.x, e.clientY - hover.current.y) > 6) {
+          clearHover();
+          const timer = window.setTimeout(() => {
+            if (!hover.current || !pointerStartRef.current || !useScheduledDragStore.getState().active) return;
+            hover.current.armed = true;
+            handleMove(e, true);
+          }, GROUP_DWELL_MS);
+          hover.current = { id: target.id, x: e.clientX, y: e.clientY, timer, armed: false };
+        }
+        const deliberate = !!hover.current?.armed;
         let relinkTarget: string | null = null;
-        if (!task.linked) {
+        if (!task.linked && deliberate) {
           const dragStart = snapped;
           const dragEnd = snapped + taskDuration;
           for (const t of allTasks) {
             if (t.id === task.id || t.completed || t.archivedAt) continue;
             if (t.date !== col.date || !t.time) continue;
-            if (t.title === task.title && (t.duration || 30) === taskDuration) {
+            if (t.id === target?.id && (t.linked || isTaskStillRecurring(t)) && t.title === task.title && (t.duration || 30) === taskDuration) {
               const tStartMin = parseInt(t.time.split(':')[0]) * 60 + parseInt(t.time.split(':')[1]);
               const tEnd = tStartMin + (t.duration || 30);
               if (dragStart < tEnd && dragEnd > tStartMin) {
@@ -503,14 +447,11 @@ export function TimelineTaskBlock({
           useScheduledDragStore.getState().setDropTargetGroup(null);
           useScheduledDragStore.getState().setRelinkMode(true, relinkTarget);
         } else {
-          const copyZone = colRect.right - (col.element.closest('[data-timeline-pane]') ? Math.min(40, colRect.width * 0.12) : 40);
-          const inCopyZone = e.clientX >= copyZone;
-          const pointerMin = START_HOUR * 60 + ((previewY - colRect.top) / hourHeight) * 60;
           let ownGroupReorder: { order: number; slotStartMin: number } | null = null;
           let dropGroup: Task | null = null;
           let bundleTarget: Task | null = null;
 
-          if (!inCopyZone && task.groupId) {
+          if (!copy && !series && task.groupId) {
             const parentGroup = allTasks.find((g) => g.id === task.groupId && g.type === 'group');
             if (parentGroup && parentGroup.date === col.date && parentGroup.time) {
               const gStart = parseInt(parentGroup.time.split(':')[0]) * 60 + parseInt(parentGroup.time.split(':')[1]);
@@ -536,7 +477,7 @@ export function TimelineTaskBlock({
             }
           }
 
-          if (!inCopyZone && !ownGroupReorder && task.type !== 'group' && !isTaskStillRecurring(task)) {
+          if (deliberate && !ownGroupReorder && task.type !== 'group' && !isTaskStillRecurring(task)) {
             for (const t of allTasks) {
               if (t.id === task.id || t.completed || t.archivedAt) continue;
               if (t.date !== col.date || !t.time) continue;
@@ -600,9 +541,9 @@ export function TimelineTaskBlock({
             useScheduledDragStore.getState().setDropTargetGroup(null);
             useScheduledDragStore.getState().setReorderGroupOrder(null);
             // Normal collision detection across at least the current + target drag range
-            const occupiedSlots = getOccupiedSlots(allTasks, col.date, task.id, routinesOn);
-            const { startMin: clampedMin, blocked } = findValidPosition(
-              snapped,
+            const occupiedSlots = getOccupiedSlots(allTasks, col.date, copy ? undefined : task.id, routinesOn);
+            const { startMin: clampedMin, blocked } = localPlacement(
+              col.element, snapped,
               taskDuration,
               occupiedSlots,
               dragWindow.startHour * 60,
@@ -619,17 +560,8 @@ export function TimelineTaskBlock({
             useScheduledDragStore.getState().setBlocked(moveBlocked);
             useScheduledDragStore.getState().setRelinkMode(false, null);
 
-            // The rightmost 40px opts into a series move for linked tasks,
-            // or a copy for ordinary tasks. Otherwise move only this occurrence.
-            const currentDragState = useScheduledDragStore.getState();
-            const allowCopy = inCopyZone && !moveBlocked;
-            if (currentDragState.isLinkedTask) {
-              useScheduledDragStore.getState().setUnlinkMode(!allowCopy);
-              useScheduledDragStore.getState().setCopyMode(false);
-            } else {
-              useScheduledDragStore.getState().setCopyMode(allowCopy);
-              useScheduledDragStore.getState().setUnlinkMode(false);
-            }
+            useScheduledDragStore.getState().setCopyMode(copy && !moveBlocked);
+            useScheduledDragStore.getState().setUnlinkMode(dragState.isLinkedTask && !series && !copy);
           }
         }
       }
@@ -637,20 +569,27 @@ export function TimelineTaskBlock({
 
     const handleUp = (e: PointerEvent) => {
       if (!pointerStartRef.current || e.pointerId !== pointerStartRef.current.pointerId) return;
+      // Capture runs before the column's drop listener. Recompute from the
+      // actual release point even when the final move event was coalesced.
+      const wasDragging = dragActivated.current;
+      // Expanding the window can shift the time origin. Preserve the last
+      // preview unless the release differs from the projected pointer.
+      const prev = lastProjection.current;
+      if (wasDragging && (prev?.clientX !== e.clientX || prev.clientY !== e.clientY ||
+        prev.altKey !== e.altKey || prev.shiftKey !== e.shiftKey)) handleMove(e, true);
       edgeScroll.current?.stop();
       releaseTouchGuard();
-      clearPickupHold();
       setDragReady(false);
-      if (!pointerStartRef.current) return;
-      if (pickupCommitted.current) {
+      if (wasDragging && !findColumnAtPoint(e.clientX, e.clientY, false, useScheduledDragStore.getState())) {
         pointerStartRef.current = null;
         useScheduledDragStore.getState().cancel();
+        didDragRef.current = false;
         return;
       }
       const s = useScheduledDragStore.getState();
       if (!s.active) {
         useScheduledDragStore.getState().cancel();
-        if (pendingHandoff.current) { pointerStartRef.current = null; return; }
+        if (pendingHandoff.current || (pointerStartRef.current.touch && Date.now() - pointerStartRef.current.time >= TOUCH_DRAG_HOLD_MS)) { pointerStartRef.current = null; return; }
         handleTap();
       }
       pointerStartRef.current = null;
@@ -661,20 +600,33 @@ export function TimelineTaskBlock({
       if (!pointerStartRef.current || e.pointerId !== pointerStartRef.current.pointerId) return;
       edgeScroll.current?.stop();
       releaseTouchGuard();
-      clearPickupHold();
       setDragReady(false);
       useScheduledDragStore.getState().cancel();
       pointerStartRef.current = null;
       didDragRef.current = false;
     };
 
+    const abort = () => {
+      if (!pointerStartRef.current) return;
+      edgeScroll.current?.stop();
+      releaseTouchGuard();
+      setDragReady(false);
+      pointerStartRef.current = null;
+      didDragRef.current = false;
+      useScheduledDragStore.getState().cancel();
+    };
+    const escape = (ev: KeyboardEvent) => { if (ev.key === 'Escape') abort(); };
     const onPointerMove = (event: PointerEvent) => handleMove(event);
     window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointerup', handleUp, true);
+    window.addEventListener('blur', abort);
+    window.addEventListener('keydown', escape);
     window.addEventListener('pointercancel', handleCancel);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointerup', handleUp, true);
+      window.removeEventListener('blur', abort);
+      window.removeEventListener('keydown', escape);
       window.removeEventListener('pointercancel', handleCancel);
     };
   });
@@ -684,7 +636,7 @@ export function TimelineTaskBlock({
   useEffect(() => {
     if (dragTaskId !== task.id && !isLocked && pointerStartRef.current) {
       pointerStartRef.current = null;
-      releaseTouchGuard(); clearPickupHold(); setDragReady(false);
+      releaseTouchGuard(); setDragReady(false);
     }
   }, [dragTaskId, task.id, isLocked]);
 
@@ -693,7 +645,6 @@ export function TimelineTaskBlock({
   const metaThreshold = titleThreshold + (comfortMode ? 14 : 13);
   const footerThreshold = titleThreshold + (comfortMode ? 6 : 5);
 
-  const showHoldRing = pickupProgress > 0 && !dragActivated.current && !isLocked;
   const shortLabelFits = !iconOnly && height >= 12 && (isCompact || height < titleThreshold);
   const canShowTitle = !isCompact && height >= titleThreshold;
   const titleLines = height >= titleThreshold + 54 ? 3 : height >= titleThreshold + 29 ? 2 : 1;
@@ -966,14 +917,6 @@ export function TimelineTaskBlock({
           <TaskResizeEdge task={task} height={height} compact={isCompact} onStart={handleResizeStart} />
         )}
       </div>
-      {showHoldRing && (
-        <div className="absolute inset-0 flex items-center justify-center z-30 pointer-events-none">
-          <div className="bg-background/70 backdrop-blur-sm rounded-[2px] absolute inset-0" />
-          <div className="relative z-10">
-            <HoldToConfirmRing progress={pickupProgress} size={32} strokeWidth={2.5} label="HOLD TO PICK UP" />
-          </div>
-        </div>
-      )}
     </div>
   );
 }

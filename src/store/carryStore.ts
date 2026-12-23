@@ -7,6 +7,7 @@ export interface CarryPayload {
   duration: number;
   fromDate: string;
   fromTime?: string;
+  copySourceId?: string;
   fromWaitingRoom?: boolean;
   fromLibrary?: boolean;
   libraryItemId?: string;

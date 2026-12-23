@@ -1,3 +1,5 @@
+import {AdminPanel} from '@/components/AdminPanel';
+import {adminExample} from './adminExample';
 import {useState} from 'react';
 import {TrialCheckin} from '@/beta/TrialCheckin';
 import {BetaDashboard} from '@/beta/BetaDashboard';
@@ -52,6 +54,7 @@ export function BetaPreview({preview}:{preview:string}) {
   const [open,setOpen]=useState(preview==='beta-signup');
   const [checkin,setCheckin]=useState(preview==='beta-checkin');
   const [joined,setJoined]=useState(0);
+  if(preview==='admin') return <AdminPanel open demo={{metrics:adminExample,report:demo}} onClose={()=>location.assign('?preview=settings')}/>;
   if(preview==='welcome') return <Landing/>;
   return <main style={{height:'100dvh',background:'#ecebe6',overflowY:'auto',padding:'clamp(6px,3vw,38px)'}}>
     <div style={{display:'flex',gap:20,maxWidth:1060,margin:'0 auto',padding:'6px 12px 20px',fontSize:15,alignItems:'center',color:'#262623'}}>

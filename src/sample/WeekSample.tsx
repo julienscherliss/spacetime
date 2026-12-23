@@ -291,7 +291,7 @@ createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={new QueryClient()}><BrowserRouter><TooltipProvider>
     <TutorialAccountContext.Provider value={onboarding ? { id: 'sample', createdAt: new Date().toISOString(), preview: true } : null}>
       <AppEntryAccountContext.Provider value={morning ? 'sample' : null}>
-        {['beta','beta-signup','beta-checkin','welcome'].includes(preview) ? <BetaPreview preview={preview}/> : <StudyWrapper><SettingsSample><Index initialSettingsOpen={settingsDemo} /></SettingsSample>{preview === 'subscription' && <PreviewSubscription />}{tagsPreview && <PreviewTags />}</StudyWrapper>}
+        {['admin','beta','beta-signup','beta-checkin','welcome'].includes(preview) ? <BetaPreview preview={preview}/> : <StudyWrapper><SettingsSample><Index initialSettingsOpen={settingsDemo} /></SettingsSample>{preview === 'subscription' && <PreviewSubscription />}{tagsPreview && <PreviewTags />}</StudyWrapper>}
       </AppEntryAccountContext.Provider>
       {lessonPreview && <PreviewLessons />}
     </TutorialAccountContext.Provider>

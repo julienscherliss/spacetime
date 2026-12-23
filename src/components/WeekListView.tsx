@@ -89,7 +89,7 @@ export function WeekListView() {
 
   // Double-tap to complete (per-row)
   const lastTapRef = useRef<{ id: string; time: number } | null>(null);
-  const taskRowPress = useTaskRowPress(rangeStart, 250);
+  const taskRowPress = useTaskRowPress(rangeStart);
   const handleTaskTap = useCallback((taskId: string) => {
     const now = Date.now();
     if (lastTapRef.current && lastTapRef.current.id === taskId && now - lastTapRef.current.time < 400) {

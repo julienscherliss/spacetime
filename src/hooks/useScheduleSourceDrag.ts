@@ -1,4 +1,4 @@
-import { bindTaskTouchGuard, isDirectTouch, isTaskPressMovement, TOUCH_CARRY_HOLD_MS, TOUCH_DRAG_HOLD_MS } from '@/lib/taskPress';
+import { bindTaskTouchGuard, isDirectTouch, isTaskPressMovement, touchIntent, MOUSE_DRAG_SLOP, TOUCH_CARRY_HOLD_MS, TOUCH_DRAG_HOLD_MS } from '@/lib/taskPress';
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createTimelineDragAutoScroll } from '@/lib/timelineDragAutoScroll';
 import { useCarryStore } from '@/store/carryStore';
@@ -43,15 +43,9 @@ export function useScheduleSourceDrag({ item, onTap, onHold, pickUpForDrop }: Op
     }, TOUCH_DRAG_HOLD_MS) : undefined;
     const edgeScroll = createTimelineDragAutoScroll();
     let dragging = false;
-    let held = false;
-    const holdTimer = onHold ? setTimeout(() => {
-      held = true;
-      onHold();
-    }, touch ? TOUCH_CARRY_HOLD_MS : 400) : undefined;
-
     function cleanup() {
       edgeScroll.stop();
-      clearTimeout(holdTimer); clearTimeout(armTimer);
+      clearTimeout(armTimer);
       delete target.dataset.taskPressReady;
       removeGuard?.();
       window.removeEventListener('pointermove', onPointerMove);
@@ -62,11 +56,11 @@ export function useScheduleSourceDrag({ item, onTap, onHold, pickUpForDrop }: Op
     }
 
     function move(event: PointerEvent, fromScroll = false) {
-      if (event.pointerId !== pointerId || held) return;
+      if (event.pointerId !== pointerId) return;
       const { clientX: x, clientY: y } = event;
-      if (!dragging && (touch ? isTaskPressMovement(x, y, originX, originY) : Math.hypot(x - originX, y - originY) > 6)) {
-        if (touch && Date.now() - startedAt < TOUCH_DRAG_HOLD_MS) { canceled = true; cleanup(); return; }
-        clearTimeout(holdTimer); clearTimeout(armTimer); delete target.dataset.taskPressReady;
+      if (!dragging && (touch ? isTaskPressMovement(x, y, originX, originY) : Math.hypot(x - originX, y - originY) >= MOUSE_DRAG_SLOP)) {
+        if (touch && touchIntent(Date.now() - startedAt, Math.hypot(x - originX, y - originY)) !== 'drag') { canceled = true; cleanup(); return; }
+        clearTimeout(armTimer); delete target.dataset.taskPressReady;
         dragging = true;
         useLibraryDragStore.getState().start(item, x, y);
       }
@@ -74,7 +68,7 @@ export function useScheduleSourceDrag({ item, onTap, onHold, pickUpForDrop }: Op
       const dropTarget = findDropTarget(x, y);
       const column = dropTarget?.closest<HTMLElement>('[data-timeline-column]');
       if (!fromScroll) edgeScroll.update(column ?? null, x, y,
-        () => move(event, true), () => dragging && !canceled && !held && !!stopTracking.current);
+        () => move(event, true), () => dragging && !canceled && !!stopTracking.current);
       const overSurface = !!dropTarget;
       const targetDate = dropTarget?.closest('[data-timeline-column]')?.getAttribute('data-column-date') ?? null;
       useLibraryDragStore.getState().move(x, y, overSurface, targetDate);
@@ -85,9 +79,12 @@ export function useScheduleSourceDrag({ item, onTap, onHold, pickUpForDrop }: Op
       if (event.pointerId !== pointerId) return;
       cleanup();
       setDragGhost(null);
-      if (event.type === 'pointercancel' || held || canceled) return;
+      if (event.type === 'pointercancel' || canceled) return;
       if (!dragging) {
-        onTap();
+        // Hold-and-release still places Space items. Holding longer must
+        // never hijack a drag in progress.
+        if (onHold && Date.now() - startedAt >= (touch ? TOUCH_CARRY_HOLD_MS : 400)) onHold();
+        else onTap();
         return;
       }
       const { clientX, clientY, pointerType } = event;
@@ -121,7 +118,8 @@ export function useScheduleSourceDrag({ item, onTap, onHold, pickUpForDrop }: Op
     }
 
     if (touch) removeGuard = bindTaskTouchGuard(
-      () => !held && !canceled && (dragging || Date.now() - startedAt >= TOUCH_DRAG_HOLD_MS),
+      point => !canceled && (dragging || touchIntent(Date.now() - startedAt,
+        Math.hypot(point.clientX - originX, point.clientY - originY)) === 'drag'),
       () => { canceled = true; cleanup(); setDragGhost(null); }, { x: originX, y: originY },
     );
     const onPointerMove = (event: PointerEvent) => move(event);

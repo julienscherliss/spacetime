@@ -121,7 +121,7 @@ export function DayView() {
   }, [navigateToDate, setNavigateToDate, setSelectedDate]);
 
   // Swipe state
-  const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number; time: number; horizontal?: boolean; dx?: number } | null>(null);
   const [swipeOffset, setSwipeOffset] = useState(0);
   const [swiping, setSwiping] = useState(false);
 
@@ -184,7 +184,14 @@ export function DayView() {
     if (!touchStartRef.current || e.touches.length !== 1) return;
     const dx = e.touches[0].clientX - touchStartRef.current.x;
     const dy = e.touches[0].clientY - touchStartRef.current.y;
-    if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 10) {
+    const start = touchStartRef.current;
+    if (!start.horizontal) {
+      if (Math.hypot(dx, dy) < 8) return;
+      if (Math.abs(dx) <= Math.abs(dy)) return resetSwipeGesture();
+      start.horizontal = true;
+    }
+    start.dx = dx;
+    if (start.horizontal) {
       setSwiping(true);
       setSwipeOffset(dx);
     }
@@ -197,8 +204,9 @@ export function DayView() {
     }
     if (!touchStartRef.current) return;
     const threshold = 60;
-    if (Math.abs(swipeOffset) > threshold) {
-      if (swipeOffset > 0) {
+    const dx = touchStartRef.current.dx ?? 0;
+    if (Math.abs(dx) > threshold) {
+      if (dx > 0) {
         setSelectedDate(d => addDaysToDate(d, -1));
       } else {
         setSelectedDate(d => addDaysToDate(d, 1));

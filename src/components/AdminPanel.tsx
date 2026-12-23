@@ -1,12 +1,12 @@
+import * as Dialog from '@radix-ui/react-dialog';
+import './admin/dashboard.css';
 import { BetaDashboard } from '@/beta/BetaDashboard';
 import { enabled as betaEnabled } from '@/beta/research';
 import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  X, Shield, Users, Tag, BarChart3, Plus, Trash2, Copy, Eye, EyeOff,
-  ChevronDown, ChevronUp, Activity, AlertTriangle, Zap, HardDrive,
-  TrendingUp, TrendingDown, RefreshCw, Bell, Clock, CheckCircle2,
-  Circle, UserPlus, UserCheck, UserX, MessageSquare,
+  X, Plus, Trash2, Copy, Eye, EyeOff, ChevronDown, ChevronUp,
+  AlertTriangle, RefreshCw, Bell, Circle,
 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
@@ -15,13 +15,14 @@ import { FeedbackAdminTab } from './admin/FeedbackAdminTab';
 // ─── Types ───
 
 interface Props {
+  demo?: { metrics: HealthMetrics; report: import('@/beta/model').Report };
   open: boolean;
   onClose: () => void;
 }
 
 type Tab = 'beta' | 'health' | 'users' | 'promos' | 'feedback';
 
-interface HealthMetrics {
+export interface HealthMetrics {
   health: { status: 'healthy' | 'warning' | 'critical'; message: string };
   userHealth: {
     totalUsers: number;
@@ -112,9 +113,9 @@ function UsageBar({ label, used, limit, formatFn }: {
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between">
-        <span className="text-[7px] font-mono text-muted-foreground/40 tracking-[0.15em] uppercase">{label}</span>
-        <span className="text-[8px] font-mono text-muted-foreground/50">
-          {fmt(used)} <span className="text-muted-foreground/25">/ {fmt(limit)}</span>
+        <span className="text-[13px] text-muted-foreground">{label}</span>
+        <span className="text-[13px] text-muted-foreground">
+          {fmt(used)} <span className="text-muted-foreground">/ {fmt(limit)}</span>
         </span>
       </div>
       <div className="h-1.5 bg-muted/30 rounded-full overflow-hidden">
@@ -123,7 +124,7 @@ function UsageBar({ label, used, limit, formatFn }: {
           style={{ width: `${Math.max(pct, 0.5)}%`, opacity: pct < 1 ? 0.3 : 0.7 }}
         />
       </div>
-      <div className="text-[7px] font-mono text-muted-foreground/25 text-right">{pct.toFixed(1)}%</div>
+      <div className="text-[13px] text-muted-foreground text-right">{pct.toFixed(1)}%</div>
     </div>
   );
 }
@@ -141,6 +142,7 @@ function formatBytes(bytes: number): string {
 function relativeTime(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
   const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'Just now';
   if (mins < 60) return `${mins}m ago`;
   const hrs = Math.floor(mins / 60);
   if (hrs < 24) return `${hrs}h ago`;
@@ -164,12 +166,12 @@ function Sparkline({ data, color = 'hsl(var(--primary))' }: { data: number[]; co
   }).join(' ');
 
   return (
-    <svg width={w} height={h} className="overflow-visible">
+    <svg aria-hidden="true" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" width={w} height={h} className="overflow-visible">
       <polyline
         points={points}
         fill="none"
         stroke={color}
-        strokeWidth={1.5}
+        vectorEffect="non-scaling-stroke" strokeWidth={1.5}
         strokeLinecap="round"
         strokeLinejoin="round"
         opacity={0.6}
@@ -178,90 +180,63 @@ function Sparkline({ data, color = 'hsl(var(--primary))' }: { data: number[]; co
   );
 }
 
-// ─── Metric Card ───
-
-function MetricCard({ label, value, subtitle, spark, trend }: {
-  label: string;
-  value: string | number;
-  subtitle?: string;
-  spark?: number[];
-  trend?: 'up' | 'down' | 'flat';
+function Metric({ label, value, detail, series }: {
+  label: string; value: number | string; detail: string; series?: {value:number}[];
 }) {
-  return (
-    <div className="border border-border/30 rounded-lg p-3.5 bg-card/50 hover:bg-card/70 transition-colors">
-      <div className="flex items-start justify-between">
-        <div>
-          <div className="text-[7px] font-mono text-muted-foreground/40 tracking-[0.15em] mb-1.5 uppercase">{label}</div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-xl font-display font-bold text-foreground leading-none">{value}</span>
-            {trend && (
-              <span className={`flex items-center gap-0.5 text-[8px] font-mono ${
-                trend === 'up' ? 'text-green-500' : trend === 'down' ? 'text-destructive/70' : 'text-muted-foreground/40'
-              }`}>
-                {trend === 'up' ? <TrendingUp size={8} /> : trend === 'down' ? <TrendingDown size={8} /> : null}
-              </span>
-            )}
-          </div>
-          {subtitle && (
-            <div className="text-[8px] font-mono text-muted-foreground/35 mt-1">{subtitle}</div>
-          )}
-        </div>
-        {spark && spark.length > 1 && (
-          <div className="mt-1">
-            <Sparkline data={spark} />
-          </div>
-        )}
-      </div>
-    </div>
-  );
+  return <div className="admin-metric">
+    <dt>{label}</dt>
+    <dd>{value}{series && <Sparkline data={series.map(point => point.value)} />}</dd>
+    <dd>{detail}</dd>
+  </div>;
 }
 
-// ─── Section Header ───
-
-function SectionHeader({ icon: Icon, label, status }: { icon: typeof Activity; label: string; status?: 'ok' | 'warn' | 'error' }) {
-  return (
-    <div className="flex items-center gap-2 mb-3 mt-1">
-      <Icon size={12} className="text-muted-foreground/50" />
-      <span className="text-[9px] font-mono tracking-[0.2em] text-muted-foreground/60 uppercase">{label}</span>
-      {status && (
-        <span className={`ml-auto w-1.5 h-1.5 rounded-full ${
-          status === 'ok' ? 'bg-green-500' : status === 'warn' ? 'bg-yellow-500' : 'bg-destructive'
-        }`} />
-      )}
-    </div>
-  );
-}
-
-// ─── Health Badge ───
-
-function HealthBadge({ status, message }: { status: string; message: string }) {
-  const colors = {
-    healthy: 'border-green-500/30 bg-green-500/5',
-    warning: 'border-yellow-500/30 bg-yellow-500/5',
-    critical: 'border-destructive/30 bg-destructive/5',
-  };
-  const dotColors = {
-    healthy: 'bg-green-500',
-    warning: 'bg-yellow-500',
-    critical: 'bg-destructive',
-  };
-  const labels = {
-    healthy: 'NOMINAL',
-    warning: 'WARNING',
-    critical: 'CRITICAL',
-  };
-
-  return (
-    <div className={`border rounded-lg p-3 ${colors[status as keyof typeof colors] || colors.healthy}`}>
-      <div className="flex items-center gap-2 mb-1">
-        <span className={`w-2 h-2 rounded-full animate-pulse ${dotColors[status as keyof typeof dotColors] || dotColors.healthy}`} />
-        <span className="text-[8px] font-mono tracking-[0.2em] text-foreground/60">
-          SYSTEM STATUS: {labels[status as keyof typeof labels] || 'UNKNOWN'}
-        </span>
-      </div>
-      <p className="text-[10px] font-mono text-muted-foreground/60 pl-4">{message}</p>
-    </div>
-  );
+function Overview({ metrics: m }: { metrics: HealthMetrics }) {
+  const { userHealth: users, reliability: tasks, cost } = m;
+  return <div className="admin-summary">
+    <section>
+      <h3>Customers</h3>
+      <dl>
+        <Metric label="Total accounts" value={users.totalUsers} detail={`${users.newUsers24h} new in 24 hours`} />
+        <Metric label="New accounts" value={users.newUsers7d} detail="Last 7 days" series={users.newUsersOverTime} />
+        <Metric label="Active today" value={users.dau} detail={`${users.wau} in the last 7 days`} series={users.dauOverTime} />
+      </dl>
+      <p>Activity is based on task updates. Trend lines show the last 14 days.</p>
+    </section>
+    <section>
+      <h3>Subscriptions</h3>
+      <dl>
+        <Metric label="Monthly revenue" value={`$${users.monthlyRevenue}`} detail="Estimated from plan prices" />
+        <Metric label="Paid subscribers" value={users.paidUsers} detail={`${users.lifetimeUsers} lifetime accounts excluded`} />
+        <Metric label="Current trials" value={users.trialUsers} detail={`${users.activeUsers} active or in trial`} />
+      </dl>
+    </section>
+    <section>
+      <h3>Task activity</h3>
+      <dl>
+        <Metric label="Total tasks" value={tasks.totalTaskOps} detail={`${users.avgTasksPerUser} per account`} />
+        <Metric label="Completed" value={tasks.completedTasks} detail={`${tasks.completionRate}% of tasks`} />
+        <Metric label="Repeat activity" value={`${users.retentionPct}%`} detail="Updates on 2+ days in the past week" />
+        <Metric label="Dormant accounts" value={`${users.dormantPct}%`} detail="No updates in 7 days" />
+      </dl>
+    </section>
+    <section>
+      <h3>System health</h3>
+      <p role="status">{m.health.message}</p>
+      {m.alerts.map((alert,i) => <AlertRow key={i} alert={alert} />)}
+    </section>
+    <section className="space-y-4">
+      <h3>Storage</h3>
+      <UsageBar label="Files" used={cost.totalStorageBytes} limit={cost.limits.storageBytes} formatFn={formatBytes} />
+      <UsageBar label="Database estimate" used={cost.estimatedDbBytes} limit={cost.limits.dbSizeBytes} formatFn={formatBytes} />
+      <p>{cost.totalFiles} files · {cost.filesPerUser} per account · {cost.avgFileSize} KB average</p>
+      {cost.topStorageUsers.length > 0 && <details>
+        <summary>Accounts using the most storage</summary>
+        {cost.topStorageUsers.map(u => <div key={u.id} className="flex justify-between py-1">
+          <span>{u.id}…</span>{formatBytes(u.bytes)}
+        </div>)}
+      </details>}
+    </section>
+  </div>;
 }
 
 // ─── Alert Row ───
@@ -270,17 +245,17 @@ function AlertRow({ alert }: { alert: HealthMetrics['alerts'][0] }) {
   const severityColors = {
     critical: 'text-destructive border-destructive/20 bg-destructive/5',
     warning: 'text-yellow-600 border-yellow-500/20 bg-yellow-500/5',
-    info: 'text-muted-foreground/60 border-border/30 bg-card/30',
+    info: 'text-muted-foreground border-border/30 bg-card/30',
   };
 
   return (
-    <div className={`flex items-start gap-2 px-3 py-2 rounded-md border text-[10px] font-mono ${severityColors[alert.severity]}`}>
-      {alert.severity === 'critical' ? <AlertTriangle size={10} className="shrink-0 mt-0.5" /> :
-       alert.severity === 'warning' ? <Bell size={10} className="shrink-0 mt-0.5" /> :
-       <Circle size={10} className="shrink-0 mt-0.5" />}
+    <div className={`flex items-start gap-2 px-3 py-2 rounded-md border text-sm ${severityColors[alert.severity]}`}>
+      {alert.severity === 'critical' ? <AlertTriangle size={15} className="shrink-0 mt-0.5" /> :
+       alert.severity === 'warning' ? <Bell size={15} className="shrink-0 mt-0.5" /> :
+       <Circle size={15} className="shrink-0 mt-0.5" />}
       <div className="flex-1 min-w-0">
-        <div className="truncate">{alert.message}</div>
-        <div className="text-[8px] opacity-60 mt-0.5">{alert.source.toUpperCase()} · {relativeTime(alert.time)}</div>
+        <div className="break-words">{alert.message}</div>
+        <div className="text-[13px] opacity-60 mt-0.5">{alert.source.toUpperCase()} · {relativeTime(alert.time)}</div>
       </div>
     </div>
   );
@@ -288,10 +263,14 @@ function AlertRow({ alert }: { alert: HealthMetrics['alerts'][0] }) {
 
 // ─── Main Component ───
 
-export function AdminPanel({ open, onClose }: Props) {
+export function AdminPanel({ open, onClose, demo }: Props) {
+  const [query, setQuery] = useState('');
+  const [plan, setPlan] = useState('');
+  const [failed, setFailed] = useState(false);
+  const [promoFailed, setPromoFailed] = useState(false);
   const [betaVersion, setBetaVersion] = useState(0);
   const [tab, setTab] = useState<Tab>('health');
-  const [metrics, setMetrics] = useState<HealthMetrics | null>(null);
+  const [metrics, setMetrics] = useState<HealthMetrics | null>(demo?.metrics ?? null);
   const [promos, setPromos] = useState<PromoCode[]>([]);
   const [loading, setLoading] = useState(false);
   const [expandedUser, setExpandedUser] = useState<string | null>(null);
@@ -307,26 +286,31 @@ export function AdminPanel({ open, onClose }: Props) {
   const loadMetrics = useCallback(async () => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
+      if (!session) throw new Error('Missing session');
       const res = await supabase.functions.invoke('admin-metrics', {
         headers: { Authorization: `Bearer ${session.access_token}` },
       });
-      if (res.data) setMetrics(res.data);
+      if (res.error || !res.data?.userHealth) throw res.error || new Error('Missing metrics');
+      setFailed(false);
+      setMetrics(res.data);
     } catch (err) {
+      setFailed(true);
       console.error('Failed to load metrics:', err);
     }
   }, []);
 
   const loadPromos = useCallback(async () => {
-    const { data } = await supabase.from('promo_codes').select('*');
+    const { data, error } = await supabase.from('promo_codes').select('*');
+    setPromoFailed(!!error);
+    if (error) return;
     setPromos((data || []) as PromoCode[]);
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || demo) return;
     setLoading(true);
     Promise.all([loadMetrics(), loadPromos()]).finally(() => setLoading(false));
-  }, [open, loadMetrics, loadPromos]);
+  }, [open, demo, loadMetrics, loadPromos]);
 
   const refresh = async () => {
     if (tab === 'beta') { setBetaVersion(v => v + 1); return; }
@@ -402,271 +386,90 @@ export function AdminPanel({ open, onClose }: Props) {
 
   const m = metrics;
 
-  const tabs: { key: Tab; label: string; icon: typeof BarChart3 }[] = [
-    { key: 'health', label: 'HEALTH', icon: Activity },
-    ...(betaEnabled ? [{ key: 'beta' as const, label: 'BETA', icon: BarChart3 }] : []),
-    { key: 'users', label: 'USERS', icon: Users },
-    { key: 'feedback', label: 'FEEDBACK', icon: MessageSquare },
-    { key: 'promos', label: 'PROMOS', icon: Tag },
+  const tabs: {key: Tab; label: string}[] = [
+    { key: 'health', label: 'Overview' },
+    { key: 'users', label: 'Customers' },
+    ...(betaEnabled || demo ? [{ key: 'beta' as const, label: 'Beta' }] : []),
+    { key: 'feedback', label: 'Feedback' },
+    { key: 'promos', label: 'Promos' },
   ];
+  const matches = (m?.users ?? []).filter(user =>
+    (!plan || (user.lifetime_access ? 'lifetime' : user.plan || 'none') === plan) &&
+    [user.display_name, user.user_id, user.stripe_customer_id].some(value =>
+      value?.toLowerCase().includes(query.trim().toLowerCase()))
+  );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-      <div className="absolute inset-0 bg-background/60 backdrop-blur-[2px]" onClick={onClose} />
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className={"relative bg-card border border-border/50 rounded-t-lg sm:rounded-lg shadow-lg w-full max-h-[90vh] flex flex-col " + (tab === 'beta' ? 'sm:max-w-5xl' : 'sm:max-w-2xl')}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3 border-b border-border/30">
-          <div className="flex items-center gap-2.5">
-            <Shield size={13} className="text-primary" />
-            <h2 className="text-[11px] font-mono font-bold text-foreground tracking-[0.15em]">CONTROL ROOM</h2>
+    <Dialog.Root open={open} onOpenChange={next => { if (!next) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="admin-shade" />
+        <Dialog.Content className="admin-panel" aria-describedby={undefined}>
+          <div className="admin-heading">
+            <Dialog.Title>Admin{demo && ' · Preview'}</Dialog.Title>
+            {!demo && tab !== 'feedback' && <button aria-label="Refresh dashboard" onClick={refresh} disabled={refreshing}>
+              <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
+            </button>}
+            <Dialog.Close aria-label="Close dashboard"><X size={22} /></Dialog.Close>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={refresh}
-              disabled={refreshing}
-              className="p-1.5 text-muted-foreground/40 hover:text-foreground transition-colors disabled:opacity-30"
-            >
-              <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
-            </button>
-            <button onClick={onClose} className="text-muted-foreground/40 hover:text-foreground transition-colors">
-              <X size={14} strokeWidth={1.5} />
-            </button>
-          </div>
-        </div>
-
-        {/* Tabs */}
-        <div className="flex overflow-x-auto shrink-0 border-b border-border/20 px-5">
-          {tabs.map(t => (
-            <button
-              key={t.key}
-              onClick={() => setTab(t.key)}
-              className={`flex items-center gap-1.5 px-3 py-2.5 text-[9px] font-mono tracking-[0.15em] transition-all border-b-2 ${
-                tab === t.key
-                  ? 'text-foreground border-primary'
-                  : 'text-muted-foreground/40 border-transparent hover:text-foreground/60'
-              }`}
-            >
-              <t.icon size={10} />
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Content */}
-        <div className={"flex-1 overflow-y-auto " + (tab === 'beta' ? '' : 'p-5')}>
-          {tab === 'beta' && <BetaDashboard key={betaVersion} />}
-          {loading && tab !== 'beta' && (
-            <div className="flex items-center justify-center py-12">
-              <span className="text-[9px] font-mono text-muted-foreground/30 tracking-[0.2em] animate-pulse">LOADING TELEMETRY...</span>
-            </div>
-          )}
-
-          {/* ═══ HEALTH TAB ═══ */}
-          {!loading && tab === 'health' && m && (
-            <div className="space-y-5">
-              {/* Global health indicator */}
-              <HealthBadge status={m.health.status} message={m.health.message} />
-
-              {/* Alerts */}
-              {m.alerts.length > 0 && (
-                <div className="space-y-1.5">
-                  <SectionHeader icon={Bell} label="Alerts" />
-                  {m.alerts.map((a, i) => <AlertRow key={i} alert={a} />)}
-                </div>
-              )}
-
-              {/* ── USER HEALTH ── */}
-              <div>
-                <SectionHeader icon={Users} label="User Health" status={m.userHealth.dormantPct > 60 ? 'warn' : 'ok'} />
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  <MetricCard
-                    label="TOTAL USERS"
-                    value={m.userHealth.totalUsers}
-                    subtitle={`${m.userHealth.paidUsers} paid · ${m.userHealth.lifetimeUsers} lifetime`}
-                  />
-                  <MetricCard
-                    label="NEW USERS"
-                    value={m.userHealth.newUsers7d}
-                    subtitle={`${m.userHealth.newUsers24h} in 24h`}
-                    spark={m.userHealth.newUsersOverTime.map(d => d.value)}
-                    trend={m.userHealth.newUsers7d > 0 ? 'up' : 'flat'}
-                  />
-                  <MetricCard
-                    label="DAU"
-                    value={m.userHealth.dau}
-                    subtitle={`WAU: ${m.userHealth.wau}`}
-                    spark={m.userHealth.dauOverTime.map(d => d.value)}
-                  />
-                  <MetricCard
-                    label="EDIT ACTIVITY"
-                    value={`${m.userHealth.retentionPct}%`}
-                    subtitle="Multiple task update dates (7d)"
-                  />
-                  <MetricCard
-                    label="TASKS / USER"
-                    value={m.userHealth.avgTasksPerUser}
-                    subtitle="All-time average"
-                  />
-                  <MetricCard
-                    label="DORMANT"
-                    value={`${m.userHealth.dormantPct}%`}
-                    subtitle="Inactive 7d+"
-                    trend={m.userHealth.dormantPct > 50 ? 'down' : 'flat'}
-                  />
-                </div>
-              </div>
-
-              {/* ── RELIABILITY ── */}
-              <div>
-                <SectionHeader icon={CheckCircle2} label="Reliability" status="ok" />
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  <MetricCard
-                    label="TOTAL TASKS"
-                    value={m.reliability.totalTaskOps}
-                    subtitle={`${m.reliability.completedTasks} completed`}
-                  />
-                  <MetricCard
-                    label="COMPLETION RATE"
-                    value={`${m.reliability.completionRate}%`}
-                    subtitle="Tasks marked done"
-                  />
-                </div>
-              </div>
-
-              {/* ── COST / STORAGE ── */}
-              <div>
-                <SectionHeader icon={HardDrive} label="Quotas & Usage" status={
-                  (m.cost.totalStorageBytes / m.cost.limits.storageBytes) > 0.9 ? 'error' :
-                  (m.cost.totalStorageBytes / m.cost.limits.storageBytes) > 0.7 ? 'warn' : 'ok'
-                } />
-
-                {/* Usage bars */}
-                <div className="border border-border/20 rounded-lg p-4 space-y-4 mb-3">
-                  <UsageBar
-                    label="FILE STORAGE"
-                    used={m.cost.totalStorageBytes}
-                    limit={m.cost.limits.storageBytes}
-                    formatFn={formatBytes}
-                  />
-                  <UsageBar
-                    label="EGRESS (BANDWIDTH)"
-                    used={0}
-                    limit={m.cost.limits.egressBytes}
-                    formatFn={formatBytes}
-                  />
-                  <UsageBar
-                    label="DATABASE"
-                    used={m.cost.estimatedDbBytes}
-                    limit={m.cost.limits.dbSizeBytes}
-                    formatFn={formatBytes}
-                  />
-                  <UsageBar
-                    label="AUTH USERS (MAU)"
-                    used={m.userHealth.totalUsers}
-                    limit={m.cost.limits.mau}
-                  />
-                  <UsageBar
-                    label="EDGE FN INVOCATIONS"
-                    used={0}
-                    limit={m.cost.limits.edgeFunctionInvocations}
-                    formatFn={(v) => v >= 1000 ? `${(v/1000).toFixed(0)}K` : v.toString()}
-                  />
-                  <UsageBar
-                    label="REALTIME MESSAGES"
-                    used={0}
-                    limit={m.cost.limits.realtimeMessages}
-                    formatFn={(v) => v >= 1000000 ? `${(v/1000000).toFixed(1)}M` : v >= 1000 ? `${(v/1000).toFixed(0)}K` : v.toString()}
-                  />
-                </div>
-
-                <div className="text-[7px] font-mono text-muted-foreground/20 mb-3 px-1">
-                  Egress, edge fn invocations & realtime require platform analytics — shown as 0 until tracked.
-                </div>
-
-                {/* Metric cards */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  <MetricCard
-                    label="TOTAL FILES"
-                    value={m.cost.totalFiles}
-                    subtitle={`${m.cost.filesPerUser} per user`}
-                  />
-                  <MetricCard
-                    label="AVG FILE SIZE"
-                    value={m.cost.avgFileSize > 1024 ? `${(m.cost.avgFileSize / 1024).toFixed(1)} MB` : `${m.cost.avgFileSize} KB`}
-                  />
-                </div>
-
-                {m.cost.topStorageUsers.length > 0 && (
-                  <div className="mt-3 border border-border/20 rounded-lg p-3">
-                    <div className="text-[7px] font-mono text-muted-foreground/40 tracking-[0.15em] mb-2">TOP STORAGE CONSUMERS</div>
-                    {m.cost.topStorageUsers.map((u, i) => (
-                      <div key={i} className="flex items-center justify-between py-1">
-                        <span className="text-[9px] font-mono text-foreground/60">{u.id}…</span>
-                        <span className="text-[9px] font-mono text-muted-foreground/50">{formatBytes(u.bytes)}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* ── REVENUE ── */}
-              <div>
-                <SectionHeader icon={Zap} label="Revenue" />
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  <MetricCard
-                    label="EST. MRR"
-                    value={`$${m.userHealth.monthlyRevenue}`}
-                    subtitle={`${m.userHealth.paidUsers} paid subscribers`}
-                  />
-                  <MetricCard
-                    label="ACTIVE"
-                    value={m.userHealth.activeUsers}
-                    subtitle={`${m.userHealth.trialUsers} in trial`}
-                  />
-                </div>
-              </div>
-            </div>
-          )}
+          <nav className="admin-nav" aria-label="Dashboard">
+            {tabs.map(t => <button key={t.key} aria-pressed={t.key === tab}
+              onClick={e => {
+                setTab(t.key);
+                e.currentTarget.scrollIntoView({block:'nearest',inline:'nearest'});
+              }}>{t.label}</button>)}
+          </nav>
+          <div key={tab} className={tab === 'beta' ? 'admin-scroll' : 'admin-scroll admin-inset'}>
+          {tab === 'beta' && <BetaDashboard demo={demo?.report} key={betaVersion} />}
+          {loading && tab !== 'beta' && <p role="status">Loading…</p>}
+          {!loading && ((failed && (tab === 'health' || tab === 'users')) || (promoFailed && tab === 'promos')) &&
+            <p role="alert">Couldn’t load the latest data. <button className="underline" onClick={refresh}>Try again</button></p>}
+          {!loading && tab === 'health' && m && <Overview metrics={m} />}
 
           {/* ═══ USERS TAB ═══ */}
           {!loading && tab === 'users' && m && (
             <div className="space-y-2">
-              {m.users.length === 0 ? (
-                <div className="text-center py-8 text-[9px] font-mono text-muted-foreground/30 tracking-[0.2em]">NO USERS YET</div>
+              <div className="admin-search">
+                <input type="search" aria-label="Find a customer" placeholder="Search by name or ID" value={query} onChange={e => setQuery(e.target.value)} />
+                <select aria-label="Filter by plan" value={plan} onChange={e => setPlan(e.target.value)}>
+                  <option value="">All plans</option>
+                  {Array.from(new Set(m.users.map(u => u.lifetime_access ? 'lifetime' : u.plan || 'none'))).map(p =>
+                    <option key={p} value={p}>{p === 'none' ? 'No plan' : p[0].toUpperCase()+p.slice(1)}</option>)}
+                </select>
+              </div>
+              <p className="py-2 text-sm text-muted-foreground" aria-live="polite">{matches.length} of {m.users.length} accounts</p>
+              {matches.length === 0 ? (
+                <div className="text-center py-8 text-[13px] text-muted-foreground">{m.users.length ? 'No matching customers' : 'No customers yet'}</div>
               ) : (
-                m.users.map(u => {
+                matches.map(u => {
                   const isExpanded = expandedUser === u.user_id;
                   const trialEnd = new Date(u.trial_end);
                   const trialDays = Math.max(0, Math.ceil((trialEnd.getTime() - Date.now()) / 86400000));
                   return (
                     <div key={u.user_id} className="border border-border/30 rounded-lg bg-card/30 overflow-hidden">
                       <button
+                        aria-expanded={isExpanded}
                         onClick={() => setExpandedUser(isExpanded ? null : u.user_id)}
                         className="w-full flex items-center justify-between p-3 text-left hover:bg-muted/20 transition-colors"
                       >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-[10px] font-mono text-foreground truncate max-w-[180px]">
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <span className="text-sm text-foreground truncate max-w-full sm:max-w-[380px]">
                             {u.display_name || u.user_id.slice(0, 8) + '…'}
                           </span>
-                          <span className={`text-[7px] font-mono tracking-[0.1em] px-1.5 py-0.5 rounded shrink-0 ${
+                          <span className={`text-[13px] px-1.5 py-0.5 rounded shrink-0 ${
                             u.lifetime_access ? 'bg-primary/10 text-primary' :
                             u.status === 'active' ? 'bg-green-500/10 text-green-600' :
                             u.status === 'trialing' ? 'bg-yellow-500/10 text-yellow-600' :
                             'bg-destructive/10 text-destructive'
                           }`}>
-                            {u.lifetime_access ? '∞' : u.status.toUpperCase()}
+                            {u.lifetime_access ? 'Lifetime' : u.status}
                           </span>
-                          <span className="text-[8px] font-mono text-muted-foreground/30">{u.taskCount} tasks</span>
+                          <span className="text-[13px] text-muted-foreground">{u.taskCount} tasks</span>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 shrink-0">
                           {u.lastActive && (
-                            <span className="text-[8px] font-mono text-muted-foreground/25">{relativeTime(u.lastActive)}</span>
+                            <span className="text-[13px] text-muted-foreground">{relativeTime(u.lastActive)}</span>
                           )}
-                          {isExpanded ? <ChevronUp size={10} className="text-muted-foreground/30" /> : <ChevronDown size={10} className="text-muted-foreground/30" />}
+                          {isExpanded ? <ChevronUp size={15} className="text-muted-foreground" /> : <ChevronDown size={15} className="text-muted-foreground" />}
                         </div>
                       </button>
 
@@ -682,34 +485,34 @@ export function AdminPanel({ open, onClose }: Props) {
                             <div className="px-3 pb-3 space-y-2 border-t border-border/15 pt-2">
                               <div className="grid grid-cols-3 gap-2">
                                 {[
-                                  { label: 'PLAN', value: u.plan ? u.plan.toUpperCase() : 'NONE' },
-                                  { label: 'JOINED', value: new Date(u.created_at).toLocaleDateString() },
-                                  { label: 'TRIAL LEFT', value: u.status === 'trialing' ? `${trialDays}d` : '—' },
+                                  { label: 'Plan', value: u.plan ? u.plan : 'None' },
+                                  { label: 'Joined', value: new Date(u.created_at).toLocaleDateString() },
+                                  { label: 'Trial left', value: u.status === 'trialing' ? `${trialDays}d` : '—' },
                                 ].map(d => (
                                   <div key={d.label}>
-                                    <div className="text-[6px] font-mono text-muted-foreground/35 tracking-[0.15em]">{d.label}</div>
-                                    <div className="text-[9px] font-mono text-foreground/60">{d.value}</div>
+                                    <div className="text-[13px] text-muted-foreground">{d.label}</div>
+                                    <div className="text-[13px] text-foreground">{d.value}</div>
                                   </div>
                                 ))}
                               </div>
-                              <div className="text-[7px] font-mono text-muted-foreground/20 truncate">{u.user_id}</div>
+                              <div className="text-[13px] text-muted-foreground truncate">{u.user_id}</div>
                               <div className="flex gap-1 pt-1 flex-wrap">
                                 {!u.lifetime_access && (
-                                  <button onClick={(e) => { e.stopPropagation(); grantLifetime(u.user_id); }}
-                                    className="text-[7px] font-mono text-primary/60 hover:text-primary px-1.5 py-0.5 rounded border border-primary/20 hover:border-primary/40 transition-colors">
-                                    GRANT ∞
+                                  <button disabled={!!demo} onClick={(e) => { e.stopPropagation(); grantLifetime(u.user_id); }}
+                                    className="text-[13px] text-primary hover:text-primary px-1.5 py-0.5 rounded border border-primary/20 hover:border-primary/40 transition-colors">
+                                    Grant lifetime access
                                   </button>
                                 )}
                                 {u.status === 'cancelled' && (
-                                  <button onClick={(e) => { e.stopPropagation(); resetTrial(u.user_id); }}
-                                    className="text-[7px] font-mono text-yellow-600/60 hover:text-yellow-600 px-1.5 py-0.5 rounded border border-yellow-500/20 hover:border-yellow-500/40 transition-colors">
-                                    RESET TRIAL
+                                  <button disabled={!!demo} onClick={(e) => { e.stopPropagation(); resetTrial(u.user_id); }}
+                                    className="text-[13px] text-yellow-600 hover:text-yellow-600 px-1.5 py-0.5 rounded border border-yellow-500/20 hover:border-yellow-500/40 transition-colors">
+                                    Reset trial
                                   </button>
                                 )}
                                 {(u.status === 'active' || u.lifetime_access) && (
-                                  <button onClick={(e) => { e.stopPropagation(); revokeAccess(u.user_id); }}
-                                    className="text-[7px] font-mono text-destructive/60 hover:text-destructive px-1.5 py-0.5 rounded border border-destructive/20 hover:border-destructive/40 transition-colors">
-                                    REVOKE
+                                  <button disabled={!!demo} onClick={(e) => { e.stopPropagation(); revokeAccess(u.user_id); }}
+                                    className="text-[13px] text-destructive hover:text-destructive px-1.5 py-0.5 rounded border border-destructive/20 hover:border-destructive/40 transition-colors">
+                                    Revoke
                                   </button>
                                 )}
                               </div>
@@ -725,102 +528,102 @@ export function AdminPanel({ open, onClose }: Props) {
           )}
 
           {/* ═══ FEEDBACK TAB ═══ */}
-          {!loading && tab === 'feedback' && <FeedbackAdminTab />}
+          {!loading && tab === 'feedback' && <FeedbackAdminTab preview={!!demo} />}
 
           {/* ═══ PROMOS TAB ═══ */}
           {!loading && tab === 'promos' && (
             <div className="space-y-4">
               {/* Create promo */}
               <div className="border border-border/30 rounded-lg p-3.5 bg-card/50 space-y-3">
-                <div className="text-[8px] font-mono text-muted-foreground/40 tracking-[0.2em]">CREATE PROMO CODE</div>
+                <div className="text-[13px] text-muted-foreground">Create promo code</div>
                 <div className="flex gap-2">
                   <input
-                    value={newCode}
+                    aria-label="Promo code" value={newCode}
                     onChange={e => setNewCode(e.target.value.toUpperCase())}
-                    placeholder="CODE"
-                    className="flex-1 bg-muted/30 border border-border/50 rounded-md px-3 py-2 text-[10px] font-mono text-foreground tracking-wider placeholder:text-muted-foreground/30 focus:outline-none focus:border-primary/50"
+                    placeholder="Code"
+                    className="min-w-0 flex-1 bg-muted/30 border border-border/50 rounded-md px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary/50"
                   />
                   <select
-                    value={newType}
+                    aria-label="Promo type" value={newType}
                     onChange={e => setNewType(e.target.value as any)}
-                    className="bg-muted/30 border border-border/50 rounded-md px-2 py-2 text-[9px] font-mono text-foreground focus:outline-none"
+                    className="bg-muted/30 border border-border/50 rounded-md px-2 py-2 text-[13px] text-foreground focus:outline-none"
                   >
-                    <option value="lifetime">LIFETIME</option>
-                    <option value="discount">DISCOUNT</option>
+                    <option value="lifetime">Lifetime</option>
+                    <option value="discount">Discount</option>
                   </select>
                 </div>
-                <div className="flex gap-2 items-center">
+                <div className="flex flex-wrap gap-2 items-center">
                   {newType === 'discount' && (
                     <div className="flex items-center gap-1">
                       <input
                         type="number"
-                        value={newDiscount}
+                        aria-label="Discount percentage" value={newDiscount}
                         onChange={e => setNewDiscount(Number(e.target.value))}
-                        className="w-14 bg-muted/30 border border-border/50 rounded-md px-2 py-1.5 text-[10px] font-mono text-foreground focus:outline-none"
+                        className="w-20 bg-muted/30 border border-border/50 rounded-md px-2 py-1.5 text-sm text-foreground focus:outline-none"
                         min={1} max={100}
                       />
-                      <span className="text-[9px] font-mono text-muted-foreground/40">%</span>
+                      <span className="text-[13px] text-muted-foreground">%</span>
                     </div>
                   )}
                   <div className="flex items-center gap-1">
                     <input
                       type="number"
-                      value={newMaxUses}
+                      aria-label="Maximum uses" value={newMaxUses}
                       onChange={e => setNewMaxUses(e.target.value === '' ? '' : Number(e.target.value))}
                       placeholder="∞"
-                      className="w-14 bg-muted/30 border border-border/50 rounded-md px-2 py-1.5 text-[10px] font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none"
+                      className="w-20 bg-muted/30 border border-border/50 rounded-md px-2 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
                       min={1}
                     />
-                    <span className="text-[9px] font-mono text-muted-foreground/40">MAX</span>
+                    <span className="text-[13px] text-muted-foreground">Max uses</span>
                   </div>
                   <div className="flex-1" />
                   <button
                     onClick={createPromo}
-                    disabled={creating}
-                    className="flex items-center gap-1 px-3 py-1.5 bg-foreground text-background text-[9px] font-mono tracking-[0.1em] rounded-md hover:bg-foreground/90 disabled:opacity-50 transition-colors"
+                    disabled={creating || !!demo}
+                    className="flex items-center gap-1 px-3 py-1.5 bg-foreground text-background text-[13px] rounded-md hover:bg-foreground/90 disabled:opacity-50 transition-colors"
                   >
-                    <Plus size={9} />
-                    CREATE
+                    <Plus size={15} />
+                    Create
                   </button>
                 </div>
               </div>
 
               {/* Existing promos */}
               <div className="space-y-2">
-                {promos.length === 0 ? (
-                  <div className="text-center py-6 text-[9px] font-mono text-muted-foreground/30 tracking-[0.2em]">NO PROMO CODES</div>
+                {promos.length === 0 ? promoFailed ? null : (
+                  <div className="text-center py-6 text-[13px] text-muted-foreground">No promo codes</div>
                 ) : (
                   promos.map(p => (
                     <div key={p.id} className={`border rounded-lg p-3 bg-card/30 ${p.active ? 'border-border/30' : 'border-destructive/20 opacity-50'}`}>
                       <div className="flex items-center justify-between mb-1">
                         <div className="flex items-center gap-2">
-                          <span className="text-[11px] font-mono font-bold text-foreground tracking-wider">{p.code}</span>
+                          <span className="text-sm font-bold text-foreground">{p.code}</span>
                           <button
-                            onClick={() => { navigator.clipboard.writeText(p.code); toast.success('Copied!'); }}
-                            className="text-muted-foreground/25 hover:text-foreground transition-colors"
+                            aria-label="Copy promo" onClick={() => { navigator.clipboard.writeText(p.code); toast.success('Copied!'); }}
+                            className="text-muted-foreground hover:text-foreground transition-colors"
                           >
-                            <Copy size={9} />
+                            <Copy size={15} />
                           </button>
                         </div>
                         <div className="flex items-center gap-1">
                           <button
-                            onClick={() => togglePromo(p.id, p.active)}
-                            className="text-muted-foreground/30 hover:text-foreground transition-colors p-1"
+                            aria-label={p.active ? "Disable promo" : "Enable promo"} onClick={() => togglePromo(p.id, p.active)}
+                            className="text-muted-foreground hover:text-foreground transition-colors p-1"
                           >
-                            {p.active ? <EyeOff size={11} /> : <Eye size={11} />}
+                            {p.active ? <EyeOff size={15} /> : <Eye size={15} />}
                           </button>
                           <button
-                            onClick={() => deletePromo(p.id)}
-                            className="text-destructive/30 hover:text-destructive transition-colors p-1"
+                            aria-label="Delete promo" onClick={() => deletePromo(p.id)}
+                            className="text-destructive hover:text-destructive transition-colors p-1"
                           >
-                            <Trash2 size={11} />
+                            <Trash2 size={15} />
                           </button>
                         </div>
                       </div>
-                      <div className="flex items-center gap-3 text-[8px] font-mono text-muted-foreground/40">
-                        <span>{p.type === 'lifetime' ? 'LIFETIME' : `${p.discount_percent}% OFF`}</span>
-                        <span>{p.current_uses}{p.max_uses ? `/${p.max_uses}` : '/∞'} USES</span>
-                        <span>{p.active ? 'ACTIVE' : 'INACTIVE'}</span>
+                      <div className="flex items-center gap-3 text-[13px] text-muted-foreground">
+                        <span>{p.type === 'lifetime' ? 'Lifetime' : `${p.discount_percent}% OFF`}</span>
+                        <span>{p.current_uses}{p.max_uses ? `/${p.max_uses}` : '/∞'} Uses</span>
+                        <span>{p.active ? 'Active' : 'Inactive'}</span>
                       </div>
                     </div>
                   ))
@@ -829,7 +632,8 @@ export function AdminPanel({ open, onClose }: Props) {
             </div>
           )}
         </div>
-      </motion.div>
-    </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

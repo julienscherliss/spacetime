@@ -1,3 +1,4 @@
+import { useCarryStore } from '@/store/carryStore';
 import { useTaskStudy } from './TaskStudy';
 import { taskTitleFields, finishTaskCapture, finishLibraryCapture } from '@/lib/titleCapture';
 import { useState, useEffect, useMemo, useLayoutEffect, useRef, useCallback } from 'react';
@@ -5,7 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useTaskStore, Priority, RecurrencePattern, CustomUnit, NthWeekday, NthWeek } from '@/store/taskStore';
 import { useCheckInsStore } from '@/store/checkInsStore';
 import { SubtaskList, Subtask, SubtaskListHandle } from '@/components/SubtaskList';
-import { X, Trash2, Repeat, ChevronDown, CircleDashed, Link, Unlink, Clock, Calendar, Inbox, CalendarCheck, XCircle, Paperclip, ExternalLink, Check, AlertTriangle, Tag, Upload, FileText, Bell, PauseCircle, Layers, Sparkles, ArrowLeft, Flag, ListChecks, Menu } from 'lucide-react';
+import { X, Trash2, Repeat, ChevronDown, CircleDashed, Link, Unlink, Clock, Calendar, Inbox, CalendarCheck, XCircle, Paperclip, ExternalLink, Check, AlertTriangle, Tag, Upload, FileText, Bell, PauseCircle, Layers, Sparkles, ArrowLeft, Flag, ListChecks, Menu, Hand, Copy } from 'lucide-react';
 import { GroupNamePrompt } from '@/components/GroupNamePrompt';
 import { AttachmentLightbox } from '@/components/AttachmentLightbox';
 import { AttachmentThumb } from '@/components/AttachmentThumb';
@@ -507,6 +508,22 @@ export function TaskEditPanel() {
     }
 
     if (hasRecurrence) syncUpcomingInstances();
+  };
+
+  const placeTask = (copy: boolean) => {
+    if (!task || isUploading || handleSave() === false) return;
+    const state = useTaskStore.getState();
+    const saved = state.tasks.find(t => t.id === task.id);
+    if (!saved?.time) return;
+    setEditingTask(null);
+    state.setNavigateToDate(saved.date);
+    state.setDaySubMode('timeline');
+    setViewMode('day');
+    useCarryStore.getState().pickup({
+      taskId: copy ? 'copy:' + saved.id : saved.id, copySourceId: copy ? saved.id : undefined,
+      title: saved.title, duration: saved.duration || 30, fromDate: saved.date,
+      fromTime: saved.time, pickedUpAt: Date.now(),
+    });
   };
 
   const handleClose = (explicit = false) => {
@@ -1487,6 +1504,18 @@ export function TaskEditPanel() {
                 <div className="task-editor-actions flex items-center gap-2"
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => e.stopPropagation()}>
+                  {task.time && !task.inWaitingRoom && !task.completed && !isGroup && <>
+                    <button type="button" data-action="place" disabled={isUploading} onClick={() => placeTask(false)}
+                      className="flex items-center gap-1.5">
+                      <Hand size={16} strokeWidth={1.5} />
+                      <span>Pick up</span>
+                    </button>
+                    <button type="button" data-action="duplicate" disabled={isUploading} onClick={() => placeTask(true)}
+                      className="flex items-center gap-1.5">
+                      <Copy size={16} strokeWidth={1.5} />
+                      <span>Duplicate</span>
+                    </button>
+                  </>}
                   <button type="button" data-action="limbo"
                     onClick={(e) => {
                       e.stopPropagation();
@@ -1566,6 +1595,7 @@ export function TaskEditPanel() {
                     className="p-2.5 rounded-sm text-muted-foreground/35 hover:text-destructive transition-colors"
                     aria-label="Delete task" title="Delete task">
                     <Trash2 size={14} strokeWidth={1.5} />
+                    <span className="hidden task-delete-label">Delete</span>
                   </button>
                 </div>
               )}

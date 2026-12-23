@@ -111,7 +111,7 @@ describe('task interactions save once and retain their semantics', () => {
     const { TimelineColumn } = await import('@/components/TimelineColumn');
     const view = render(<TimelineColumn date={date} tasks={[]} nowMinutes={0} isToday={false} hourHeight={60} showTimeLabels={false} />);
     fireEvent.mouseDown(view.container.querySelector('[data-timeline-column]')!, { clientY: 120 });
-    fireEvent.mouseUp(window);
+    fireEvent.mouseUp(window, { clientY: 120 });
     const input = screen.getByRole('textbox', { name: 'Task name' });
     expect(input).toHaveFocus();
     expect(input).toHaveAttribute('placeholder', placeholder);
@@ -129,7 +129,7 @@ describe('task interactions save once and retain their semantics', () => {
     const view = render(<Timeline/>);
     const column = view.container.querySelector('[data-timeline-column]')!;
     fireEvent.mouseDown(column, { clientY: 120 });
-    fireEvent.mouseUp(window);
+    fireEvent.mouseUp(window, { clientY: 120 });
     const title = screen.getByPlaceholderText(/^Task name/);
     fireEvent.change(title, { target: { value: 'Plan the shoot #work' } });
     if (shortcut === 'date') {
@@ -154,7 +154,7 @@ describe('task interactions save once and retain their semantics', () => {
     const view = render(<TimelineColumn date={date} tasks={[]} nowMinutes={0} isToday={false} hourHeight={60} />);
     const column = view.container.querySelector('[data-timeline-column]')!;
     fireEvent.mouseDown(column, { clientY: 120 });
-    fireEvent.mouseUp(window);
+    fireEvent.mouseUp(window, { clientY: 120 });
     const input = screen.getByPlaceholderText(/^Task name/);
     expect(view.container.querySelector('[data-timeline-new-task] .paper-create-box')).not.toBeNull();
     expect(view.container.querySelector('[data-timeline-new-task] .paper-create-meta')).toBeNull();
@@ -172,7 +172,7 @@ describe('task interactions save once and retain their semantics', () => {
     const view = render(<TimelineColumn date={date} tasks={[]} nowMinutes={0} isToday={false} hourHeight={60} />);
     const column = view.container.querySelector('[data-timeline-column]')!;
     fireEvent.mouseDown(column, { clientY: 60 });
-    fireEvent.mouseUp(window);
+    fireEvent.mouseUp(window, { clientY: 60 });
     const boxWrap = view.container.querySelector('[data-timeline-new-task]') as HTMLElement;
     expect(boxWrap.querySelector('.paper-create-meta')).toBeNull();
     expect(boxWrap.style.minHeight).toBe('32px');
@@ -191,7 +191,7 @@ describe('task interactions save once and retain their semantics', () => {
     const column = view.container.querySelector('[data-timeline-column]')!;
     // Click on empty slot creates a 15-minute slot and triggers immediate zoom
     fireEvent.mouseDown(column, { clientY: 60 });
-    fireEvent.mouseUp(window);
+    fireEvent.mouseUp(window, { clientY: 60 });
     expect(onZoomToSlot).toHaveBeenCalledTimes(1);
     expect(onZoomToSlot).toHaveBeenCalledWith('08:00', 15);
 
@@ -200,7 +200,7 @@ describe('task interactions save once and retain their semantics', () => {
     onZoomToSlot.mockClear();
     fireEvent.mouseDown(column, { clientY: 60 });
     fireEvent.mouseMove(window, { clientY: 120 });
-    fireEvent.mouseUp(window);
+    fireEvent.mouseUp(window, { clientY: 120 });
     expect(onZoomToSlot).not.toHaveBeenCalled();
     fireEvent.change(screen.getByPlaceholderText(/^Task name/), { target: { value: 'Quick check for 15m' } });
     expect(onZoomToSlot).toHaveBeenCalledTimes(1);
@@ -360,6 +360,7 @@ describe('task interactions save once and retain their semantics', () => {
       fireEvent.pointerDown(test3Block, { clientX: 100, clientY: 230, button: 0 });
       act(() => { vi.advanceTimersByTime(300); });
       fireEvent.pointerMove(window, { clientX: 100, clientY: 180 });
+      act(() => vi.advanceTimersByTime(450));
       expect(screen.getByText('Add to Study Block')).toBeInTheDocument();
       fireEvent.pointerUp(window, { clientX: 100, clientY: 180 });
 
@@ -375,6 +376,7 @@ describe('task interactions save once and retain their semantics', () => {
       fireEvent.pointerDown(test4Block, { clientX: 100, clientY: 615, button: 0 });
       act(() => { vi.advanceTimersByTime(300); });
       fireEvent.pointerMove(window, { clientX: 100, clientY: 400 });
+      act(() => vi.advanceTimersByTime(450));
       expect(screen.getByText('Add to Study Block')).toBeInTheDocument();
       fireEvent.pointerUp(window, { clientX: 100, clientY: 400 });
 
@@ -433,6 +435,7 @@ describe('task interactions save once and retain their semantics', () => {
       fireEvent.pointerDown(sendBlock, { clientX: 100, clientY: 405, button: 0 });
       act(() => { vi.advanceTimersByTime(300); });
       fireEvent.pointerMove(window, { clientX: 100, clientY: 375 });
+      act(() => vi.advanceTimersByTime(450));
       expect(screen.getByText('Group')).toBeInTheDocument();
       fireEvent.pointerUp(window, { clientX: 100, clientY: 375 });
 

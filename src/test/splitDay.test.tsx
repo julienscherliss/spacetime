@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SplitDay } from '@/components/SplitDay';
 import { DayView } from '@/components/DayView';
 import { useCalendarStore } from '@/store/calendarStore';
@@ -267,4 +267,163 @@ it('keeps split layout for a touch spread and pinch reset', () => {
   fireEvent.touchEnd(grid, { touches: [] });
   expect(screen.queryByRole('button', { name: 'Exit zoom' })).toBeNull();
   expect(document.querySelectorAll('[data-timeline-column]')).toHaveLength(2);
+});
+
+describe('Split Day gestures', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('PointerEvent', class extends MouseEvent {
+      pointerType: string;
+      pointerId: number;
+      constructor(type: string, init: PointerEventInit) {
+        super(type, init);
+        this.pointerType = init.pointerType ?? 'mouse';
+        this.pointerId = init.pointerId ?? 1;
+      }
+    });
+    useTaskStore.setState({ dayStartHour: 7, dayEndHour: 17, currentDate: date, navigateToDate: null, daySubMode: 'timeline' });
+  });
+  const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+
+  for (const touch of [false,true]) for (const reverse of [false,true]) {
+    const label = (touch ? 'touch ' : 'mouse ') + (reverse ? 'PM to AM' : 'AM to PM');
+    it('draws two previews and submits a single 11–1 task with ' + label, () => {
+      show([]);
+      const { morning, afternoon, scale, top } = mockSplitGeometry();
+      const source = (reverse ? afternoon : morning).querySelector('[data-timeline-column]')!;
+      const am = { clientX: 90, clientY: top + 4 * scale };
+      const pm = { clientX: 270, clientY: top + scale };
+      const [a,b] = reverse ? [pm,am] : [am,pm];
+      if (touch) {
+        fireEvent.touchStart(source,{ touches: [a] }); wait(315);
+        fireEvent.touchMove(source,{ touches: [{ ...a, clientX: b.clientX }] });
+        fireEvent.touchMove(source,{ touches: [b] });
+      } else {
+        fireEvent.mouseDown(source,a);
+        fireEvent.mouseMove(window,b);
+      }
+      for (const pane of [morning, afternoon]) {
+        const fragment = pane.querySelector<HTMLElement>('[data-create-fragment]')!;
+        expect(fragment).toHaveTextContent('11:00 AM');
+        expect(parseFloat(fragment.style.height)).toBeCloseTo(scale);
+      }
+      if (touch) fireEvent.touchEnd(source,{ touches: [],changedTouches: [b] });
+      else fireEvent.mouseUp(window,b);
+      expect(afternoon.querySelector('[data-create-fragment]')).toBeTruthy();
+      const input = within(morning).getByLabelText('Task name');
+      fireEvent.change(input,{target:{value:'Practice'}});
+      fireEvent.keyDown(input,{key:'Enter'});
+      expect(useTaskStore.getState().tasks).toMatchObject([{ time: '11:00', duration: 120, title: 'Practice' }]);
+      expect(document.querySelector('[data-create-fragment]')).toBeNull();
+    });
+
+    it('lands in the release pane even when the final move was skipped with ' + label, () => {
+      show([task(reverse ? '14:00' : '09:00',30,'Probe')]);
+      const { morning, afternoon, scale, top } = mockSplitGeometry();
+      const block = (reverse ? afternoon : morning).querySelector('[data-task-block]')!;
+      vi.spyOn(block,'getBoundingClientRect').mockReturnValue(new DOMRect(reverse?242:52,top+2*scale,128,scale/2));
+      const a = { pointerType: touch?'touch':'mouse', clientX: reverse?270:90, clientY: top+2.25*scale };
+      const b = { ...a, clientX: reverse?90:270 };
+      fireEvent.pointerDown(block,a); wait(touch ? 320 : 30);
+      fireEvent.pointerMove(window,{...a, clientY: top+3.25*scale});
+      fireEvent.pointerUp(window,{...b,pointerId:2});
+      expect(useScheduledDragStore.getState().active).toBe(true);
+      fireEvent.pointerUp(window,b);
+      expect(useTaskStore.getState().tasks).toMatchObject([{time:reverse?'09:00':'14:00'}]);
+      expect(useScheduledDragStore.getState().active).toBe(false);
+      wait(350);
+      expect(useTaskStore.getState().editingTaskId).toBeNull();
+    });
+  }
+  it('keeps the preview through the gutter without committing a stale drop', () => {
+    show([task('09:00', 30, 'Probe')]);
+    const { morning, scale, top } = mockSplitGeometry();
+    const block = morning.querySelector('[data-task-block]')!;
+    vi.spyOn(block, 'getBoundingClientRect').mockReturnValue(new DOMRect(52, top + 2 * scale, 128, scale / 2));
+    const point = { clientX: 90, clientY: top + 2.25 * scale };
+    const gutter = { ...point, clientX: 185 };
+    fireEvent.pointerDown(block, point);
+    fireEvent.pointerMove(window, { ...point, clientY: top + 3.25 * scale });
+    fireEvent.pointerMove(window, gutter);
+    expect(morning.querySelector('[data-scheduled-drag-fragment]')).toHaveTextContent('10:00 AM');
+    fireEvent.pointerUp(window, gutter);
+    expect(useTaskStore.getState().tasks[0].time).toBe('09:00');
+    expect(useScheduledDragStore.getState().active).toBe(false);
+  });
+
+  it('cleans up a first move into the divider and cancels interrupted creation', () => {
+    show([task('09:00',30,'Probe')]);
+    const { morning,scale,top } = mockSplitGeometry();
+    const block = morning.querySelector('[data-task-block]')!;
+    const a = {clientX:90, clientY:top+scale};
+    const b = {...a,clientX:185};
+    fireEvent.pointerDown(block,a); fireEvent.pointerMove(window,b); fireEvent.pointerUp(window,b);
+    expect(useScheduledDragStore.getState().active).toBe(false);
+    expect(useTaskStore.getState().tasks[0].time).toBe('09:00');
+    const col = morning.querySelector('[data-timeline-column]')!;
+    fireEvent.touchStart(col,{touches:[a]}); wait(350);
+    expect(document.querySelector('[data-create-fragment]')).toBeTruthy();
+    fireEvent.touchCancel(col);
+    expect(document.querySelector('[data-create-fragment]')).toBeNull();
+    expect(document.querySelector('[data-timeline-new-task]')).toBeNull();
+  });
+  it('stays in Afternoon when the nearby afternoon slots are occupied', () => {
+    show([task('09:00',60,'Probe'), task('12:00',240,'Busy')]);
+    const { morning, scale, top } = mockSplitGeometry();
+    const block = morning.querySelector('[data-task-block]')!;
+    vi.spyOn(block,'getBoundingClientRect').mockReturnValue(new DOMRect(52,top+2*scale,128,scale));
+    const b = {clientX:270,clientY:top+scale*.5};
+    fireEvent.pointerDown(block,{clientX:90,clientY:top+2.5*scale});
+    fireEvent.pointerMove(window,b);
+    expect(useScheduledDragStore.getState()).toMatchObject({currentMinutes:720,blocked:true,bundleTargetId:null});
+    fireEvent.pointerUp(window,b);
+    expect(useTaskStore.getState().tasks[0].time).toBe('09:00');
+  });
+  it('requires a deliberate hover to group tasks, and disarms on exit', () => {
+    show([task('09:00',30,'Probe'),task('14:00',60,'Neighbor')]);
+    const { morning,scale,top } = mockSplitGeometry();
+    const block = morning.querySelector('[data-task-block]')!;
+    vi.spyOn(block,'getBoundingClientRect').mockReturnValue(new DOMRect(52,top+2*scale,128,scale/2));
+    const a = {clientX:90,clientY:top+2.25*scale};
+    fireEvent.pointerDown(block,a);
+    fireEvent.pointerMove(window,{...a,clientX:270}); wait(300);
+    expect(useScheduledDragStore.getState().bundleTargetId).toBeNull();
+    wait(180);
+    expect(useScheduledDragStore.getState().bundleTargetId).toBe('Neighbor');
+    fireEvent.pointerMove(window,a);
+    expect(useScheduledDragStore.getState().bundleTargetId).toBeNull();
+    fireEvent.pointerCancel(window);
+  });
+});
+
+it.each(['swipe', 'scroll', 'hold'])('resolves a %s beginning on a task on a full day', gesture => {
+  vi.useFakeTimers();
+  vi.stubGlobal('innerWidth', 390);
+  vi.stubGlobal('PointerEvent', class extends MouseEvent {
+    pointerType = 'touch';
+    pointerId = 1;
+  });
+  const tasks = [task('07:00', 120, 'Early'), task('09:00', 60, 'Probe'), task('10:00', 420, 'Busy')];
+  useTaskStore.setState({ tasks, currentDate: date, navigateToDate: null, dayStartHour: 7, dayEndHour: 17,
+    daySubMode: 'timeline', generateRecurringInstances: vi.fn() });
+  render(<DayView />);
+  const { morning, scale, top } = mockSplitGeometry();
+  const block = morning.querySelector('[data-task-id="Probe"]')!;
+  vi.spyOn(block, 'getBoundingClientRect').mockReturnValue(new DOMRect(52, top + 2 * scale, 128, scale));
+  const a = { clientX: 90, clientY: top + 2.25 * scale };
+  const b = { ...a, clientX: 270 };
+  fireEvent.pointerDown(block,a);
+  fireEvent.touchStart(block,{touches:[a]});
+  act(() => vi.advanceTimersByTime(gesture === 'hold' ? 310 : 80));
+  if (gesture === 'scroll') {
+    const first = { ...a, clientY: a.clientY + 30 };
+    fireEvent.pointerMove(block, first); fireEvent.touchMove(block, { touches:[first] });
+  }
+  fireEvent.pointerMove(block,b);
+  fireEvent.touchMove(block,{touches:[b]});
+  expect(useScheduledDragStore.getState().active).toBe(gesture === 'hold');
+  fireEvent.pointerUp(block,b);
+  fireEvent.touchEnd(block,{touches:[],changedTouches:[b]});
+  expect(useTaskStore.getState().currentDate).toBe(gesture === 'swipe' ? '2026-12-08' : date);
+  expect(useTaskStore.getState().tasks.find(t => t.id === 'Probe')?.time).toBe('09:00');
 });

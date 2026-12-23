@@ -160,7 +160,7 @@ export function DayListView() {
   // Double-tap to complete
   const lastTapRef = useRef<{ id: string; time: number } | null>(null);
 
-  const taskRowPress = useTaskRowPress(selectedDate, 250);
+  const taskRowPress = useTaskRowPress(selectedDate);
   const handleTaskTap = (taskId: string) => {
     const now = Date.now();
     if (lastTapRef.current && lastTapRef.current.id === taskId && now - lastTapRef.current.time < 400) {

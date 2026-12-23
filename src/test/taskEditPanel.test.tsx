@@ -1,3 +1,4 @@
+import { useCarryStore } from '@/store/carryStore';
 import React from 'react';
 import { Capacitor } from '@capacitor/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -404,4 +405,16 @@ it('preserves a reminder changed on another device during a title edit', () => {
   act(() => vi.advanceTimersByTime(400));
   fireEvent.click(screen.getByLabelText('Done editing task'));
   expect(current()).toMatchObject({ title: 'Plan the shoot', reminders: [], remindersMuted: true });
+});
+
+it.each(['Pick up', 'Duplicate'])('starts explicit %s without moving the original before placement', action => {
+  render(<TaskEditPanel />);
+  fireEvent.click(screen.getByLabelText('Open task settings'));
+  fireEvent.click(screen.getByRole('button', { name: action }));
+  const carried = useCarryStore.getState().carried;
+  expect(carried?.title).toBe(sample.title);
+  expect(carried?.copySourceId).toBe(action === 'Duplicate' ? sample.id : undefined);
+  expect(current().time).toBe(sample.time);
+  expect(useTaskStore.getState().editingTaskId).toBeNull();
+  act(() => useCarryStore.getState().cancel());
 });

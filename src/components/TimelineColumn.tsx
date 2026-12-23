@@ -1,3 +1,6 @@
+import { detachScheduledTask } from '@/lib/detachScheduledTask';
+import { localPlacement, paneStart } from '@/lib/timelineDrop';
+import { useTimelineCreation, type useCreationRange } from '@/hooks/useTimelineCreation';
 import type { ResizeEdge, ResizeStart } from './TaskResizeEdge';
 import { isPractice, practiceTitles, useTutorialStore } from '@/tutorial/tutorialStore';
 import { showTimelineTask } from '@/lib/timelineMotion';
@@ -19,7 +22,7 @@ import { useTouchDragStore } from '@/store/touchDragStore';
 import { useLibraryDragStore } from '@/store/libraryDragStore';
 import { useTimezoneStore, getTodayInTz } from '@/store/timezoneStore';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
-import { useCarryStore, isInScrollCooldown, isInDropCooldown, roundCarriedDuration } from '@/store/carryStore';
+import { useCarryStore, isInScrollCooldown, roundCarriedDuration } from '@/store/carryStore';
 import { PriorityBadge } from '@/components/PriorityBadge';
 import { TimelineTaskBlock } from '@/components/TimelineTaskBlock';
 import { GroupTimelineBlock } from '@/components/GroupTimelineBlock';
@@ -128,7 +131,25 @@ useTaskStore.subscribe((state, prev) => {
   }
 });
 
+// A copy is a new, independent occurrence. It must never reference the
+// original recurrence, scheduled subtask IDs or completion history.
+function duplicateAt(source: Task, date: string, time: string) {
+  useTaskStore.getState().addTask({
+    title: source.title, date, time, duration: source.duration || 30,
+    priority: source.priority, type: 'one-time', category: source.category,
+    description: source.description, dueDate: source.dueDate,
+    subtasks: source.subtasks?.map(({ title }) => ({ title, id: crypto.randomUUID(), completed: false })),
+  });
+}
+
+function detachForMove(id: string) {
+  const { tasks } = useTaskStore.getState();
+  const updated = detachScheduledTask(tasks, id);
+  if (tasks !== updated) useTaskStore.setState({ tasks: updated });
+}
+
 interface TimelineColumnProps {
+  sharedCreation?: ReturnType<typeof useCreationRange>;
   date: string;
   tasks: Task[];
   nowMinutes: number;
@@ -376,6 +397,7 @@ export function TimelineColumn({
   startHour: startHourProp,
   endHour: endHourProp,
   visibleHours,
+  sharedCreation,
   onZoomToCluster,
   onZoomToSlot,
 }: TimelineColumnProps) {
@@ -429,16 +451,6 @@ export function TimelineColumn({
   } | null>(null);
   const resizeCommitRef = useRef<{ time: string; duration: number } | null>(null);
 
-  const [creating, setCreating] = useState<{
-    startMin: number;
-    currentMin: number;
-  } | null>(null);
-  const [newTaskInput, setNewTaskInput] = useState<{
-    time: string;
-    duration: number;
-    top: number;
-    height: number;
-  } | null>(null);
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskCategory, setNewTaskCategory] = useState<string | undefined>();
   const [newTaskDueDate, setNewTaskDueDate] = useState<string | undefined>();
@@ -456,17 +468,19 @@ export function TimelineColumn({
   // Hold-to-create-Group: 1.5s pointer hold on empty timeline opens a name prompt.
   const [groupPromptSlot, setGroupPromptSlot] = useState<{ time: string; duration: number } | null>(null);
   const [bundlePrompt, setBundlePrompt] = useState<{ taskIds: string[]; contextLabel: string; defaultName: string } | null>(null);
-  const groupHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const groupHoldStartRef = useRef<{ x: number; y: number; startMin: number } | null>(null);
-
-  const cancelGroupHoldTimer = useCallback(() => {
-    if (groupHoldTimerRef.current) {
-      clearTimeout(groupHoldTimerRef.current);
-      groupHoldTimerRef.current = null;
+  const { editing, preview: creating, dismiss: dismissCreation } = useTimelineCreation({
+    date, startHour: START_HOUR, endHour: END_HOUR, hourHeight: HOUR_HEIGHT,
+    column: colRef, proxy: proxyInputRef, visibleHours, shared: sharedCreation, group: setGroupPromptSlot,
+  });
+  const newTaskInput = useMemo(() => editing
+    ? { time: minutesToTime(editing.start), duration: editing.end - editing.start } : null, [editing]);
+  useEffect(() => {
+    if (!editing) {
+      setNewTaskTitle('');
+      setNewTaskCategory(undefined);
+      setNewTaskDueDate(undefined);
     }
-    groupHoldStartRef.current = null;
-  }, []);
-
+  }, [editing]);
   const libraryCategories = useLibraryStore((s) => s.categories);
   const {
     parsed: parsedNewTask,
@@ -609,7 +623,7 @@ export function TimelineColumn({
     const rect = colRef.current.getBoundingClientRect();
     const y = clientY - rect.top;
     return START_HOUR * 60 + (y / HOUR_HEIGHT) * 60;
-  }, [HOUR_HEIGHT]);
+  }, [HOUR_HEIGHT, startHourProp, storeDayStart]);
 
   useEffect(() => {
     const el = colRef.current;
@@ -854,192 +868,6 @@ export function TimelineColumn({
     };
   }, [resizing, resizeTask, HOUR_HEIGHT, date, routinesEnabled]);
 
-  // Drag-to-create: mouse handlers
-  const handleCreateMouseDown = useCallback((e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest('[data-task-block]') || (e.target as HTMLElement).closest('[data-cluster-block]')) return;
-    if (newTaskInput) return;
-    if (useCarryStore.getState().carried) return;
-    if (isInDropCooldown()) return;
-    const mins = getMinutesFromY(e.clientY);
-    const snapped = snapTo15(mins);
-    setCreating({ startMin: snapped, currentMin: snapped });
-
-    // Arm the hold-to-create-Group timer. If the user holds for 1.5s without
-    // dragging more than 4px in any direction, we promote the gesture to a
-    // "new Group" prompt instead of a normal task drag-create.
-    cancelGroupHoldTimer();
-    groupHoldStartRef.current = { x: e.clientX, y: e.clientY, startMin: snapped };
-    groupHoldTimerRef.current = setTimeout(() => {
-      const start = groupHoldStartRef.current;
-      groupHoldTimerRef.current = null;
-      if (!start) return;
-      // Default Group span: 60 min, snapped to the slot the user pressed on.
-      const time = minutesToTime(start.startMin);
-      setCreating(null);
-      setGroupPromptSlot({ time, duration: 60 });
-      if (navigator.vibrate) navigator.vibrate(20);
-    }, 1500);
-  }, [getMinutesFromY, newTaskInput, cancelGroupHoldTimer]);
-
-  // Drag-to-create: touch handlers
-  // Strategy: require a 500ms hold before activating create mode.
-  // If the finger moves >8px before the timer fires, it's a scroll — cancel.
-  const createTouchRef = useRef<{ startMin: number; startY: number; startX: number; activated: boolean } | null>(null);
-  const createTouchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Use native (non-passive) touch listeners for drag-to-create so we can
-  // call preventDefault() once the hold activates and stop the page from scrolling.
-  useEffect(() => {
-    const el = colRef.current;
-    if (!el) return;
-
-    // We read these from refs so the listeners don't need to be re-attached on every state change.
-    const getMinutes = getMinutesFromY;
-
-    const onTouchStart = (e: TouchEvent) => {
-      // Ignore multi-touch (pinch zoom)
-      if (e.touches.length > 1) {
-        if (createTouchTimer.current) clearTimeout(createTouchTimer.current);
-        createTouchTimer.current = null;
-        createTouchRef.current = null;
-        setCreating(null);
-        return;
-      }
-      const target = e.target as HTMLElement;
-      if (target.closest('[data-task-block]') || target.closest('[data-cluster-block]') || target.closest('input') || target.closest('button')) return;
-      if (useCarryStore.getState().carried) return;
-      if (isInDropCooldown()) return;
-      const touch = e.touches[0];
-      // Offset touch point upward slightly — iOS reports contact below visual tap point
-      const mins = getMinutes(touch.clientY - 8);
-      const snapped = snapTo15(mins);
-      createTouchRef.current = { startMin: snapped, startY: touch.clientY, startX: touch.clientX, activated: false };
-      createTouchTimer.current = setTimeout(() => {
-        if (createTouchRef.current) {
-          createTouchRef.current.activated = true;
-          setCreating({ startMin: createTouchRef.current.startMin, currentMin: createTouchRef.current.startMin });
-        }
-      }, 500);
-    };
-
-    const onTouchMove = (e: TouchEvent) => {
-      // Cancel on multi-touch (pinch zoom)
-      if (e.touches.length > 1) {
-        if (createTouchTimer.current) clearTimeout(createTouchTimer.current);
-        createTouchTimer.current = null;
-        createTouchRef.current = null;
-        setCreating(null);
-        return;
-      }
-      if (!createTouchRef.current) return;
-      const touch = e.touches[0];
-      const dx = Math.abs(touch.clientX - createTouchRef.current.startX);
-      const dy = Math.abs(touch.clientY - createTouchRef.current.startY);
-
-      if (!createTouchRef.current.activated) {
-        if (dx > 8 || dy > 8) {
-          if (createTouchTimer.current) clearTimeout(createTouchTimer.current);
-          createTouchTimer.current = null;
-          createTouchRef.current = null;
-          setCreating(null);
-        }
-        return; // allow native scroll
-      }
-
-      // Activated — horizontal swipe cancels
-      if (dx > dy && dx > 15) {
-        createTouchRef.current = null;
-        setCreating(null);
-        return;
-      }
-
-      // ** Block scrolling now that we're in create mode **
-      e.preventDefault();
-      const mins = getMinutes(touch.clientY);
-      const snapped = snapTo15(mins);
-      (createTouchRef.current as any).lastMin = snapped;
-      setCreating({ startMin: createTouchRef.current.startMin, currentMin: snapped });
-    };
-
-    const onTouchEnd = () => {
-      if (createTouchTimer.current) {
-        clearTimeout(createTouchTimer.current);
-        createTouchTimer.current = null;
-      }
-      if (!createTouchRef.current) return;
-      if (createTouchRef.current.activated) {
-        // We need the latest creating state — read from the DOM-schedule ref workaround:
-        // Since we can't read React state here reliably, compute from the ref.
-        const ref = createTouchRef.current;
-        // The creating state was set in onTouchMove; the last currentMin came from there.
-        // We'll use a small trick: store currentMin on the ref too.
-        const startMin = Math.min(ref.startMin, (ref as any).lastMin ?? ref.startMin);
-        const endMin = Math.max(ref.startMin, (ref as any).lastMin ?? ref.startMin);
-        const duration = Math.max(15, endMin - startMin);
-        const time = minutesToTime(startMin);
-        const top = ((startMin - START_HOUR * 60) / 60) * HOUR_HEIGHT;
-        const height = (duration / 60) * HOUR_HEIGHT;
-        setCreating(null);
-        setNewTaskTitle('');
-        setNewTaskCategory(undefined);
-        setNewTaskInput({ time, duration, top, height });
-        // Focus proxy input synchronously within touchend to open iOS keyboard
-        proxyInputRef.current?.focus();
-      } else {
-        setCreating(null);
-      }
-      createTouchRef.current = null;
-    };
-
-    // Attach with { passive: false } so preventDefault() works on touchmove
-    el.addEventListener('touchstart', onTouchStart, { passive: true });
-    el.addEventListener('touchmove', onTouchMove, { passive: false });
-    el.addEventListener('touchend', onTouchEnd, { passive: true });
-
-    return () => {
-      el.removeEventListener('touchstart', onTouchStart);
-      el.removeEventListener('touchmove', onTouchMove);
-      el.removeEventListener('touchend', onTouchEnd);
-    };
-  }, [getMinutesFromY, HOUR_HEIGHT]);
-
-  useEffect(() => {
-    if (!creating) return;
-    const handleMouseMove = (e: MouseEvent) => {
-      const mins = getMinutesFromY(e.clientY);
-      const snapped = snapTo15(mins);
-      // Any meaningful movement cancels the hold-to-create-Group timer.
-      const start = groupHoldStartRef.current;
-      if (start) {
-        const dx = Math.abs(e.clientX - start.x);
-        const dy = Math.abs(e.clientY - start.y);
-        if (dx > 4 || dy > 4) cancelGroupHoldTimer();
-      }
-      setCreating(prev => prev ? { ...prev, currentMin: snapped } : null);
-    };
-    const handleMouseUp = () => {
-      cancelGroupHoldTimer();
-      if (!creating) return;
-      const startMin = Math.min(creating.startMin, creating.currentMin);
-      const endMin = Math.max(creating.startMin, creating.currentMin);
-      const duration = Math.max(15, endMin - startMin);
-      const time = minutesToTime(startMin);
-      const top = ((startMin - START_HOUR * 60) / 60) * HOUR_HEIGHT;
-      const height = (duration / 60) * HOUR_HEIGHT;
-      setCreating(null);
-      setNewTaskTitle('');
-      setNewTaskCategory(undefined);
-      setNewTaskInput({ time, duration, top, height });
-      proxyInputRef.current?.focus();
-    };
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
-    return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    };
-  }, [creating, getMinutesFromY, HOUR_HEIGHT, cancelGroupHoldTimer]);
-
   const handleNewTaskSubmit = useCallback((selection?: { title?: string; category?: string; dueDate?: string }) => {
     // Read from refs so values set synchronously (e.g. by TagAutocomplete just
     // before invoking submit) are visible even if React hasn't re-rendered yet.
@@ -1047,7 +875,7 @@ export function TimelineColumn({
     const typed = reparseNewTask(rawTitle);
     const cleanTitle = typed.title;
     if (!newTaskInput || !cleanTitle) {
-      setNewTaskInput(null);
+      dismissCreation();
       setNewTaskCategory(undefined);
       setNewTaskDueDate(undefined);
       resetNewTaskIgnored();
@@ -1057,24 +885,18 @@ export function TimelineColumn({
     const category = selection?.category ?? newTaskCategoryRef.current ?? newTaskCategory ?? typed.category;
     const dueDate = selection?.dueDate ?? newTaskDueDateRef.current ?? newTaskDueDate ?? typed.dueDate;
     const duration = typed.duration ?? newTaskInput.duration;
-    let time = typed.time ?? newTaskInput.time;
+    const time = typed.time ?? newTaskInput.time;
 
     // Collision check before creating
     const allTasks = useTaskStore.getState().tasks;
     const occupiedSlots = getOccupiedSlots(allTasks, date, undefined, routinesEnabled);
     const startMin = timeToMinutes(time);
     if (wouldOverlap(startMin, duration, occupiedSlots)) {
-      const { startMin: validStart, blocked } = findValidPosition(startMin, duration, occupiedSlots);
-      if (blocked) {
-        setDragMsg('No space available');
-        setTimeout(() => setDragMsg(''), 2000);
-        setNewTaskInput(null);
-        setNewTaskCategory(undefined);
-        setNewTaskDueDate(undefined);
-        resetNewTaskIgnored();
-        return;
-      }
-      time = minutesToTime(validStart);
+      setDragMsgTop((startMin / 60 - START_HOUR) * HOUR_HEIGHT);
+      setDragMsg('Time already taken');
+      setTimeout(() => { setDragMsg(''); setDragMsgTop(null); }, 2000);
+      newTaskRef.current?.focus({ preventScroll: true });
+      return;
     }
     const id = addTask({
       ...taskTitleFields(cleanTitle),
@@ -1089,20 +911,19 @@ export function TimelineColumn({
     showTimelineTask(id, 'create');
     void finishTaskCapture(id);
     incrementEntryCount();
-    setNewTaskInput(null);
+    dismissCreation();
     setNewTaskTitle('');
     setNewTaskCategory(undefined);
     setNewTaskDueDate(undefined);
     resetNewTaskIgnored();
-  }, [newTaskInput, newTaskTitle, newTaskCategory, newTaskDueDate, date, addTask, reparseNewTask, resetNewTaskIgnored, routinesEnabled]);
+  }, [dismissCreation, newTaskInput, newTaskTitle, newTaskCategory, newTaskDueDate, date, addTask, reparseNewTask, resetNewTaskIgnored, routinesEnabled]);
 
   const creatingPreview = creating ? (() => {
-    const startMin = Math.min(creating.startMin, creating.currentMin);
-    const endMin = Math.max(creating.startMin, creating.currentMin);
-    const duration = Math.max(15, endMin - startMin);
-    const top = ((startMin - START_HOUR * 60) / 60) * HOUR_HEIGHT;
-    const height = (duration / 60) * HOUR_HEIGHT;
-    return { top, height, time: minutesToTime(startMin), duration };
+    const duration = creating.end - creating.start;
+    const fragment = taskRect((creating.start / 60 - START_HOUR) * HOUR_HEIGHT, duration * HOUR_HEIGHT / 60);
+    if (fragment.height <= 0) return null;
+    const blocked = wouldOverlap(creating.start, duration, getOccupiedSlots(allStoreTasks, date, undefined, routinesEnabled));
+    return { ...fragment, time: minutesToTime(creating.start), duration, blocked };
   })() : null;
 
   const timeLabelsWidth = showTimeLabels ? '3.25rem' : '0';
@@ -1148,24 +969,17 @@ export function TimelineColumn({
 
     // Round carried duration to nearest 15-min (≥15) so dropped tasks always
     // land on a clean grid increment, regardless of where they came from.
-    const dropDuration = roundCarriedDuration(carried.duration);
-    const snapped = Math.max(0, Math.min(24 * 60 - dropDuration, snapTo15(mins)));
-
-    // Collision check for carry drop
+    const dropDuration = carried.copySourceId ? carried.duration : roundCarriedDuration(carried.duration);
+    if (!colRef.current || !isInsideTimelineViewport(colRef.current, e.clientX, e.clientY)) return;
+    const snapped = paneStart(colRef.current, Math.max(0, Math.min(1440 - dropDuration, snapTo15(mins))), 0, 0);
     const allTasks = useTaskStore.getState().tasks;
-    const excludeId = carried.fromLibrary ? undefined : carried.taskId;
+    const excludeId = carried.fromLibrary || carried.copySourceId ? undefined : carried.taskId;
     const occupiedSlots = getOccupiedSlots(allTasks, date, excludeId, routinesEnabled);
-    const { startMin, blocked } = findValidPosition(
-      snapped,
-      dropDuration,
-      occupiedSlots,
-      Math.min(START_HOUR * 60, snapped),
-      Math.max(END_HOUR * 60, snapped + dropDuration),
-    );
-
+    const { startMin, blocked } = localPlacement(colRef.current, snapped, dropDuration, occupiedSlots, 0, 1440);
     if (blocked) {
-      setDragMsg('No space available');
-      setTimeout(() => setDragMsg(''), 2000);
+      setDragMsgTop((snapped / 60 - START_HOUR) * HOUR_HEIGHT);
+      setDragMsg('Time already taken');
+      setTimeout(() => { setDragMsg(''); setDragMsgTop(null); }, 2000);
       return;
     }
 
@@ -1174,6 +988,14 @@ export function TimelineColumn({
     // Perform the drop
     const dropped = useCarryStore.getState().drop();
     if (!dropped) return;
+    if (dropped.copySourceId) {
+      const source = allTasks.find(t => t.id === dropped.copySourceId);
+      if (source) {
+        duplicateAt(source, date, newTime);
+        useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, dropDuration);
+      }
+      return;
+    }
     if (isPractice(dropped.taskId)) {
       if (date === dropped.fromDate) useTutorialStore.getState().move(dropped.taskId, dropped.fromTime, newTime);
       return;
@@ -1195,6 +1017,13 @@ export function TimelineColumn({
       useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, dropDuration);
     } else {
       // Regular scheduled task (incl. tasks picked up from a Group)
+      const source = allTasks.find(t => t.id === dropped.taskId);
+      if (!source || (source.date === date && source.time === newTime && source.duration === dropDuration)) return;
+      if (source.groupId) {
+        removeTaskFromGroup(source.id, date, newTime);
+        useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, dropDuration);
+        return;
+      }
       if (dropped.fromDate !== date) {
         const validation = canMoveTask(dropped.taskId, date, newTime);
         if (!validation.allowed) {
@@ -1202,14 +1031,16 @@ export function TimelineColumn({
           requestPendingMove({ taskId: dropped.taskId, newDate: date, newTime, newDuration: dropDuration, violation });
           return;
         }
+        detachForMove(dropped.taskId);
         moveTask(dropped.taskId, date, newTime, dropDuration);
         useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, dropDuration);
       } else {
+        detachForMove(dropped.taskId);
         reorderTask(dropped.taskId, newTime, dropDuration);
         useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, dropDuration);
       }
     }
-  }, [date, getMinutesFromY, canMoveTask, moveTask, reorderTask]);
+  }, [date, getMinutesFromY, canMoveTask, moveTask, reorderTask, removeTaskFromGroup]);
 
   // Touch drop handler — listens for touchend globally when a touch drag is active
   useEffect(() => {
@@ -1365,21 +1196,12 @@ export function TimelineColumn({
     if (libDragY < rect.top || libDragY > rect.bottom) return null;
     const y = libDragY - rect.top;
     const mins = START_HOUR * 60 + (y / HOUR_HEIGHT) * 60;
-    const duration = Math.max(15, libDragItem.duration || 30);
-    // Anchor the block's START at the pointer (matches the actual drop logic,
-    // which uses snapTo15(mins) as the start time).
-    const snapped = Math.max(0, Math.min(24 * 60 - duration, snapTo15(mins)));
-    const top = ((snapped - START_HOUR * 60) / 60) * HOUR_HEIGHT;
-    const height = Math.max((duration / 60) * HOUR_HEIGHT, 22);
-    // Collision check
-    const occupied = getOccupiedSlots(useTaskStore.getState().tasks, date);
-    const { blocked } = findValidPosition(
-      snapped,
-      duration,
-      occupied,
-      Math.min(START_HOUR * 60, snapped),
-      Math.max(END_HOUR * 60, snapped + duration),
-    );
+    const duration = roundCarriedDuration(libDragItem.duration || 30);
+    const requested = paneStart(colRef.current, Math.max(0, Math.min(1440 - duration, snapTo15(mins))), 0, 0);
+    const occupied = getOccupiedSlots(allStoreTasks, date, libDragItem.id, routinesEnabled);
+    const { startMin: snapped, blocked } = localPlacement(colRef.current, requested, duration, occupied, 0, 1440);
+    const top = (snapped / 60 - START_HOUR) * HOUR_HEIGHT;
+    const height = Math.max(duration / 60 * HOUR_HEIGHT, 22);
     const overBudget = !blocked && getOverBudgetGoalIdsForPlacement({
       tasks: allStoreTasks,
       goals,
@@ -1416,11 +1238,12 @@ export function TimelineColumn({
 
   // Scheduled drag: single global drop handler — only the column matching targetDate processes it
   useEffect(() => {
-    if (!scheduledDragActive) return;
     const handleUp = (e: PointerEvent) => {
       const state = useScheduledDragStore.getState();
-      if (!state.active || state.currentMinutes === null || !state.taskId) {
-        return; // let another column or cancel handle it
+      if (!state.active || !state.taskId || (state.pointerId != null && state.pointerId !== e.pointerId)) return;
+      if (state.currentMinutes === null) {
+        state.cancel();
+        return;
       }
 
       if (colRef.current && !isInsideTimelineViewport(colRef.current, e.clientX, e.clientY)) {
@@ -1503,21 +1326,11 @@ export function TimelineColumn({
 
       // Block drop if collision detected
       if (state.blocked) {
-        // Distinguish constraint violation (priority) from physical collision.
-        if (state.sourceDate && state.sourceDate !== state.targetDate) {
-          const validation = canMoveTask(state.taskId, state.targetDate, state.currentMinutes !== null ? minutesToTime(state.currentMinutes) : undefined);
-          if (!validation.allowed && state.currentMinutes !== null) {
-            const violation = 'reason' in validation ? validation.reason : 'Cannot move';
-            const newTime = minutesToTime(state.currentMinutes);
-            requestPendingMove({ taskId: state.taskId, newDate: state.targetDate, newTime, violation });
-            useScheduledDragStore.getState().endDrag();
-            return;
-          }
-        }
+        // Occupied slots must never invoke a move override.
         if (state.currentMinutes !== null) {
           setDragMsgTop(((state.currentMinutes - START_HOUR * 60) / 60) * HOUR_HEIGHT);
         }
-        setDragMsg('No space available');
+        setDragMsg('Time already taken');
         setTimeout(() => { setDragMsg(''); setDragMsgTop(null); }, 2000);
         useScheduledDragStore.getState().cancel();
         return;
@@ -1529,59 +1342,17 @@ export function TimelineColumn({
       if (state.copyMode) {
         const sourceTask = useTaskStore.getState().tasks.find(t => t.id === state.taskId);
         if (sourceTask) {
-          addTask({
-            title: sourceTask.title,
-            date: state.targetDate || sourceTask.date,
-            time: newTime,
-            duration: sourceTask.duration || 30,
-            priority: sourceTask.priority as any,
-            type: sourceTask.type,
-            category: sourceTask.category,
-            description: sourceTask.description,
-            subtasks: sourceTask.subtasks,
-            recurrence: sourceTask.recurrence,
-            isRoutine: sourceTask.isRoutine,
-            dueDate: sourceTask.dueDate,
-          });
+          duplicateAt(sourceTask, state.targetDate || sourceTask.date, newTime);
           useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(state.currentMinutes, sourceTask.duration || 30);
         }
         useScheduledDragStore.getState().endDrag();
         return;
       }
 
-      // If unlink mode is active, detach this single occurrence before moving
-      if (state.unlinkMode) {
-        const { updateTask, tasks: allTasks } = useTaskStore.getState();
-        // Record the vacated slot on the parent's recurrence exceptions so the
-        // pattern doesn't regenerate a duplicate at the original date/time.
-        const src = allTasks.find((t) => t.id === state.taskId);
-        if (src) {
-          const parentId = src.recurrenceParentId;
-          const seriesId = src.seriesId;
-          const vacatedDate = src.originalDate || src.date;
-          const parent = allTasks.find((t) =>
-            !!t.recurrence &&
-            !t.isRecurrenceInstance &&
-            (t.id === parentId || (seriesId && (t.seriesId === seriesId || t.id === seriesId)))
-          );
-          if (parent && vacatedDate) {
-            const prev = new Set(parent.recurrenceExceptions || []);
-            prev.add(vacatedDate);
-            updateTask(parent.id, { recurrenceExceptions: Array.from(prev).sort() });
-          }
-        }
-        updateTask(state.taskId, {
-          linked: false,
-          linkedGroupId: undefined,
-          detachedFromSeries: true,
-          recurrence: undefined,
-          type: 'one-time',
-          isRecurrenceInstance: false,
-          recurrenceParentId: undefined,
-          seriesId: undefined,
-          isRoutine: false,
-          originalDate: undefined,
-        });
+      // A small wiggle in the original slot must not detach a recurrence.
+      if (!state.relinkMode && state.reorderGroupOrder === null && state.sourceDate === date && newTime === state.originalTime) {
+        state.endDrag();
+        return;
       }
 
       // Relink mode: adopt target's series/group, keep original position
@@ -1629,9 +1400,11 @@ export function TimelineColumn({
           useScheduledDragStore.getState().endDrag();
           return;
         }
+        if (state.unlinkMode) detachForMove(state.taskId);
         moveTask(state.taskId, state.targetDate, newTime);
         useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(state.currentMinutes, effectiveDuration);
       } else {
+        if (state.unlinkMode) detachForMove(state.taskId);
         reorderTask(state.taskId, newTime);
         useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(state.currentMinutes, effectiveDuration);
       }
@@ -1639,7 +1412,7 @@ export function TimelineColumn({
     };
     window.addEventListener('pointerup', handleUp);
     return () => window.removeEventListener('pointerup', handleUp);
-  }, [scheduledDragActive, date, canMoveTask, moveTask, reorderTask]);
+  }, [date, canMoveTask, moveTask, reorderTask, visibleHours, HOUR_HEIGHT, addTask, libraryCategories, reorderGroupChild, removeTaskFromGroup]);
 
   return (
     <div
@@ -1651,10 +1424,8 @@ export function TimelineColumn({
       onDragOver={handleDragOver}
       onDragLeave={() => setDragOverTime(null)}
       onDrop={handleDrop}
-      onMouseDown={handleCreateMouseDown}
       onPointerDown={handleCarryPointerDown}
       onPointerUp={handleCarryPointerUp}
-      /* touch create handlers are native — see useEffect above */
     >
       {/* Hour grid lines + labels */}
       {HOURS.map((hour, i) => visibleHours && (hour < visibleHours.from || hour >= visibleHours.until) ? null : (
@@ -1836,7 +1607,7 @@ export function TimelineColumn({
       {dragMsg && (
         <div
           className="absolute left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 rounded-sm bg-card border border-destructive/20 shadow-sm flex items-center gap-2"
-          style={{ top: dragMsgTop != null ? Math.max(0, dragMsgTop - 20) : 12 }}
+          style={{ top: Math.max(((visibleHours?.from ?? START_HOUR) - START_HOUR) * HOUR_HEIGHT, dragMsgTop != null ? dragMsgTop - 20 : 12) }}
         >
           <span className="text-[10px] font-mono text-destructive tracking-wider">{dragMsg}</span>
           {(dragMsg.includes('Cannot move') || dragMsg.includes('locked') || dragMsg.includes('outside')) && (
@@ -2200,7 +1971,7 @@ export function TimelineColumn({
       {/* Drag-to-create preview */}
       {creatingPreview && (
         <div
-          data-timeline-preview
+          data-timeline-preview data-create-fragment data-blocked={creatingPreview.blocked || undefined}
           className="absolute right-1 z-20 pointer-events-none"
           style={{
             top: creatingPreview.top,
@@ -2208,10 +1979,10 @@ export function TimelineColumn({
             left: showTimeLabels ? '3.25rem' : '2px',
           }}
         >
-          <div className="paper-create-preview h-full rounded-[2px] border border-primary/30 bg-primary/[0.06] border-dashed">
+          <div data-blocked={creatingPreview.blocked || undefined} className="paper-create-preview h-full rounded-[2px] border border-primary/30 bg-primary/[0.06] border-dashed">
             <div className="py-1" style={{ paddingLeft: 'var(--ui-space-md)', paddingRight: 'var(--ui-space-md)' }}>
               <span className="paper-create-meta text-[10px] font-mono text-primary/60">
-                {formatTime12h(creatingPreview.time)} · {formatDuration(creatingPreview.duration)}
+                {creatingPreview.blocked ? 'Time already taken' : formatTime12h(creatingPreview.time) + ' · ' + formatDuration(creatingPreview.duration)}
               </span>
             </div>
           </div>
@@ -2222,8 +1993,10 @@ export function TimelineColumn({
       {newTaskInput && (() => {
         const activeTime = parsedNewTask.time ?? newTaskInput.time;
         const activeDuration = parsedNewTask.duration ?? newTaskInput.duration;
-        const effectiveTop = ((timeToMinutes(activeTime) - START_HOUR * 60) / 60) * HOUR_HEIGHT;
-        const effectiveHeight = (activeDuration / 60) * HOUR_HEIGHT;
+        const box = taskRect((timeToMinutes(activeTime) / 60 - START_HOUR) * HOUR_HEIGHT, activeDuration * HOUR_HEIGHT / 60);
+        const effectiveTop = visibleHours
+          ? Math.min(box.top, (visibleHours.until - START_HOUR) * HOUR_HEIGHT - 40) : box.top;
+        const effectiveHeight = box.height;
         const hasVisibleNaturalMeta = parsedNewTask.spans.some(
           (s) => !(s.kind === 'tag' && newTaskCategory) && !(s.kind === 'date' && newTaskDueDate),
         );
@@ -2255,7 +2028,7 @@ export function TimelineColumn({
                 onChange={(e) => setNewTaskTitle(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleNewTaskSubmit();
-                  if (e.key === 'Escape') { setNewTaskInput(null); setNewTaskCategory(undefined); }
+                  if (e.key === 'Escape') { dismissCreation(); setNewTaskCategory(undefined); }
                 }}
                 onBlur={(e) => {
                   if (e.relatedTarget?.closest?.('[data-tag-autocomplete]')) return;
@@ -2432,7 +2205,7 @@ export function TimelineColumn({
                         ? 'text-primary/60'
                         : 'text-muted-foreground/50'
               }`}>
-                {scheduledDragBlocked || scheduledDragRelinkMode || scheduledDragBundleTargetId || dropGroup ? '' : scheduledDragCopyMode ? 'COPY HERE' : formatTime12h(minutesToTime(Math.max(scheduledDragMinutes, (visibleHours?.from ?? 0) * 60)))}
+                {scheduledDragBlocked ? 'Time taken' : scheduledDragRelinkMode || scheduledDragBundleTargetId || dropGroup ? '' : scheduledDragCopyMode ? 'Copy · ' + formatTime12h(scheduledDragMinutes) : formatTime12h(minutesToTime(Math.max(scheduledDragMinutes, (visibleHours?.from ?? 0) * 60)))}
               </span>}
               {!scheduledDragBlocked && dropGroup && (
                 <span className="inline-flex items-center gap-1.5 text-[13px] tracking-[-0.01em]" style={{ color: 'var(--paper-now)', fontFamily: 'var(--paper-font)' }}>
@@ -2467,7 +2240,7 @@ export function TimelineColumn({
               )}
             </div>
             {/* Copy icon on far right */}
-            {!scheduledDragBlocked && !dropGroup && !scheduledDragBundleTargetId && !scheduledDragIsLinked && !scheduledDragRelinkMode && (
+            {!scheduledDragBlocked && scheduledDragCopyMode && (
               <div className={`absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors duration-150 ${
                 scheduledDragCopyMode ? 'text-primary/70' : 'text-muted-foreground/25'
               }`}>
@@ -2475,7 +2248,7 @@ export function TimelineColumn({
               </div>
             )}
             {/* Move-linked option on the far right for linked tasks */}
-            {!scheduledDragBlocked && scheduledDragIsLinked && !scheduledDragRelinkMode && (
+            {!scheduledDragBlocked && !scheduledDragCopyMode && scheduledDragIsLinked && !scheduledDragRelinkMode && (
               <div className={`absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors duration-150 ${
                 scheduledDragUnlinkMode ? 'text-muted-foreground/25' : 'text-primary/70'
               }`}>

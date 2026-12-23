@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 export interface ScheduledDragState {
+  pointerId?: number;
   taskId: string | null;
   sourceDate: string | null;
   originalTime: string | null;
@@ -40,6 +41,7 @@ export interface ScheduledDragState {
 
 interface ScheduledDragActions {
   startDrag: (params: {
+    pointerId?: number;
     taskId: string;
     sourceDate: string;
     originalTime: string;
@@ -64,6 +66,7 @@ interface ScheduledDragActions {
 }
 
 const initial: ScheduledDragState = {
+  pointerId: undefined,
   taskId: null,
   sourceDate: null,
   originalTime: null,
@@ -90,6 +93,8 @@ export const useScheduledDragStore = create<ScheduledDragState & ScheduledDragAc
   ...initial,
   startDrag: (params) =>
     set({
+      ...initial,
+      pointerId: params.pointerId,
       taskId: params.taskId,
       sourceDate: params.sourceDate,
       originalTime: params.originalTime,

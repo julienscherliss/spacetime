@@ -17,7 +17,7 @@ export function CarryIndicator() {
           exit={{ opacity: 0 }}
           transition={{ duration: reduced ? 0 : 0.15, ease: 'easeOut' }}
         >
-          <span className="paper-label" role="status" title={carried.title}>{carried.title}</span>
+          <span className="paper-label" role="status" title={carried.title}>{carried.copySourceId ? 'Place copy of ' : ''}{carried.title}</span>
           <span className="paper-carry-duration">{formatMinutes(carried.duration)}</span>
           <button
             type="button"
