@@ -544,3 +544,56 @@ it.each(['swipe', 'scroll', 'hold'])('resolves a %s beginning on a task on a ful
   expect(useTaskStore.getState().currentDate).toBe(gesture === 'swipe' ? '2026-12-08' : date);
   expect(useTaskStore.getState().tasks.find(t => t.id === 'Probe')?.time).toBe('09:00');
 });
+
+it.each(['body', 'edge', 'paused edge', 'corner'])('navigates across a packed mobile day from the %s without editing', target => {
+  vi.useFakeTimers();
+  vi.stubGlobal('innerWidth', 390);
+  vi.stubGlobal('PointerEvent', class extends MouseEvent {
+    pointerType = 'touch';
+    pointerId = 1;
+  });
+  const tasks = [task('07:00', 120, 'Early'), task('09:00', 15, 'Probe'), task('09:15', 15, 'Next'), task('09:30', 450, 'Busy')];
+  useTaskStore.setState({ tasks, currentDate: date, navigateToDate: null, dayStartHour: 7, dayEndHour: 17,
+    daySubMode: 'timeline', generateRecurringInstances: vi.fn() });
+  render(<DayView />);
+  const { morning, scale, top } = mockSplitGeometry();
+  const block = morning.querySelector('[data-task-id="Probe"]')!;
+  const origin = target === 'body' ? block : target === 'corner'
+    ? morning.querySelector('[data-task-id="Early"] [data-resize-corner="bottom"]')!
+    : block.querySelector('[data-task-resize]')!;
+  const start = { clientX: target === 'body' ? 90 : 168, clientY: top + 2 * scale + (target === 'corner' ? -4 : 4) };
+  fireEvent.pointerDown(origin, start);
+  fireEvent.touchStart(origin, { touches: [start] });
+  act(() => vi.advanceTimersByTime(target === 'paused edge' ? 400 : 190));
+  const swipe = (dx: number, dy: number) => {
+    const point = { clientX: start.clientX + dx, clientY: start.clientY + dy };
+    fireEvent.pointerMove(origin, point);
+    expect(fireEvent.touchMove(origin, { touches: [point] })).toBe(true);
+    return point;
+  };
+  swipe(11, -2);
+  act(() => vi.advanceTimersByTime(220));
+  const end = swipe(130, -25);
+  expect(useScheduledDragStore.getState().active).toBe(false);
+  fireEvent.pointerUp(origin, end);
+  fireEvent.touchEnd(origin, { touches: [], changedTouches: [end] });
+  expect(useTaskStore.getState().currentDate).toBe('2026-12-08');
+  expect(useTaskStore.getState().tasks).toEqual(tasks);
+  expect(useTaskStore.getState().editingTaskId).toBeNull();
+});
+
+it('enlarges a 15-minute mobile hit area only in free time and keeps adjacent grips accessible', () => {
+  vi.stubGlobal('innerWidth', 390);
+  vi.stubGlobal('innerHeight', 420);
+  show([task('09:00', 15, 'First'), task('09:15', 15, 'Next')]);
+  const { morning, scale } = mockSplitGeometry();
+  const first = morning.querySelector<HTMLElement>('[data-task-id="First"]')!;
+  const next = morning.querySelector<HTMLElement>('[data-task-id="Next"]')!;
+  expect(parseFloat(first.style.height)).toBeCloseTo(scale / 4);
+  expect(first.querySelector('[data-task-resize]')).toBeInTheDocument();
+  expect(next.querySelector('[data-task-resize]')).toBeInTheDocument();
+  expect(parseFloat(first.style.getPropertyValue('--touch-above'))).toBeLessThan(0);
+  expect(first.style.getPropertyValue('--touch-below')).toBe('0px');
+  expect(next.style.getPropertyValue('--touch-above')).toBe('0px');
+  expect(parseFloat(next.style.getPropertyValue('--touch-below'))).toBeLessThan(0);
+});

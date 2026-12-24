@@ -2,6 +2,7 @@ import { detachScheduledTask } from '@/lib/detachScheduledTask';
 import { useNoonWrap } from '@/hooks/useNoonWrap';
 import { findColumnAtPoint, localPlacement, paneStart } from '@/lib/timelineDrop';
 import { useTimelineCreation, type useCreationRange } from '@/hooks/useTimelineCreation';
+import { TASK_PRESS_SLOP, TOUCH_DRAG_HOLD_MS, touchIntent } from '@/lib/taskPress';
 import type { ResizeEdge, ResizeStart } from './TaskResizeEdge';
 import { isPractice, practiceTitles, useTutorialStore } from '@/tutorial/tutorialStore';
 import { showTimelineTask } from '@/lib/timelineMotion';
@@ -158,6 +159,7 @@ export type ResizePreview = {
 };
 
 interface TimelineColumnProps {
+  touchPadding?: Map<string, { above: number; below: number }>;
   sharedResize?: [ResizePreview | null, (value: ResizePreview | null) => void];
   sharedCreation?: ReturnType<typeof useCreationRange>;
   date: string;
@@ -407,6 +409,7 @@ export function TimelineColumn({
   startHour: startHourProp,
   endHour: endHourProp,
   visibleHours,
+  touchPadding,
   sharedCreation,
   sharedResize,
   onZoomToCluster,
@@ -449,6 +452,7 @@ export function TimelineColumn({
   const [resizeGesture, setResizing] = useState<{
     id: string;
     edge: ResizeEdge;
+    touchStart: number | null;
     startX: number;
     startY: number;
     origTime: string;
@@ -457,7 +461,9 @@ export function TimelineColumn({
 
   const localResize = useState<ResizePreview | null>(null);
   const [resizePreview, setResizePreview] = sharedResize ?? localResize;
-  const resizing = resizeGesture ?? resizePreview;
+  // A touch on the right edge may still become a swipe or scroll.
+  const [resizeReady, setResizeReady] = useState(false);
+  const resizing = resizeReady || resizeGesture?.touchStart === null ? resizeGesture : resizePreview;
   const noon = useNoonWrap();
   const resizeCommitRef = useRef<{ time: string; duration: number } | null>(null);
 
@@ -758,17 +764,22 @@ export function TimelineColumn({
   // LOCKED tasks are allowed to resize via the timing handles (duration only);
   // this never triggers the Reflection prompt because resizeTask bypasses it.
   const handleResizeStart = useCallback<ResizeStart>((e, task, edge) => {
-    e.stopPropagation();
-    if (useCarryStore.getState().carried || ('touches' in e ? e.touches.length !== 1 : e.button !== 0)) return;
-    if (!('touches' in e)) e.preventDefault();
-    didDragRef.current = true;
-    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
+    const touch = 'touches' in e;
+    if (useCarryStore.getState().carried || (touch ? e.touches.length !== 1 : e.button !== 0)) return;
+    // Let Day and Week see touchstart, even when it lands on a corner.
+    if (!touch) {
+      e.stopPropagation();
+      e.preventDefault();
+      didDragRef.current = true;
+    }
+    const point = touch ? e.touches[0] : e;
     resizeCommitRef.current = null;
     setResizing({
       id: task.id,
       edge,
-      startX: 'touches' in e ? e.touches[0].clientX : e.clientX,
-      startY: clientY,
+      touchStart: touch ? Date.now() : null,
+      startX: point.clientX,
+      startY: point.clientY,
       origTime: task.time || '09:00',
       origDuration: task.duration || 30,
     });
@@ -856,10 +867,31 @@ export function TimelineColumn({
       }
     };
     const handleMouseMove = (e: MouseEvent) => handleMove(e.clientX, e.clientY);
+    const { touchStart, startX, startY } = resizing;
+    let active = touchStart === null;
+    // The marks signal readiness only. Releasing a stationary hold is a no-op.
+    const readyTimer = touchStart === null ? undefined : window.setTimeout(() => {
+      setResizeReady(true);
+      navigator.vibrate?.(15);
+    }, Math.max(0, TOUCH_DRAG_HOLD_MS - (Date.now() - touchStart)));
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) handleCancel();
+    };
     const handleTouchMove = (e: TouchEvent) => {
-      if (e.touches.length !== 1) return handleCancel();
+      if (e.touches.length !== 1 || !e.cancelable) return handleCancel();
+      const { clientX, clientY } = e.touches[0];
+      if (!active && touchStart !== null) {
+        const dx = Math.abs(clientX - startX);
+        const dy = Math.abs(clientY - startY);
+        const distance = Math.hypot(dx, dy);
+        if (distance < TASK_PRESS_SLOP) return;
+        // A sideways swipe never starts a resize, even after a pause.
+        if (dx >= dy || touchIntent(Date.now() - touchStart, distance) !== 'drag') return handleCancel();
+        active = true;
+        didDragRef.current = true;
+      }
       e.preventDefault();
-      handleMove(e.touches[0].clientX, e.touches[0].clientY);
+      handleMove(clientX, clientY);
     };
     const handleCancel = () => {
       resizeCommitRef.current = null;
@@ -867,7 +899,7 @@ export function TimelineColumn({
     };
     const handleUp = (e?: MouseEvent | TouchEvent) => {
       const point = e && ('changedTouches' in e ? e.changedTouches?.[0] : e);
-      if (split && point) {
+      if (active && split && point) {
         if ((point.clientX === resizing.startX && point.clientY === resizing.startY) ||
             !findColumnAtPoint(point.clientX, point.clientY)) resizeCommitRef.current = null;
         else handleMove(point.clientX, point.clientY);
@@ -879,24 +911,31 @@ export function TimelineColumn({
         resizeTask(resizing.id, commit.time, commit.duration);
         useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(timeToMinutes(commit.time), commit.duration);
       }
+      setResizeReady(false);
       setResizing(null);
       setResizePreview(null);
       setTimeout(() => { didDragRef.current = false; }, 50);
     };
     const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') handleCancel(); };
     window.addEventListener('keydown', escape);
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleUp);
-    window.addEventListener('touchmove', handleTouchMove, { passive: false });
-    window.addEventListener('touchend', handleUp);
-    window.addEventListener('touchcancel', handleCancel);
+    if (touchStart === null) {
+      window.addEventListener('mousemove', handleMouseMove);
+      window.addEventListener('mouseup', handleUp);
+    } else {
+      window.addEventListener('touchstart', handleTouchStart, true);
+      window.addEventListener('touchmove', handleTouchMove, { capture: true, passive: false });
+      window.addEventListener('touchend', handleUp);
+      window.addEventListener('touchcancel', handleCancel);
+    }
     window.addEventListener('blur', handleCancel);
     return () => {
+      window.clearTimeout(readyTimer);
       noon.stop();
       window.removeEventListener('keydown', escape);
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleUp);
-      window.removeEventListener('touchmove', handleTouchMove);
+      window.removeEventListener('touchstart', handleTouchStart, true);
+      window.removeEventListener('touchmove', handleTouchMove, true);
       window.removeEventListener('touchend', handleUp);
       window.removeEventListener('touchcancel', handleCancel);
       window.removeEventListener('blur', handleCancel);
@@ -1675,7 +1714,15 @@ export function TimelineColumn({
           });
 
         const comfortMode = useTimezoneStore.getState().comfortMode;
-        const clusters = clusterTasks(sortedTasks, HOUR_HEIGHT, routineConflictIds, {
+        // Keep adjacent short tasks individually grabbable on mobile Day
+        // whenever their compact titles fit. Retain zoom for truly tiny slots.
+        const singles = touchPadding ? new Set(routineConflictIds) : routineConflictIds;
+        if (touchPadding) {
+          for (const task of sortedTasks) {
+            if (touchPadding.has(task.id) && (task.duration || 30) * HOUR_HEIGHT / 60 >= 12) singles.add(task.id);
+          }
+        }
+        const clusters = clusterTasks(sortedTasks, HOUR_HEIGHT, singles, {
           comfortMode,
           columnWidthPx,
         });
@@ -1899,6 +1946,7 @@ export function TimelineColumn({
                 laneIndex={laneIndex}
                 laneCount={laneCount}
                 iconOnly={iconOnly}
+                touchPadding={touchPadding?.get(task.id)}
                 isCompact={cluster.titleFits === false}
                 budgetPulseMode={isResizingThis && resizingOverBudgetGoalIds.length > 0 ? 'active' : undefined}
                 onZoomIn={!visibleHours && cluster.titleFits === false && onZoomToCluster ? () => {

@@ -15,30 +15,32 @@ interface Props {
   onStart: ResizeStart;
 }
 
-// The hit area stays inside the block, even when adjacent tasks are only
-// a few pixels apart. Leave most of a narrow lane available for moving.
+// Leave most of a narrow lane available for moving. At minimum duration
+// a touch can only lengthen, so either corner should work in both directions.
 export function TaskResizeEdge({ task, height, compact, resizing, onStart }: Props) {
-  const handlers = (edge: ResizeEdge) => ({
-    onMouseDown: (event: React.MouseEvent) => onStart(event, task, edge),
-    onTouchStart: (event: React.TouchEvent) => onStart(event, task, edge),
-  });
+  const start = (event: React.MouseEvent | React.TouchEvent) => {
+    const corner = (event.target as Element).closest<HTMLElement>('[data-resize-corner]')?.dataset.resizeCorner;
+    const atMinimum = 'touches' in event && task.duration === (task.groupId ? 5 : 15);
+    onStart(event, task, !atMinimum && (corner === 'top' || corner === 'bottom') ? corner : 'auto');
+  };
   return (
     <div
-      data-touch-ignore
       data-task-resize
       className={`absolute top-0 bottom-0 right-0 cursor-ns-resize z-20 ${resizing ? 'opacity-100' : 'opacity-0'}`}
-      style={{ width: 'min(var(--ui-resize-w), 30%)', touchAction: 'none' }}
-      {...handlers('auto')}
+      style={{ width: 'min(var(--ui-resize-w), 30%)', touchAction: 'pan-y' }}
+      onMouseDown={start}
+      onTouchStart={start}
     >
-      {/* Separate corners only when both fit. The middle always extends. */}
-      {!compact && height >= 40 && (['top', 'bottom'] as const).map(edge => (
+      {/* Keep the original touch target mounted while shrinking through 40px.
+          iOS still sends touchend to it, even when the block becomes tiny. */}
+      {(resizing || (!compact && height >= 40)) && (['top', 'bottom'] as const).map(edge => (
         <div
           key={edge}
-          {...handlers(edge)}
+          data-resize-corner={edge}
           className={`absolute inset-x-0 flex justify-end pr-1 ${
             edge === 'top' ? 'top-0 items-start pt-[2px]' : 'bottom-0 items-end pb-[2px]'
           }`}
-          style={{ height: 'var(--ui-resize-handle)' }}
+          style={{ height: 'min(var(--ui-resize-handle), 50%)' }}
         >
           <svg width="8" height="8" className="text-muted-foreground/60" aria-hidden>
             <path d={edge === 'top' ? 'M1 7L7 1M4 7L7 4' : 'M1 1L7 7M4 1L7 4'}

@@ -35,6 +35,17 @@
 .split-day-track .paper-subline { display: none; }
 .split-day-track [data-paper-task] { --ui-space-md: 6px; }
 
+/* The transparent extensions belong to the task and its right edge. */
+@media (pointer: coarse) {
+  .split-day [data-short-touch] { --ui-resize-w: 36px; }
+  .split-day [data-short-touch]::before,
+  .split-day [data-short-touch] [data-task-resize]::before {
+    content: '';
+    position: absolute;
+    inset: var(--touch-above) 0 var(--touch-below);
+  }
+}
+
 @media (min-width: 768px) {
   .split-day { margin-top: 0; border-top: 0; }
   .split-day-head, .split-day-grid { column-gap: clamp(20px, 2.4vw, 40px); }

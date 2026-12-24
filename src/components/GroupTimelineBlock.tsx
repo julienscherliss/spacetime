@@ -103,7 +103,7 @@ export function GroupTimelineBlock({
     (e: React.PointerEvent) => {
       if (isResizingThis || e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0) || useCarryStore.getState().carried) return;
       const target = e.target as HTMLElement;
-      if (target.closest('button, input, textarea, [data-touch-ignore]')) return;
+      if (target.closest('button, input, textarea, [data-touch-ignore], [data-task-resize]')) return;
 
       releaseGuard();
       suppressClickRef.current = false;

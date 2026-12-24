@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import postcss from 'postcss';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { TOUCH_DRAG_HOLD_MS } from '@/lib/taskPress';
 import { TimelineColumn } from '@/components/TimelineColumn';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
 import { useTaskStore, type Task } from '@/store/taskStore';
@@ -37,6 +38,72 @@ function renderTasks(tasks = [task], hourHeight = 32) {
   const edge = block.querySelector<HTMLElement>('[data-task-resize]')!;
   return { block, edge };
 }
+
+function holdEdge(edge: Element) {
+  vi.useFakeTimers();
+  fireEvent.touchStart(edge, { touches: [{ clientX: 100, clientY: 100 }] });
+  act(() => vi.advanceTimersByTime(TOUCH_DRAG_HOLD_MS));
+}
+
+it('shows readiness after a hold but never resizes from a release alone', () => {
+  vi.useFakeTimers();
+  const { edge } = renderTasks();
+  fireEvent.touchStart(edge, { touches: [{ clientX: 100, clientY: 100 }] });
+  act(() => vi.advanceTimersByTime(TOUCH_DRAG_HOLD_MS - 1));
+  expect(edge).toHaveClass('opacity-0');
+  act(() => vi.advanceTimersByTime(1));
+  expect(edge).toHaveClass('opacity-100');
+  expect(edge.querySelectorAll('[data-resize-corner]')).toHaveLength(2);
+  fireEvent.touchEnd(edge, { changedTouches: [{ clientX: 101, clientY: 104 }] });
+  expect(edge).toHaveClass('opacity-0');
+  expect(useTaskStore.getState().tasks[0]).toEqual(task);
+});
+
+it('lets a zoomed-in minimum task grow down from either corner by touch', () => {
+  const { edge } = renderTasks([task], 180);
+  const top = edge.querySelector('[data-resize-corner="top"]')!;
+  holdEdge(top);
+  pullEdge(top, 145);
+  fireEvent.touchEnd(top);
+  expect(useTaskStore.getState().tasks[0]).toMatchObject({ time: '09:00', duration: 30 });
+});
+
+it('keeps the same touch target through the 15-minute minimum and back', () => {
+  const { block, edge } = renderTasks([{ ...task, duration: 60 }], 60);
+  const corner = edge.querySelector('[data-resize-corner="bottom"]')!;
+  holdEdge(corner);
+  expect(pullEdge(corner, 45)).toBe(false);
+  expect(block.style.height).toBe('15px');
+  expect(corner.isConnected).toBe(true);
+  pullEdge(corner, 70);
+  expect(block.style.height).toBe('30px');
+  pullEdge(corner, 55);
+  fireEvent.touchEnd(corner);
+  expect(useTaskStore.getState().tasks[0]).toMatchObject({ time: '09:00', duration: 15 });
+  holdEdge(edge);
+  expect(pullEdge(edge, 115)).toBe(false);
+  fireEvent.touchEnd(edge);
+  expect(useTaskStore.getState().tasks[0]).toMatchObject({ time: '09:00', duration: 30 });
+});
+
+function pullEdge(edge: Element, clientY: number) {
+  return fireEvent.touchMove(edge, { touches: [{ clientX: 100, clientY }] });
+}
+
+it.each(['early', 'pinch', 'native scroll'])('abandons a resize on %s movement', reason => {
+  vi.useFakeTimers();
+  const { edge } = renderTasks([{ ...task, duration: 60 }], 60);
+  const corner = edge.querySelector('[data-resize-corner="bottom"]')!;
+  const start = { clientX: 100, clientY: 100 };
+  fireEvent.touchStart(corner, { touches: [start] });
+  if (reason === 'early') expect(pullEdge(corner, 90)).toBe(true);
+  if (reason === 'pinch') fireEvent.touchStart(window, { touches: [start, start] });
+  act(() => vi.advanceTimersByTime(400));
+  if (reason === 'native scroll') fireEvent.touchMove(corner, { cancelable: false, touches: [{ clientX: 100, clientY: 80 }] });
+  expect(pullEdge(corner, 55)).toBe(true);
+  fireEvent.touchEnd(corner);
+  expect(useTaskStore.getState().tasks[0].duration).toBe(60);
+});
 
 it('limits the task outline and resize marks to genuine pointer hover', () => {
   const styles = postcss.parse(readFileSync('src/schedule.css', 'utf8'));
@@ -74,8 +141,8 @@ it('returns to a plain task after dropping it by touch', () => {
 it.each(['end', 'cancel'])('shows the corner marks only during a touch resize until %s', finish => {
   const { edge } = renderTasks([{ ...task, duration: 60 }], 60);
   expect(edge).toHaveClass('opacity-0');
-  fireEvent.touchStart(edge, { touches: [{ clientY: 100 }] });
-  fireEvent.touchMove(window, { touches: [{ clientY: 115 }] });
+  holdEdge(edge);
+  fireEvent.touchMove(window, { touches: [{ clientX: 100, clientY: 115 }] });
   expect(edge).toHaveClass('opacity-100');
   if (finish === 'end') fireEvent.touchEnd(window);
   else fireEvent.touchCancel(window);
@@ -106,11 +173,11 @@ it('reverses around the initial press and respects both neighbors on touch', () 
     { ...task, id: 'before', time: '08:30' },
     { ...task, id: 'after', time: '09:45' },
   ]);
-  fireEvent.touchStart(edge, { touches: [{ clientY: 100 }] });
-  fireEvent.touchMove(window, { touches: [{ clientY: 60 }] });
+  holdEdge(edge);
+  fireEvent.touchMove(window, { touches: [{ clientX: 100, clientY: 60 }] });
   expect(block.style.top).toBe('88px');
   expect(block.style.height).toBe('16px');
-  fireEvent.touchMove(window, { touches: [{ clientY: 140 }] });
+  fireEvent.touchMove(window, { touches: [{ clientX: 100, clientY: 140 }] });
   expect(block.style.top).toBe('96px');
   expect(block.style.height).toBe('24px');
   fireEvent.touchEnd(window);
@@ -119,8 +186,8 @@ it('reverses around the initial press and respects both neighbors on touch', () 
 
 it('discards a cancelled touch and preserves the grab gesture on the rest of the task', () => {
   const { block, edge } = renderTasks();
-  fireEvent.touchStart(edge, { touches: [{ clientY: 100 }] });
-  fireEvent.touchMove(window, { touches: [{ clientY: 70 }] });
+  holdEdge(edge);
+  fireEvent.touchMove(window, { touches: [{ clientX: 100, clientY: 70 }] });
   fireEvent.touchCancel(window);
   expect(block.style.height).toBe('8px');
   expect(useTaskStore.getState().tasks[0]).toEqual(task);

@@ -124,6 +124,10 @@ describe('timeline touch intent', () => {
   it('accepts a slow drift after resting and keeps the gesture through acceleration', () => {
     const { block } = timeline();
     fireEvent.pointerDown(block, pointer); wait(190);
+    const jitter = { ...pointer, clientY: 205 };
+    expect(fireEvent.touchMove(window, { touches: [jitter] })).toBe(true);
+    fireEvent.pointerMove(window, jitter);
+    wait(120);
     const drift = { ...pointer, clientY: 211 };
     expect(fireEvent.touchMove(window, { touches: [drift] })).toBe(false);
     fireEvent.pointerMove(window, drift);

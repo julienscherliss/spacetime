@@ -49,6 +49,7 @@ interface TimelineTaskBlockProps {
   hourHeight: number;
   startHour: number;
   hasRoutineConflict?: boolean;
+  touchPadding?: { above: number; below: number };
   isCompact?: boolean;
   onZoomIn?: () => void;
   /** Lane index (0-based) when this task shares its time slot with others. */
@@ -122,6 +123,7 @@ export function TimelineTaskBlock({
   hourHeight,
   startHour,
   hasRoutineConflict = false,
+  touchPadding,
   isCompact = false,
   onZoomIn,
   laneIndex = 0,
@@ -215,7 +217,7 @@ export function TimelineTaskBlock({
   const handlePointerDown = useCallback((e: React.PointerEvent) => {
     if (isResizingThis || e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0)) return;
     const target = e.target as HTMLElement;
-    if (target.closest('button, input, textarea, [data-touch-ignore]')) return;
+    if (target.closest('button, input, textarea, [data-touch-ignore], [data-task-resize]')) return;
     if (useCarryStore.getState().carried) return;
 
     const touch = isDirectTouch(e.pointerType);
@@ -375,7 +377,6 @@ export function TimelineTaskBlock({
         if (distance < (touch ? TASK_PRESS_SLOP : MOUSE_DRAG_SLOP)) return;
         window.clearTimeout(pickupTimer.current);
         window.clearTimeout(readyTimer.current);
-        if (touch && elapsed < TOUCH_DRAG_HOLD_MS) navigator.vibrate?.(15);
         dragActivated.current = true;
         setDragReady(false);
         useScheduledDragStore.getState().activate();
@@ -713,6 +714,7 @@ export function TimelineTaskBlock({
       aria-hidden={isDraggingThis || isCarried || undefined}
       data-carrying={isCarried || undefined}
       data-task-id={task.id}
+      data-short-touch={touchPadding ? true : undefined}
       data-paper-task={dotMode ? 'minimal' : 'color'}
       data-current={isActive && !task.completed}
       data-overdue={isOverdue || undefined}
@@ -767,6 +769,12 @@ export function TimelineTaskBlock({
           transform: dragReady && !dragActivated.current ? 'translateY(-3px)' : undefined,
           boxShadow: dragReady && !dragActivated.current ? '0 4px 12px hsl(var(--primary) / 0.12)' : undefined,
         };
+        if (touchPadding) {
+          Object.assign(baseStyle, {
+            '--touch-above': -touchPadding.above + 'px',
+            '--touch-below': -touchPadding.below + 'px',
+          });
+        }
         if (laneCount > 1) {
           // Split the horizontal space between leftBase and rightBase into
           // `laneCount` columns and place this block into `laneIndex`.

@@ -1,3 +1,4 @@
+import { useIsMobile } from '@/hooks/use-mobile';
 import { useCreationRange } from '@/hooks/useTimelineCreation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DayOverviewProps } from '@/components/DayView';
@@ -13,6 +14,30 @@ import { getScheduleTopOffset, getScheduleViewportHeight, getTimelineScrollConta
 import { getEffectiveMax, HOTKEY_ZOOM_STEP, isTimelineHotkeyBlocked } from '@/hooks/useTimeScale';
 import './splitDay.css';
 
+// Enlarge the touch target without stretching the drawing or shifting the
+// grab offset. At most a third of each open gap belongs to either neighbor.
+function shortTaskPadding(items: { id?: string; time?: string; duration?: number }[], scale: number) {
+  const slots = items.filter(item => item.time).map(({ id, time, duration }) => {
+    const top = timeToMinutes(time!) * scale / 60;
+    const height = (duration || 30) * scale / 60;
+    return { id, top, height, bottom: top + (id ? height : Math.max(14, height)) };
+  }).sort((a, b) => a.top - b.top);
+  const padding = new Map<string, { above: number; below: number }>();
+  let previousEnd = 0;
+  slots.forEach(({ id, top, height, bottom }, index) => {
+    if (id && height < 36) {
+      const extra = Math.min(12, (36 - height) / 2);
+      const nextStart = slots[index + 1]?.top ?? Infinity;
+      padding.set(id, {
+        above: Math.max(0, Math.min(extra, (top - previousEnd) / 3)),
+        below: previousEnd > bottom ? 0 : Math.max(0, Math.min(extra, (nextStart - bottom) / 3)),
+      });
+    }
+    previousEnd = Math.max(previousEnd, bottom);
+  });
+  return padding;
+}
+
 export function SplitDay({ tasks, date, nowMinutes, isToday, startHour, endHour }: DayOverviewProps) {
   const grid = useRef<HTMLDivElement>(null);
   const [space, setSpace] = useState(500);
@@ -21,10 +46,12 @@ export function SplitDay({ tasks, date, nowMinutes, isToday, startHour, endHour 
   const timedEvents = events.filter(e => e.time && !e.isAllDay && eventSpansDate(e, date)
     && calendars.some(c => c.visible && c.google_calendar_id === e.calendarId)
     && !deletedEventIds.includes(e.id) && !converted.has(calendarEventKey(e)));
-  const bounds = computeEffectiveTimelineWindow(Math.min(11, startHour), Math.max(13, endHour), [
-    ...tasks.map(t => ({ time: getTaskScheduleTime(t), duration: t.duration })),
+  const isMobile = useIsMobile();
+  const schedule = [
+    ...tasks.map(t => ({ id: t.id, time: getTaskScheduleTime(t), duration: t.duration })),
     ...timedEvents.map(e => ({ time: e.time!, duration: e.duration })),
-  ]);
+  ];
+  const bounds = computeEffectiveTimelineWindow(Math.min(11, startHour), Math.max(13, endHour), schedule);
   const rows = Math.max(12 - bounds.startHour, bounds.endHour - 12);
   const [fit, setFit] = useState(false);
   // Keep the approved spacious layout for short days, but fit longer
@@ -42,6 +69,7 @@ export function SplitDay({ tasks, date, nowMinutes, isToday, startHour, endHour 
   const lastScale = useRef(desiredScale);
   if (!activeDrag) lastScale.current = desiredScale;
   const scale = activeDrag ? lastScale.current : desiredScale;
+  const touchPadding = isMobile ? shortTaskPadding(schedule, scale) : undefined;
   const listReturnZoom = useTaskStore(s => s.listReturnZoom);
   const setListReturnZoom = useTaskStore(s => s.setListReturnZoom);
   const lastScrolled = useRef<typeof zoom>(null);
@@ -222,7 +250,7 @@ export function SplitDay({ tasks, date, nowMinutes, isToday, startHour, endHour 
           return (
             <section key={label} data-timeline-pane={from === 12 ? 'end' : 'start'} aria-label={label} style={{ height: (until - from) * scale }}>
               <div className="split-day-track" style={{ top: (bounds.startHour - from) * scale }}>
-                <TimelineColumn sharedResize={resize} sharedCreation={creation} date={date} tasks={visibleTasks} nowMinutes={nowMinutes}
+                <TimelineColumn touchPadding={touchPadding} sharedResize={resize} sharedCreation={creation} date={date} tasks={visibleTasks} nowMinutes={nowMinutes}
                   isToday={isToday} activeTaskIdOverride={activeTaskId} hourHeight={scale} {...bounds} visibleHours={{ from, until }}
                   onZoomToCluster={(_, targetScale, minute) => focusAt(Math.max(from * 60, Math.min(until * 60 - 1, minute)), targetScale)} />
               </div>

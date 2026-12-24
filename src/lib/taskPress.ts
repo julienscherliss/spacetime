@@ -8,13 +8,11 @@ export const TASK_PRESS_SLOP = 8;
 
 export const MOUSE_DRAG_SLOP = 5;
 
-// A quick swipe wins, including on packed days. A rested finger can drift
-// a few pixels into a deliberate drag before the full hold has elapsed.
+// Let slow swipes win too. Once a finger leaves the resting area before
+// the hold, callers abandon the press for the rest of that gesture.
 export function touchIntent(elapsed: number, distance: number) {
   if (elapsed >= TOUCH_DRAG_HOLD_MS) return 'drag';
-  if (distance < TASK_PRESS_SLOP) return 'pending';
-  if (elapsed >= 160 && distance <= Math.min(18, elapsed * .08)) return 'drag';
-  return 'navigate';
+  return distance < TASK_PRESS_SLOP ? 'pending' : 'navigate';
 }
 
 export function isDirectTouch(pointerType: string) {

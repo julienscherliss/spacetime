@@ -174,7 +174,7 @@ const tips: HelpTip[] = [
   {
     id: 'resize',
     title: 'Resize task duration',
-    description: 'Pull the right edge of a task up to start earlier or down to finish later. Drag a corner to adjust that end.',
+    description: 'On a phone, hold the right edge until the corner marks appear. Pull up to start earlier or down to finish later. On taller tasks, drag a corner to adjust that end.',
     icon: <GripVertical size={16} strokeWidth={1.5} />,
     category: 'gestures',
     keywords: ['resize', 'duration', 'longer', 'shorter', 'drag', 'edge', 'bottom', 'top', 'handle'],
