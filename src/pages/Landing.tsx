@@ -1,3 +1,4 @@
+import {clearRegistration, paidClick, rememberRegistration} from '@/beta/metaSignup';
 import { TutorialSeries } from '@/beta/TutorialSeries';
 import { enabled as betaEnabled, visit } from '@/beta/research';
 import { isElectron } from '@/utils/nativePlatform';
@@ -37,7 +38,14 @@ export default function Landing({ hero = 'passage', illustration, beta = false }
   // Set only after an external build and its public invitation are both available.
   const inviteCode = import.meta.env.VITE_IOS_TESTFLIGHT_CODE?.trim();
   const acceptingTesters = !!inviteCode && /^[A-Za-z0-9]+$/.test(inviteCode);
-  const signUp = () => { if (beta) visit(true); navigate('/auth', { state: { signup: true } }); };
+  const [measure, setMeasure] = useState(false);
+  const showChoice = beta && betaEnabled && !!paidClick();
+  const signUp = () => {
+    if (beta) {
+      visit(true);
+      rememberRegistration(showChoice && measure);
+    }
+    navigate('/auth', { state: { signup: true } }); };
   const [downloading, setDownloading] = useState(false);
 
   const triggerDownload = (url: string, filename: string) => {
@@ -101,7 +109,7 @@ export default function Landing({ hero = 'passage', illustration, beta = false }
         <nav aria-label="Main">
           <a href="#how">How it works</a>
           <a href="#pricing">Pricing</a>
-          <Link to="/auth" onClick={() => { if (beta) visit(true); }}>Sign in</Link>
+          <Link to="/auth" onClick={() => { if (beta) { clearRegistration(); visit(true); } }}>Sign in</Link>
           <button className="lp-button" onClick={signUp}>Get started <ArrowUpRight /></button>
         </nav>
       </header>
@@ -116,6 +124,12 @@ export default function Landing({ hero = 'passage', illustration, beta = false }
               {!native && !beta && <>{mac}{iphone}</>}
             </div>
             {beta && <small className="lp-offer">Get 7 extra days for the signup questionnaire and 7 more for a check-in on day 12. Both are optional.</small>}
+            {showChoice && <small className="lp-offer">
+              <label><input type="checkbox" autoComplete="off" checked={measure}
+                onChange={e => { setMeasure(e.target.checked); if (!e.target.checked) clearRegistration(); }} />{' '}
+                Let Meta know if I sign up to help measure and improve ads (optional).</label>{' '}
+              <a href="/privacy#advertising" target="_blank" rel="noreferrer">What’s shared</a>
+            </small>}
           </div>
           {hero === 'passage' && (illustration ?? <Passage />)}
           {(hero === 'wave' || hero === 'lines') && (

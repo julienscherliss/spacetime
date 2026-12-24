@@ -1,3 +1,4 @@
+import {reportRegistration} from './metaSignup';
 import {createContext, useContext, useEffect, useRef, useState, type ReactNode} from 'react';
 import {TrialCheckin} from './TrialCheckin';
 import {BetaSignup, SurveyThanks} from './BetaSignup';
@@ -62,7 +63,7 @@ export function BetaPrivacy() {
   </section>;
 }
 
-export function BetaGate({account,children,locked=false}:{account:string;children:ReactNode;locked?:boolean}) {
+export function BetaGate({account,createdAt,children,locked=false}:{account:string;createdAt?:string;children:ReactNode;locked?:boolean}) {
   const {refresh}=useCurrentSubscription();
   const [status,setStatus]=useState<ResearchStatus>({member:false,usage:false,eligible:false});
   const [loaded,setLoaded]=useState(false);
@@ -85,7 +86,8 @@ export function BetaGate({account,children,locked=false}:{account:string;childre
       if(state.checkinAvailable && !state.dismissed) setCheckin(true);
       if(!v?.started) return;
       await request('start',v);
-      await request('arrive',{account,id:v.id});
+      const arrived = await request('arrive',{account,id:v.id});
+      if (arrived === true && !stale()) reportRegistration(v.id,createdAt);
       if(stale()) return;
       if(state.member || state.signupClosed) forget();
       else setOffer(v);
@@ -102,7 +104,7 @@ export function BetaGate({account,children,locked=false}:{account:string;childre
       window.removeEventListener('online',recover);
       window.removeEventListener('focus',recover);
     };
-  },[account,locked,retry]);
+  },[account,createdAt,locked,retry]);
 
   // Use the server countdown. Recheck eligibility after sleep or a long-running session.
   useEffect(()=>{

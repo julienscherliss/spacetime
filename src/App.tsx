@@ -1,3 +1,4 @@
+import {expireRegistration} from '@/beta/metaSignup';
 import { BetaGate } from '@/beta/BetaGate';
 import { enabled as betaEnabled, visit } from '@/beta/research';
 import { startTransactionListener } from '@/utils/iapClient';
@@ -171,7 +172,7 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
   return (
     <DeviceSignOutContext.Provider value={signOut}>
       <SubscriptionContext.Provider value={billing}>
-        <BetaGate key={user.id} account={user.id} locked={!hasAccess}>
+        <BetaGate key={user.id} account={user.id} createdAt={user.created_at} locked={!hasAccess}>
           {!hasAccess ? (
             <Paywall email={user.email} subscription={subscription} trialDaysLeft={0} trialExpired={trialExpired} onAccessGranted={refresh} />
           ) : (
@@ -221,6 +222,7 @@ function LandingRedirect({beta=false}:{beta?:boolean}) {
 }
 
 const App = () => {
+  useEffect(expireRegistration, []);
   const darkMode = useTimezoneStore((s) => s.darkMode);
   const comfortMode = useTimezoneStore((s) => s.comfortMode);
   useEffect(() => {

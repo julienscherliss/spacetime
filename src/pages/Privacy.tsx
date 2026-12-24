@@ -2,7 +2,7 @@ import { LegalLayout } from './LegalLayout';
 
 export default function Privacy() {
   return (
-    <LegalLayout title="Privacy Policy" updated="Updated December 22, 2026">
+    <LegalLayout title="Privacy Policy" updated="Updated December 24, 2026">
       <p>
         Spacetime ("Spacetime", "we", "us", or "our") builds a personal time and
         task tool. This Privacy Policy explains what we collect, how we use it,
@@ -40,11 +40,28 @@ export default function Privacy() {
       </p>
       <p>
         <strong className="text-foreground">What we do not collect.</strong>{' '}
-        We do not run third-party advertising trackers inside the app. We do
+        We do not send your planning activity or content to advertising platforms. We do
         not sell or rent personal data. We do not use your content to train
         machine-learning models.
       </p>
 
+      <h2 id="advertising" className="scroll-mt-20 text-base font-medium mt-8 mb-2 text-foreground">Optional ad measurement</h2>
+      <p>
+        If you arrive through a Facebook or Instagram ad and check the optional box, we store
+        the ad click ID, consent time and random identifiers in this browser to match a new signup
+        for up to seven days. We remove the record on use or the next visit after expiry. You can clear site data before signup to cancel. The choice is off by
+        default and independent of your trial, surveys and activity sharing. We skip this measurement
+        when Global Privacy Control or Do Not Track is enabled.
+      </p>
+      <p>
+        When you first open a new account in that browser, we send a single registration signal
+        to Meta to measure ads and help Meta deliver them to people likely to sign up. It includes
+        the click ID and time, a random event ID, event time and the public beta page address.
+        Meta receives your IP address and browser information with the request and may associate
+        it with your Meta account under its <a href="https://www.facebook.com/privacy/policy/" rel="noreferrer" target="_blank">privacy policy</a>.
+        We do not send your email, account ID, survey responses, tasks or calendar data in this signal.
+        Clearing storage after it is sent cannot recall it.
+      </p>
       <h2 className="text-base font-medium mt-8 mb-2 text-foreground">Optional beta research</h2>
       <p>
         We remember whether you’ve seen the tutorial invitation in this browser. On our beta page,
@@ -83,7 +100,7 @@ export default function Privacy() {
 
       <h2 className="text-base font-medium mt-8 mb-2 text-foreground">Third-Party Services</h2>
       <p>
-        We share data only with infrastructure providers that operate the
+        Apart from the optional signup measurement described above, we share data with infrastructure providers that operate the
         Service on our behalf, under contracts that limit their use of the
         data:
       </p>
