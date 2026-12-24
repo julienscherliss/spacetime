@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as platform from '@/utils/nativePlatform';
 import { CarryIndicator } from '@/components/CarryIndicator';
 import { DayView } from '@/components/DayView';
 import { normalizeTaskPreferences, useTaskStore } from '@/store/taskStore';
@@ -291,4 +292,75 @@ it('shows the held task with its formatted duration and cancels without scheduli
   expect(useCarryStore.getState().carried).toBeNull();
   expect(library().items[0].id).toBe(id);
   expect(tasks().tasks).toHaveLength(0);
+});
+
+
+const invitation = () => screen.queryByText('Watch Spacetime in action');
+const advanceTime = (ms = 1000) => act(() => vi.advanceTimersByTime(ms));
+
+it('offers videos after a full skip, never after choosing hours, returning, or replaying', () => {
+  const mounted = show();
+  advanceTime();
+  expect(invitation()).toBeNull();
+  fireEvent.click(screen.getByText('Skip'));
+  advanceTime();
+  expect(invitation()).toBeNull();
+  fireEvent.click(screen.getByText('Skip'));
+  advanceTime();
+  expect(invitation()).toBeVisible();
+  expect(document.querySelector('iframe')).toBeNull();
+  fireEvent.click(invitation()!);
+  expect(invitation()).toBeNull();
+  expect(screen.getByTitle(/Starting with Space/)).toBeVisible();
+  fireEvent.keyDown(document, {key: 'Escape'});
+  expect(screen.queryByRole('dialog')).toBeNull();
+  mounted.unmount();
+  show();
+  advanceTime(4000);
+  expect(invitation()).toBeNull();
+  act(() => { guide().reset(); guide().dismiss(); });
+  advanceTime(4000);
+  expect(invitation()).toBeNull();
+});
+
+it('waits for the completion message and the schedule to clear, then allows dismissal', () => {
+  show();
+  act(() => { guide().finishHours(); guide().skipPractice(); });
+  advanceTime();
+  expect(invitation()).toBeNull();
+  act(() => { guide().scheduledFromSpace(false); guide().plannedTomorrow(); });
+  expect(screen.getByText('You’re all set.')).toBeVisible();
+  advanceTime(2000);
+  expect(invitation()).toBeNull();
+  act(() => library().setPanelOpen(true));
+  advanceTime(3000);
+  expect(invitation()).toBeNull();
+  act(() => library().setPanelOpen(false));
+  advanceTime();
+  expect(invitation()).toBeVisible();
+  fireEvent.click(screen.getByLabelText('Dismiss tutorial invitation'));
+  advanceTime(4000);
+  expect(invitation()).toBeNull();
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(guide().lessons?.enabled).toBe(true);
+});
+
+it('keeps the invitation scoped to the current account and opens the native playlist directly', () => {
+  vi.spyOn(platform, 'isNativePlatform').mockReturnValue(true);
+  const view = show();
+  act(() => guide().dismiss());
+  view.rerender(<TutorialAccountContext.Provider value={{ id: 'existing', createdAt: '2025-10-01' }}>
+    <TutorialRoot/>
+  </TutorialAccountContext.Provider>);
+  advanceTime();
+  expect(invitation()).toBeNull();
+  view.rerender(<TutorialAccountContext.Provider value={{ ...account, id: 'another-new' }}>
+    <TutorialRoot/>
+  </TutorialAccountContext.Provider>);
+  act(() => guide().dismiss());
+  advanceTime();
+  expect(screen.getByRole('link', {name: 'Watch Spacetime in action'})).toHaveAttribute('href',
+    'https://www.youtube.com/playlist?list=PLdUkKq75g4EY');
+  fireEvent.keyDown(window, {key:'Escape'});
+  expect(invitation()).toBeNull();
 });

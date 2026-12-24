@@ -9,7 +9,7 @@ export const adminExample: HealthMetrics = {
   userHealth: {
     totalUsers:24, newUsers24h:2, newUsers7d:8, dau:9, wau:19, retentionPct:58,
     avgTasksPerUser:28, dormantPct:21, activeUsers:22, paidUsers:12, lifetimeUsers:4,
-    trialUsers:6, monthlyRevenue:30,
+    trialUsers:6, foundingUsers:8, unpricedUsers:0, monthlyRevenue:36.5,
     dauOverTime:series([3,5,4,6,6,4,6,7,6,8,10,7,8,9]),
     newUsersOverTime:series([0,1,1,0,2,1,0,1,2,0,1,1,1,2]),
   },

@@ -43,7 +43,7 @@
 .sub-panel p, .sub-panel small { color: var(--sub-dim); }
 .sub-panel fieldset { margin: 24px 0; border-top: var(--sub-rule); min-width: 0; }
 .sub-panel label { cursor: pointer; gap: 12px; border-bottom: var(--sub-rule); min-height: 68px; }
-.sub-panel label span:last-child { margin-left: auto; font-variant-numeric: tabular-nums; }
+.sub-panel label .sub-price { text-align: right; margin-left: auto; font-variant-numeric: tabular-nums; }
 .sub-panel small { display: block; font-size: 13px; }
 .sub-panel input[type=radio] { width: 18px; height: 18px; accent-color: var(--sub-ink); cursor: pointer; }
 .dark .sub-panel input[type=radio] { color-scheme: dark; }
@@ -77,3 +77,15 @@
 .sub-panel .sub-privacy { margin-top: 16px; font-size: 14px; color: var(--sub-dim); }
 .sub-panel .sub-privacy button { margin-right: 12px; }
 .sub-panel .sub-checkin-date { margin-top: 12px; font-size: 15px; }
+.sub-panel .founding-offer { margin-top: 20px; }
+.sub-panel .founding-offer strong { font-weight: 500; font-size: 18px; letter-spacing: -.035em; }
+.sub-panel .founding-offer p { margin-top: 4px; font-size: 14px; text-wrap: pretty; }
+.sub-panel .founding-offer + fieldset { margin-top: 16px; }
+
+@media (max-height: 760px) {
+  .sub-panel :is(h1,h2) { margin-top: 16px; }
+  .sub-panel label { min-height: 60px; }
+  .sub-panel .founding-offer { margin-top: 14px; }
+  .sub-panel fieldset { margin-bottom: 18px; }
+  .sub-panel .sub-start { margin-bottom: 4px; }
+}

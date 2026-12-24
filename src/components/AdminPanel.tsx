@@ -37,6 +37,8 @@ export interface HealthMetrics {
     newUsersOverTime: { date: string; value: number }[];
     activeUsers: number;
     paidUsers: number;
+    foundingUsers?: number;
+    unpricedUsers?: number;
     lifetimeUsers: number;
     trialUsers: number;
     monthlyRevenue: number;
@@ -205,8 +207,9 @@ function Overview({ metrics: m }: { metrics: HealthMetrics }) {
     <section>
       <h3>Subscriptions</h3>
       <dl>
-        <Metric label="Monthly revenue" value={`$${users.monthlyRevenue}`} detail="Estimated from plan prices" />
-        <Metric label="Paid subscribers" value={users.paidUsers} detail={`${users.lifetimeUsers} lifetime accounts excluded`} />
+        <Metric label="Monthly revenue" value={`$${users.monthlyRevenue.toFixed(2)}`} detail={users.unpricedUsers
+          ? `Estimated · ${users.unpricedUsers} without a verified USD rate excluded` : 'Estimated from plan prices'} />
+        <Metric label="Paid subscribers" value={users.paidUsers} detail={users.foundingUsers == null ? `${users.lifetimeUsers} lifetime accounts excluded` : `${users.foundingUsers} on founding rates`} />
         <Metric label="Current trials" value={users.trialUsers} detail={`${users.activeUsers} active or in trial`} />
       </dl>
     </section>

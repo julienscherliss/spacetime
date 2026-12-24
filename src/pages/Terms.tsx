@@ -2,7 +2,7 @@ import { LegalLayout } from './LegalLayout';
 
 export default function Terms() {
   return (
-    <LegalLayout title="Terms of Service" updated="Updated May 9, 2026">
+    <LegalLayout title="Terms of Service" updated="Updated December 24, 2026">
       <p>
         Welcome to Spacetime. These Terms of Service ("Terms") are a binding
         agreement between you and Spacetime ("we", "us", or "our") and govern
@@ -59,6 +59,15 @@ export default function Terms() {
         purchased directly from us renew automatically at the end of each
         billing period until you cancel; you can cancel at any time and
         will retain access through the end of the paid period.
+      </p>
+
+      <p>
+        Founding pricing applies to paid web and Mac subscriptions started through
+        February 28, 2027 (Pacific time). A free trial alone does not reserve this rate.
+        If you open checkout before the deadline, you can finish at the quoted price
+        until that checkout expires. Billing starts when you subscribe, even during
+        a trial. Your founding rate continues while your subscription stays active.
+        If it expires, a new subscription uses the then-current price.
       </p>
 
       <h2 className="text-base font-medium mt-8 mb-2 text-foreground">Beta and preview features</h2>

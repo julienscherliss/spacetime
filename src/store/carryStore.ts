@@ -1,3 +1,4 @@
+import { taskHaptic } from '@/native/taskHaptics';
 import { create } from 'zustand';
 import { playUISound } from '@/utils/soundEngine';
 import type { Task } from '@/store/taskStore';
@@ -60,14 +61,15 @@ export const useCarryStore = create<CarryState>((set, get) => ({
 
 export function pickUpScheduledTask(task: Task) {
   if (useCarryStore.getState().carried || task.id.startsWith('lib:')) return;
-  navigator.vibrate?.(30);
+  taskHaptic('pickup');
   useCarryStore.getState().pickup({
     taskId: task.id, title: task.title, duration: task.duration || 30,
     fromDate: task.date, fromTime: task.time, pickedUpAt: Date.now(),
   });
 }
 
-export function pickUpLimboTask(task: Task) {
+export function pickUpLimboTask(task: Task, feedback = true) {
+  if (feedback) taskHaptic('pickup');
   useCarryStore.getState().pickup({
     taskId: task.id,
     title: task.title,

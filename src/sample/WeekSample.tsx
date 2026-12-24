@@ -79,6 +79,8 @@ function PreviewSubscription() {
     status: paid ? scenario === 'cancelling' ? 'cancelling' : 'active' : 'trialing',
     payment_source: paid ? apple ? 'apple_iap' : 'stripe' : null,
     stripe_subscription_id: paid && !apple ? 'sample' : null,
+    billing_environment: paid && !apple ? 'live' : null,
+    billing_rate: paid && !apple ? 'founding' : null,
     current_period_end: paid ? daysFromNow(6) : null, trial_end: daysFromNow(expired || paid ? -1 : 7),
     plan: paid ? 'yearly' : null, lifetime_access: false,
   };
@@ -237,6 +239,7 @@ if (reminders || listLayout) {
 useBillingStore.setState({ loaded:true });
 const inbox: [string,number][] = listLayout ? [['Order clay',15],['Send proof sheet',30]] : [['Update profile',30],['Order mini split',15],['Send invoice',15],['Call Grant',15]];
 useLibraryStore.setState({
+  hideAvailable: true,
   categories: reminders ? [...sampleCategories, { value: 'meetings', label: 'Meetings' }] : sampleCategories,
   items: emptyPreview
     ? []

@@ -1,3 +1,4 @@
+import { taskHaptic } from '@/native/taskHaptics';
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
@@ -111,7 +112,7 @@ export function InventoryDropZones() {
 
     // Sound + haptic feedback
     playUISound('blip');
-    if (navigator.vibrate) navigator.vibrate(30);
+    taskHaptic('placed');
     
     useScheduledDragStore.getState().endDrag();
   }, []);

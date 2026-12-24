@@ -1,86 +1,147 @@
-import {useEffect, useRef, useState} from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as Dialog from '@radix-ui/react-dialog';
-import {ArrowUpRight, BookOpen, Play, X} from 'lucide-react';
-import {milestone} from './events';
+import { ArrowUpRight, Play, X } from 'lucide-react';
+import { isElectron, isNativePlatform } from '@/utils/nativePlatform';
+import { milestone } from './events';
+import { useTutorialStore } from '@/tutorial/tutorialStore';
 import './tutorial.css';
 
-const seen = 'spacetime.tutorial-series.seen.v1';
-// Paste the playlist ID here via the build environment when the series is public.
-const id = import.meta.env.VITE_TUTORIAL_PLAYLIST_ID?.trim();
-const playlist = id && /^[\w-]{10,100}$/.test(id) ? 'https://www.youtube.com/playlist?list='+id : null;
+const playlistId = 'PLdUkKq75g4EY';
+const playlist = 'https://www.youtube.com/playlist?list=' + playlistId;
 
-const lessons = [
-  ['Start with Space', 'Open Space and enter “Swim 45m”. You can give a task a duration now and choose a time later.'],
-  ['Plan your day', 'Drag Swim from Space into an open spot in Day. Drag the right edge of the block to change its length.'],
-  ['Build a routine', 'Open Swim, then choose Weekly under Repeat. Select your swim days and turn on Routine to hide or show them together.'],
-];
+// Published order on @launchspacetime. Keep the menu local so a visit never
+// requires a YouTube API key or a third-party request before opening it.
+const episodes = [
+  ['pfsTjYcdjMs', 'Starting with Space', '1:22'],
+  ['Sc3dTt46GSM', 'Planning your day', '1:20'],
+  ['VgyE8ce-e3U', 'Building routines', '1:12'],
+  ['HlyYteJGwH0', 'Working in Focus', '1:19'],
+  ['2rvHRfHgbTc', 'Organizing with tags', '1:31'],
+  ['3WJqxrR6H3M', 'Planning your week', '1:35'],
+  ['Wac2yEUJafI', 'When plans change', '1:29'],
+  ['408NAZbZrys', 'Looking back with Insights', '1:58'],
+  ['Fm-qvJqT2So', 'Making time for what matters', '1:41'],
+  ['2mX3lsJfvAM', 'Connecting your calendar', '1:19'],
+] as const;
 
-export function TutorialSeries({location,onPractice}:{location:'invite'|'help'|'footer';onPractice?:()=>void}) {
-  const [open,setOpen]=useState(false);
-  const [visible,setVisible]=useState(false);
-  const walkthrough=useRef<HTMLElement|null>(null);
-  const invite=location==='invite';
-  useEffect(()=>{
-    if (!invite) return;
-    const timer=setTimeout(()=>{
-      if(document.querySelector('[role="dialog"]')) return;
-      try {
-        if (localStorage.getItem(seen)) return;
-        localStorage.setItem(seen,'1');
-        setVisible(true);
-      } catch { /* Help is always available. */ }
-    },1000);
-    return ()=>clearTimeout(timer);
-  },[invite]);
-  useEffect(()=>{
-    if (!visible || open) return;
-    const close=(e:KeyboardEvent)=>{ if(e.key==='Escape') setVisible(false); };
-    window.addEventListener('keydown',close);
-    return ()=>window.removeEventListener('keydown',close);
-  },[visible,open]);
-  if (invite && !visible) return null;
-  const show = () => { milestone('tutorials'); setOpen(true); };
-  const close = () => { setOpen(false); setVisible(false); };
-  const play = <span className="series-play">{playlist ? <Play size={15} strokeWidth={1.6} fill="currentColor" /> : <BookOpen size={18} strokeWidth={1.6} />}</span>;
-  return <Dialog.Root open={open} onOpenChange={value=>value ? show() : close()}>
-    {invite ? <aside className="series-invite" aria-label="Spacetime tutorials">
-      <Dialog.Trigger type="button" className="series-preview">{play}<span><strong>Spacetime tutorials</strong>
-        <small>{playlist?'Explore the video series':'Try three quick lessons'}</small></span></Dialog.Trigger>
-      <button aria-label="Dismiss tutorial invitation" onClick={close}><X size={17} /></button>
-    </aside> : <Dialog.Trigger type="button" className={location==='help'?'series-help':'series-footer'}>
-      {location==='help' && play}Spacetime tutorials{location==='help' && <ArrowUpRight size={16}/>}
-    </Dialog.Trigger>}
+function TutorialPlayer() {
+  const [selected, setSelected] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  function choose(index: number) {
+    setSelected(index);
+    // In landscape the whole dialog scrolls. Bring the player back into view.
+    if (dialog.current?.scrollTop) dialog.current.scrollTop = 0;
+  }
+  const [id, title] = episodes[selected];
+  return (
     <Dialog.Portal>
       <Dialog.Overlay className="series-shade" />
-      <Dialog.Content className="series-dialog" onCloseAutoFocus={event=>{
-        // Restore focus to the trigger for a dismissal, but keep a deliberate
-        // in-page jump from snapping back to the footer.
-        const target=walkthrough.current;
-        walkthrough.current=null;
-        if (!target?.isConnected) return;
-        event.preventDefault();
-        target.focus({preventScroll:true});
-        target.scrollIntoView({block:'start'});
-      }}>
-        <div className="series-top">{play}<Dialog.Close aria-label="Close tutorials"><X size={20}/></Dialog.Close></div>
-        <Dialog.Title>Spacetime tutorials</Dialog.Title>
-        <Dialog.Description>{playlist?'Learn the basics, one short video at a time.':'Start with one task. Open a lesson to try it.'}</Dialog.Description>
-        <ol>{lessons.map(([title,tip],i)=>
-          <li key={title}>
-            <details>
-              <summary><span>0{i+1}</span>{title}</summary>
-              <p>{tip}</p>
-            </details>
-          </li>)}</ol>
-        {playlist ? <a href={playlist} target="_blank" rel="noreferrer" className="series-next">Watch on YouTube <ArrowUpRight size={17}/></a>
-          : onPractice ? <button className="series-next" onClick={()=>{close();onPractice();}}>Practice the basics</button>
-          : document.getElementById('how') ? <a className="series-next" href="#how" onClick={event=>{
-            if(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-            walkthrough.current=document.getElementById('how');
-            close();
-          }}>See how it works</a> : null}
-        <Dialog.Close className="series-later">Maybe later</Dialog.Close>
+      <Dialog.Content ref={dialog} className="series-dialog"
+        onOpenAutoFocus={event => {
+          event.preventDefault();
+          heading.current?.focus({ preventScroll: true });
+        }}>
+        <div className="series-top">
+          <Dialog.Title ref={heading} tabIndex={-1}>Spacetime tutorials</Dialog.Title>
+          <a href={'https://www.youtube.com/watch?v=' + id + '&list=' + playlistId}
+            target="_blank" rel="noreferrer" aria-label={'Watch ' + title + ' on YouTube'}>
+            <span>Open on</span> YouTube <ArrowUpRight size={15} />
+          </a>
+          <Dialog.Close aria-label="Close tutorials"><X size={20} strokeWidth={1.6}/></Dialog.Close>
+        </div>
+        <Dialog.Description className="sr-only">Choose a desktop tutorial to watch here, or open it on YouTube.</Dialog.Description>
+        <iframe key={id} title={'Spacetime tutorial · ' + title}
+          src={'https://www.youtube-nocookie.com/embed/' + id + '?playsinline=1&rel=0'}
+          referrerPolicy="strict-origin-when-cross-origin"
+          allow="encrypted-media; picture-in-picture; fullscreen" allowFullScreen />
+        <div className="series-lessons">
+          <ol aria-label="Desktop tutorials">
+            {episodes.map(([video, name, duration], i) => (
+              <li key={video}>
+                <button type="button" aria-current={i === selected ? 'true' : undefined}
+                  onClick={() => choose(i)}>
+                  <span className="series-index">{String(i + 1).padStart(2, '0')}</span>
+                  <span>{name}</span>
+                  {i === selected && <Play size={12} fill="currentColor" aria-hidden="true" />}
+                  <span className="series-duration">{duration}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+          <a href={playlist} target="_blank" rel="noreferrer">Full playlist on YouTube <ArrowUpRight size={15} /></a>
+        </div>
       </Dialog.Content>
     </Dialog.Portal>
-  </Dialog.Root>;
+  );
+}
+
+function dismissInvite() {
+  useTutorialStore.setState({ seriesPending: false });
+}
+
+function PlayIcon() {
+  return <span className="series-play"><Play size={14} fill="currentColor" aria-hidden="true" /></span>;
+}
+
+// Permanent links stay available regardless of onboarding progress.
+export function TutorialSeries({ location }: { location: 'help' | 'footer' }) {
+  const help = location === 'help';
+  const label = <>{help && <PlayIcon />}Spacetime tutorials{help && <ArrowUpRight size={16} />}</>;
+  const className = help ? 'series-help' : 'series-footer';
+  function viewed() {
+    if (help) dismissInvite();
+    milestone('tutorials');
+  }
+  // Installed apps open the playlist in the system browser or YouTube.
+  if (isNativePlatform() || isElectron()) return (
+    <a className={className} href={playlist} target="_blank" rel="noreferrer" onClick={viewed}>{label}</a>
+  );
+  return (
+    <Dialog.Root onOpenChange={open => { if (open) viewed(); }}>
+      <Dialog.Trigger className={className}>{label}</Dialog.Trigger>
+      <TutorialPlayer />
+    </Dialog.Root>
+  );
+}
+
+export function TutorialInvitation({ paused }: { paused: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    if (paused || open) return;
+    const timer = window.setTimeout(() => setReady(true), 800);
+    return () => window.clearTimeout(timer);
+  }, [paused, open]);
+
+  useEffect(() => {
+    if (!ready || paused || open) return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) dismissInvite();
+    };
+    window.addEventListener('keydown', dismiss);
+    return () => window.removeEventListener('keydown', dismiss);
+  }, [ready, paused, open]);
+
+  if (open) return (
+    <Dialog.Root open onOpenChange={next => { if (!next) dismissInvite(); }}>
+      <TutorialPlayer />
+    </Dialog.Root>
+  );
+  if (!ready || paused) return null;
+
+  const label = <><PlayIcon />Watch Spacetime in action</>;
+  return createPortal(
+    <aside className="series-invite" aria-label="Spacetime tutorials">
+      {isNativePlatform() || isElectron()
+        ? <a className="series-preview" href={playlist} target="_blank" rel="noreferrer"
+            onClick={() => { milestone('tutorials'); dismissInvite(); }}>{label}</a>
+        : <button type="button" className="series-preview" aria-haspopup="dialog"
+            onClick={() => { milestone('tutorials'); setOpen(true); }}>{label}</button>}
+      <button type="button" aria-label="Dismiss tutorial invitation" onClick={dismissInvite}>
+        <X size={17} />
+      </button>
+    </aside>, document.body);
 }

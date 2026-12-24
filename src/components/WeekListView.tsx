@@ -1,3 +1,4 @@
+import { taskHaptic } from '@/native/taskHaptics';
 import { ScheduleRows } from './ScheduleRows';
 import { useScheduleMotion } from '@/hooks/useScheduleMotion';
 import { useTaskRowPress } from '@/hooks/useTaskRowPress';
@@ -97,7 +98,7 @@ export function WeekListView() {
       const task = tasks.find(t => t.id === taskId);
       if (task?.completed) useTaskStore.getState().uncompleteTask(taskId);
       else useTaskStore.getState().completeTask(taskId);
-      if (navigator.vibrate) navigator.vibrate(20);
+      taskHaptic('complete');
       return;
     }
     lastTapRef.current = { id: taskId, time: now };

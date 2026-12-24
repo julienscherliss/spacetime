@@ -2,6 +2,7 @@ import {afterEach,describe,expect,it,vi} from 'vitest';
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {campaign,retention,weekTwo,type Person} from '@/beta/model';
 import {listenBeta,taskMilestone} from '@/beta/events';
+import * as platform from '@/utils/nativePlatform';
 import {TutorialSeries} from '@/beta/TutorialSeries';
 import {BetaSignup} from '@/beta/BetaSignup';
 import type {Task} from '@/store/taskStore';
@@ -10,7 +11,6 @@ afterEach(()=>{
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
-  localStorage.removeItem('spacetime.tutorial-series.seen.v1');
 });
 describe('Beta research',()=>{
   it('only accepts simple campaign codes and ignores sensitive query strings',()=>{
@@ -66,33 +66,44 @@ describe('Beta research',()=>{
     })));
     expect(onSkip).not.toHaveBeenCalled();
   });
-  it('keeps focus on the walkthrough after following the footer tutorial link',async()=>{
-    const scroll=vi.fn();
-    render(<><section id="how" tabIndex={-1} ref={node=>{ if(node) node.scrollIntoView=scroll; }}/>
-      <TutorialSeries location="footer"/></>);
-    fireEvent.click(screen.getByRole('button',{name:'Spacetime tutorials'}));
-    fireEvent.click(screen.getByRole('link',{name:'See how it works'}));
-    await waitFor(()=>expect(document.getElementById('how')).toHaveFocus());
-    expect(scroll).toHaveBeenCalledWith({block:'start'});
-  });
-  it('shows the invitation once, supports Escape, and keeps the series in Help',()=>{
-    vi.useFakeTimers();
-    const first=render(<TutorialSeries location="invite"/>);
-    act(()=>vi.advanceTimersByTime(1001));
-    expect(screen.getByLabelText('Dismiss tutorial invitation')).toBeInTheDocument();
-    fireEvent.keyDown(window,{key:'Escape'});
-    first.unmount();
-    const second=render(<TutorialSeries location="invite"/>);
-    act(()=>vi.advanceTimersByTime(1001));
-    expect(screen.queryByLabelText('Dismiss tutorial invitation')).toBeNull();
-    second.unmount();
-    render(<TutorialSeries location="help"/>);
-    fireEvent.click(screen.getByRole('button',{name:'Spacetime tutorials'}));
+  it('loads videos only on demand, switches episodes, and returns focus to the footer', async () => {
+    render(<TutorialSeries location="footer"/>);
+    const footer = screen.getByRole('button', { name: 'Spacetime tutorials' });
+    expect(document.querySelector('iframe')).toBeNull();
+    fireEvent.click(footer);
     expect(screen.getByRole('dialog')).toBeVisible();
-    expect(screen.getAllByRole('listitem')).toHaveLength(3);
-    fireEvent.click(screen.getByText('Start with Space'));
-    expect(screen.getByText(/Swim 45m/)).toBeVisible();
-    fireEvent.click(screen.getByRole('button',{name:'Maybe later'}));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('heading')).toHaveFocus();
+    expect(screen.getByTitle(/Starting with Space/)).toHaveAttribute('src',
+      'https://www.youtube-nocookie.com/embed/pfsTjYcdjMs?playsinline=1&rel=0');
+    expect(screen.getAllByRole('listitem')).toHaveLength(10);
+    fireEvent.click(screen.getByRole('button', { name: /Connecting your calendar/ }));
+    expect(screen.getByTitle(/Connecting your calendar/)).toHaveAttribute('src',
+      'https://www.youtube-nocookie.com/embed/2mX3lsJfvAM?playsinline=1&rel=0');
+    expect(screen.getByRole('link', { name: /Watch Connecting/ })).toHaveAttribute('href',
+      'https://www.youtube.com/watch?v=2mX3lsJfvAM&list=PLdUkKq75g4EY');
+    expect(screen.getByRole('link', { name: /Full playlist/ })).toHaveAttribute('href',
+      'https://www.youtube.com/playlist?list=PLdUkKq75g4EY');
+    fireEvent.click(screen.getByRole('button', { name: 'Close tutorials' }));
+    expect(document.querySelector('iframe')).toBeNull();
+    await waitFor(() => expect(footer).toHaveFocus());
+  });
+  it('keeps the public page quiet and the Help player available', () => {
+    vi.useFakeTimers();
+    const landing = render(<TutorialSeries location="footer"/>);
+    act(() => vi.advanceTimersByTime(5000));
+    expect(screen.queryByText('Watch Spacetime in action')).toBeNull();
+    expect(document.querySelector('iframe')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Spacetime tutorials' })).toBeVisible();
+    landing.unmount();
+    render(<TutorialSeries location="help"/>);
+    fireEvent.click(screen.getByRole('button', { name: 'Spacetime tutorials' }));
+    expect(screen.getByTitle(/Starting with Space/)).toBeInTheDocument();
+  });
+  it.each(['isNativePlatform', 'isElectron'] as const)('opens the playlist externally on %s', key => {
+    vi.spyOn(platform, key).mockReturnValue(true);
+    render(<TutorialSeries location="help"/>);
+    expect(screen.getByRole('link', { name: 'Spacetime tutorials' })).toHaveAttribute('href',
+      'https://www.youtube.com/playlist?list=PLdUkKq75g4EY');
+    expect(document.querySelector('iframe')).toBeNull();
   });
 });

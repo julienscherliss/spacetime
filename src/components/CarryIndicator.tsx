@@ -12,7 +12,7 @@ export function CarryIndicator() {
       {carried && (
         <motion.div
           className="paper-carry"
-          initial={{ y: reduced ? 0 : -5, opacity: 0 }}
+          initial={{ y: reduced ? 0 : 5, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: reduced ? 0 : 0.15, ease: 'easeOut' }}

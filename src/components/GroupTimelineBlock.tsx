@@ -1,7 +1,8 @@
+import { taskHaptic } from '@/native/taskHaptics';
 import { useNoonWrap } from '@/hooks/useNoonWrap';
 import { findColumnAtPoint, isSplitDivider, localPlacement, paneStart } from '@/lib/timelineDrop';
 import { TaskResizeEdge, type ResizeStart } from './TaskResizeEdge';
-import { SCHEDULED_PICKUP_MS, bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, TASK_PRESS_SLOP, MOUSE_DRAG_SLOP, touchIntent } from '@/lib/taskPress';
+import { startTaskPressFeedback, SCHEDULED_PICKUP_MS, bindTaskTouchGuard, isDirectTouch, TASK_PRESS_SLOP, MOUSE_DRAG_SLOP, touchIntent } from '@/lib/taskPress';
 import { pickUpScheduledTask, useCarryStore } from '@/store/carryStore';
 import { useRef, useState, useCallback, useEffect } from 'react';
 import { motion } from 'framer-motion';
@@ -86,14 +87,12 @@ export function GroupTimelineBlock({
   const touchGuard = useRef<(() => void) | null>(null);
   const isCarried = useCarryStore(s => s.carried?.taskId === task.id);
   const pickupTimer = useRef<number>();
-  const readyTimer = useRef<number | null>(null);
+  const clearFeedback = useRef<() => void>();
   const releaseGuard = () => {
     noon.stop();
     window.clearTimeout(pickupTimer.current);
     touchGuard.current?.(); touchGuard.current = null;
-    if (readyTimer.current !== null) clearTimeout(readyTimer.current);
-    readyTimer.current = null;
-    if (elRef.current) delete elRef.current.dataset.taskPressReady;
+    clearFeedback.current?.();
   };
   useEffect(() => () => { releaseGuard(); if (useScheduledDragStore.getState().taskId === task.id) useScheduledDragStore.getState().cancel(); }, [task.id]);
   const grabOffsetRef = useRef(0);
@@ -109,11 +108,8 @@ export function GroupTimelineBlock({
       suppressClickRef.current = false;
       const touch = isDirectTouch(e.pointerType);
       pointerStartRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId, touch, startedAt: Date.now() };
+      clearFeedback.current = startTaskPressFeedback(e.currentTarget as HTMLElement, touch);
       if (touch) {
-        readyTimer.current = window.setTimeout(() => {
-          if (elRef.current) elRef.current.dataset.taskPressReady = 'true';
-          navigator.vibrate?.(15);
-        }, TOUCH_DRAG_HOLD_MS);
         touchGuard.current = bindTaskTouchGuard(
           point => {
             const start = pointerStartRef.current;
@@ -169,6 +165,7 @@ export function GroupTimelineBlock({
       if (!s.active) {
         if (distance < (pointerStartRef.current.touch ? TASK_PRESS_SLOP : MOUSE_DRAG_SLOP)) return;
         window.clearTimeout(pickupTimer.current);
+        clearFeedback.current?.();
         useScheduledDragStore.getState().activate();
         dragActivated.current = true;
         suppressClickRef.current = true;
@@ -295,6 +292,7 @@ export function GroupTimelineBlock({
     setConfirming(true);
     window.setTimeout(() => {
       completeGroup(task.id);
+      taskHaptic('complete');
     }, 180);
   };
 

@@ -1,7 +1,6 @@
 import {clearRegistration, paidClick, rememberRegistration} from '@/beta/metaSignup';
 import { TutorialSeries } from '@/beta/TutorialSeries';
 import { enabled as betaEnabled, visit } from '@/beta/research';
-import { isElectron } from '@/utils/nativePlatform';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, Download, Smartphone } from 'lucide-react';
@@ -11,8 +10,10 @@ import { ReportPreview } from '@/components/landing/ImagePreview';
 import { SchedulePreview } from '@/components/landing/SchedulePreview';
 import { Passage } from '@/components/landing/Passage';
 import { TaskWalkthrough } from '@/components/landing/TaskWalkthrough';
-import { isNativePlatform } from '@/utils/nativePlatform';
+import { isIOSNative, isNativePlatform } from '@/utils/nativePlatform';
 import { toast } from 'sonner';
+import { usePlanPrices } from '@/hooks/usePlanPrices';
+import { FoundingOffer, FuturePrice } from '@/components/FoundingOffer';
 import './landing.css';
 
 // Resolved at click-time from the latest GitHub Release of this repo.
@@ -27,6 +28,8 @@ function Brand() {
 export default function Landing({ hero = 'passage', illustration, beta = false }: { beta?: boolean; hero?: Hero; illustration?: ReactNode }) {
   const navigate = useNavigate();
   const native = isNativePlatform();
+  const apple = isIOSNative();
+  const { rate, prices } = usePlanPrices();
   const heading = useRef<HTMLHeadingElement>(null);
   // The two routes share a page. A footer click otherwise leaves the new
   // invitation above the viewport, and the focused link disappears.
@@ -173,19 +176,21 @@ export default function Landing({ hero = 'passage', illustration, beta = false }
         <section className="lp-section lp-pricing" id="pricing">
           <div>
             <h2>Try it free for 7 days.</h2>
-            <p>Everything included. No credit card required. Choose a plan when your trial ends.</p>
+            <p>Everything included. No credit card required. Your trial won’t renew automatically.</p>
             {betaEnabled && !beta && <Link className="lp-offer" to="/beta" onClick={() => visit()}>Earn up to 14 extra days with two optional surveys</Link>}
           </div>
           <div>
-            <div className="lp-plans" role="group" aria-label="Pricing after the trial">
-              <div>Monthly <span>$3 / month</span></div>
-              <div>Yearly <span>$24 / year</span></div>
-            </div>
+            {rate === 'founding' && !apple && <FoundingOffer />}
+            {apple ? <p>See your local subscription prices in the app.</p> : <div className="lp-plans" role="group" aria-label="Pricing after the trial">
+              <div>Monthly <span>{prices.monthly} / month</span>
+                {rate === 'founding' && <FuturePrice plan="monthly" />}</div>
+              <div>Yearly <span>{prices.yearly} / year</span>
+                {rate === 'founding' && <FuturePrice plan="yearly" />}</div>
+            </div>}
             <button className="lp-button" onClick={signUp}>Start free trial <ArrowUpRight /></button>
           </div>
         </section>
       </main>
-      {!native && !isElectron() && <TutorialSeries location="invite" />}
       <footer className="lp-wrap lp-footer">
         <Brand />
         <nav aria-label="Footer">

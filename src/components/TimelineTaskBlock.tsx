@@ -1,10 +1,11 @@
+import { taskHaptic } from '@/native/taskHaptics';
 import { useTaskStudy } from './TaskStudy';
 import { TaskResizeEdge, type ResizeStart } from './TaskResizeEdge';
 import { isPractice, useTutorialStore, WELCOME } from '@/tutorial/tutorialStore';
 import { useTaskTap } from '@/hooks/useTaskTap';
-import { SCHEDULED_PICKUP_MS, bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, MOUSE_DRAG_SLOP, touchIntent, TASK_PRESS_SLOP } from '@/lib/taskPress';
+import { startTaskPressFeedback, SCHEDULED_PICKUP_MS, bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, MOUSE_DRAG_SLOP, touchIntent, TASK_PRESS_SLOP } from '@/lib/taskPress';
 import { motionAllowed } from '@/hooks/useScheduleMotion';
-import { MutableRefObject, useLayoutEffect, useRef, useCallback, useEffect, useState } from 'react';
+import { MutableRefObject, useLayoutEffect, useRef, useCallback, useEffect } from 'react';
 import { Check } from 'lucide-react';
 import { useTimezoneStore, getTodayInTz } from '@/store/timezoneStore';
 import { Task, useTaskStore, isTaskStillRecurring } from '@/store/taskStore';
@@ -181,8 +182,7 @@ export function TimelineTaskBlock({
   const fromHandoffRef = useRef(false);
   const pendingHandoff = useRef(false);
   const pickupTimer = useRef<number>();
-  const readyTimer = useRef<number>();
-  const [dragReady, setDragReady] = useState(false);
+  const clearFeedback = useRef<() => void>();
   const dragActivated = useRef(false);
   const lastProjection = useRef<PointerEvent | null>(null);
   const hover = useRef<{ id: string; x: number; y: number; timer: number; armed: boolean }>();
@@ -195,7 +195,7 @@ export function TimelineTaskBlock({
     touchGuardRef.current = null;
     noon.stop();
     window.clearTimeout(pickupTimer.current);
-    window.clearTimeout(readyTimer.current);
+    clearFeedback.current?.();
     clearHover();
   };
   useEffect(() => () => {
@@ -207,7 +207,7 @@ export function TimelineTaskBlock({
   // pending task press so pinch zoom cannot pick up a task.
   const handleTouchStartMulti = useCallback((e: React.TouchEvent) => {
     if (e.touches.length > 1 && pointerStartRef.current) {
-      releaseTouchGuard(); setDragReady(false);
+      releaseTouchGuard();
       pointerStartRef.current = null;
       if (useScheduledDragStore.getState().taskId === task.id) useScheduledDragStore.getState().cancel();
       dragActivated.current = false;
@@ -229,7 +229,6 @@ export function TimelineTaskBlock({
     releaseTouchGuard();
     dragActivated.current = false;
     lastProjection.current = null;
-    setDragReady(false);
 
     const blockRect = elRef.current?.getBoundingClientRect();
     const grabOffset = blockRect ? e.clientY - blockRect.top + clippedStartPx : 0;
@@ -267,7 +266,7 @@ export function TimelineTaskBlock({
           Math.hypot(point.clientX - start.x, point.clientY - start.y)) === 'drag');
       },
       () => {
-        releaseTouchGuard(); setDragReady(false);
+        releaseTouchGuard();
         pointerStartRef.current = null;
         if (useScheduledDragStore.getState().taskId === task.id) useScheduledDragStore.getState().cancel();
       }, { x: e.clientX, y: e.clientY },
@@ -290,16 +289,12 @@ export function TimelineTaskBlock({
         if (!pointerStartRef.current || drag.active || drag.taskId !== task.id) return;
         pointerStartRef.current = null;
         releaseTouchGuard();
-        setDragReady(false);
         drag.cancel();
         pickUpScheduledTask(task);
       }, SCHEDULED_PICKUP_MS);
     }
-    if (touch && !handoff && task.id !== WELCOME) {
-      readyTimer.current = window.setTimeout(() => {
-        setDragReady(true);
-        navigator.vibrate?.(15);
-      }, TOUCH_DRAG_HOLD_MS);
+    if (!handoff && task.id !== WELCOME) {
+      clearFeedback.current = startTaskPressFeedback(e.currentTarget as HTMLElement, touch, !practice && !task.id.startsWith('lib:'));
     }
   }, [isLocked, isResizingThis, task, practice, dragOffsetRef, handleTaskClick, clippedStartPx]);
 
@@ -369,16 +364,14 @@ export function TimelineTaskBlock({
         const touch = pointerStartRef.current.touch;
         if (touch && touchIntent(elapsed, distance) === 'navigate') {
           releaseTouchGuard();
-          setDragReady(false);
           pointerStartRef.current = null;
           useScheduledDragStore.getState().cancel();
           return;
         }
         if (distance < (touch ? TASK_PRESS_SLOP : MOUSE_DRAG_SLOP)) return;
         window.clearTimeout(pickupTimer.current);
-        window.clearTimeout(readyTimer.current);
+        clearFeedback.current?.();
         dragActivated.current = true;
-        setDragReady(false);
         useScheduledDragStore.getState().activate();
         didDragRef.current = true;
       }
@@ -597,7 +590,6 @@ export function TimelineTaskBlock({
         prev.altKey !== e.altKey || prev.shiftKey !== e.shiftKey)) handleMove(e, true);
       edgeScroll.current?.stop();
       releaseTouchGuard();
-      setDragReady(false);
       if (wasDragging && !findColumnAtPoint(e.clientX, e.clientY, false, useScheduledDragStore.getState())) {
         pointerStartRef.current = null;
         useScheduledDragStore.getState().cancel();
@@ -618,7 +610,6 @@ export function TimelineTaskBlock({
       if (!pointerStartRef.current || e.pointerId !== pointerStartRef.current.pointerId) return;
       edgeScroll.current?.stop();
       releaseTouchGuard();
-      setDragReady(false);
       useScheduledDragStore.getState().cancel();
       pointerStartRef.current = null;
       didDragRef.current = false;
@@ -628,7 +619,6 @@ export function TimelineTaskBlock({
       if (!pointerStartRef.current) return;
       edgeScroll.current?.stop();
       releaseTouchGuard();
-      setDragReady(false);
       pointerStartRef.current = null;
       didDragRef.current = false;
       useScheduledDragStore.getState().cancel();
@@ -654,7 +644,7 @@ export function TimelineTaskBlock({
   useEffect(() => {
     if (dragTaskId !== task.id && !isLocked && pointerStartRef.current) {
       pointerStartRef.current = null;
-      releaseTouchGuard(); setDragReady(false);
+      releaseTouchGuard();
     }
   }, [dragTaskId, task.id, isLocked]);
 
@@ -675,7 +665,7 @@ export function TimelineTaskBlock({
       useTutorialStore.getState().completePractice(task.id);
       return;
     }
-    if (navigator.vibrate) navigator.vibrate(20);
+    taskHaptic('complete');
     if (task.id.startsWith('lib:')) {
       const library = useLibraryStore.getState();
       const id = task.id.slice(4);
@@ -766,8 +756,6 @@ export function TimelineTaskBlock({
           WebkitTouchCallout: 'none',
           userSelect: 'none',
           transition: 'box-shadow 120ms, transform 120ms ease-out',
-          transform: dragReady && !dragActivated.current ? 'translateY(-3px)' : undefined,
-          boxShadow: dragReady && !dragActivated.current ? '0 4px 12px hsl(var(--primary) / 0.12)' : undefined,
         };
         if (touchPadding) {
           Object.assign(baseStyle, {

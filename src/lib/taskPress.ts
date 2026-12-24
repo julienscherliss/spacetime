@@ -1,12 +1,30 @@
+import { taskHaptic } from '@/native/taskHaptics';
+
 // A moving finger is a scroll until it has deliberately rested on a task.
 // These timings are shared by the timeline, agenda, and task-source lists.
 export const TOUCH_DRAG_HOLD_MS = 300;
 // Scheduled tasks need a longer stationary press so a slow drag still wins.
-export const SCHEDULED_PICKUP_MS = 1500;
-export const TOUCH_CARRY_HOLD_MS = 1000;
+export const SCHEDULED_PICKUP_MS = 1200;
 export const TASK_PRESS_SLOP = 8;
 
 export const MOUSE_DRAG_SLOP = 5;
+
+// Only the pressed row fades. Clear immediately on cancellation or drag,
+// including when the initiating row unmounts during a view handoff.
+export function startTaskPressFeedback(target: HTMLElement, touch: boolean, canPickUp = true) {
+  const timer = window.setTimeout(() => {
+    if (canPickUp) {
+      target.style.setProperty('--pickup-fade', (SCHEDULED_PICKUP_MS - TOUCH_DRAG_HOLD_MS) + 'ms');
+      target.dataset.taskPressReady = 'true';
+    }
+    if (touch) taskHaptic('ready');
+  }, TOUCH_DRAG_HOLD_MS);
+  return () => {
+    window.clearTimeout(timer);
+    delete target.dataset.taskPressReady;
+    target.style.removeProperty('--pickup-fade');
+  };
+}
 
 // Let slow swipes win too. Once a finger leaves the resting area before
 // the hold, callers abandon the press for the rest of that gesture.

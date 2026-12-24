@@ -1,4 +1,7 @@
 import { useContext, useEffect, useLayoutEffect } from 'react';
+import { TutorialInvitation } from '@/beta/TutorialSeries';
+import { useCalendarStore } from '@/store/calendarStore';
+import { useQuickAddStore } from '@/store/quickAddStore';
 import { useTaskStore } from '@/store/taskStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useCarryStore } from '@/store/carryStore';
@@ -7,7 +10,7 @@ import { getTodayInTz, useTimezoneStore } from '@/store/timezoneStore';
 import { isLesson } from './spaceLessons';
 import { isPractice, TutorialAccountContext, useTutorialStore } from './tutorialStore';
 
-export function TutorialRoot() {
+export function TutorialRoot({ overlayOpen = false }: { overlayOpen?: boolean }) {
   const account = useContext(TutorialAccountContext);
   const active = useTutorialStore(s => s.active);
   const replay = useTutorialStore(s => s.replay);
@@ -15,6 +18,7 @@ export function TutorialRoot() {
   const step = useTutorialStore(s => s.step);
   const movedTo = useTutorialStore(s => s.movedTo);
   const justFinished = useTutorialStore(s => s.justFinished);
+  const seriesPending = useTutorialStore(s => s.seriesPending);
   const { id, createdAt, preview } = account ?? {};
 
   // AuthGuard provides this context only after the current account has loaded.
@@ -57,5 +61,20 @@ export function TutorialRoot() {
     return () => clearTimeout(timer);
   }, [justFinished]);
 
-  return null;
+  return id && seriesPending && !active && !justFinished
+    ? <FirstGuideInvitation key={id} overlayOpen={overlayOpen} />
+    : null;
+}
+
+// Keep calendar and task subscriptions out of the public landing page.
+function FirstGuideInvitation({ overlayOpen }: { overlayOpen: boolean }) {
+  const library = useLibraryStore(s => s.panelOpen);
+  const calendar = useCalendarStore(s => s.panelOpen);
+  const editing = useTaskStore(s => !!s.editingTaskId);
+  const adding = useQuickAddStore(s => s.open);
+  const carrying = useCarryStore(s => !!s.carried);
+  const dragging = useScheduledDragStore(s => !!s.taskId);
+  const paused = overlayOpen || library || calendar || editing || adding || carrying || dragging;
+
+  return <TutorialInvitation paused={paused} />;
 }

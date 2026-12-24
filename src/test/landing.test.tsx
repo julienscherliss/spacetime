@@ -71,8 +71,15 @@ describe('Public landing page', () => {
   });
 
   it('shows both prices without requiring a choice and keeps sign-in separate', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-03-01T07:59:59Z'));
     openLanding();
-    expect(screen.getByRole('group', { name: 'Pricing after the trial' })).toHaveTextContent('$3 / monthYearly $24 / year');
+    expect(screen.getByText('Founding member pricing')).toBeVisible();
+    expect(screen.getByText(/February 28, 2027/)).toBeVisible();
+    expect(screen.getByText('$5 from March 1')).toBeVisible();
+    expect(screen.getByText('$39 from March 1')).toBeVisible();
+    const prices = within(screen.getByRole('group', { name: 'Pricing after the trial' }));
+    expect(prices.getByText('$3 / month')).toBeVisible();
+    expect(prices.getByText('$24 / year')).toBeVisible();
     expect(screen.queryByRole('button', { name: /Monthly/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Start free trial' }));
     expect(screen.getByText('signup')).toBeInTheDocument();
@@ -80,6 +87,16 @@ describe('Public landing page', () => {
     openLanding();
     fireEvent.click(screen.getByRole('link', { name: 'Sign in' }));
     expect(screen.getByText('login')).toBeInTheDocument();
+  });
+
+  it('removes founding copy at midnight Pacific on a resumed page', () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-02-28T10:00:00Z'));
+    openLanding();
+    expect(screen.getByText('Founding member pricing')).toBeVisible();
+    now.mockReturnValue(Date.parse('2027-03-01T08:00:00Z'));
+    fireEvent.focus(window);
+    expect(screen.queryByText('Founding member pricing')).toBeNull();
+    expect(screen.getByRole('group', { name: 'Pricing after the trial' })).toHaveTextContent('$5 / monthYearly $39 / year');
   });
 
   it.each([undefined, '  ', 'https://example.org'])('keeps web signup available when the TestFlight code is absent or invalid (%s)', code => {

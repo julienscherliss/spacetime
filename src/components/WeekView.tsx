@@ -1,3 +1,4 @@
+import { TASK_PRESS_SLOP, TOUCH_DRAG_HOLD_MS } from '@/lib/taskPress';
 import { useScheduleMotion } from '@/hooks/useScheduleMotion';
 import { ScheduleRail } from './ScheduleRail';
 import { LimboPreview } from './LimboPreview';
@@ -43,7 +44,7 @@ export function WeekView() {
   const {weekOffset, setWeekOffset, dayShift, setDayShift} = useWeekPosition(isMobile);
   const showCompletedTasks = useTimezoneStore((s) => s.showCompletedTasks);
 
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number; edgeStart?: number; dx?: number } | null>(null);
   const [swipeOffset, setSwipeOffset] = useState(0);
   const [swiping, setSwiping] = useState(false);
 
@@ -224,7 +225,10 @@ export function WeekView() {
       resetSwipeGesture();
       return;
     }
-    touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    touchStartRef.current = {
+      x: e.touches[0].clientX, y: e.touches[0].clientY,
+      edgeStart: (e.target as Element).closest('[data-task-resize]') ? Date.now() : undefined,
+    };
   }, [isNavigationGestureBlocked, resetSwipeGesture]);
 
   const handleTouchMove = useCallback((e: React.TouchEvent) => {
@@ -232,13 +236,20 @@ export function WeekView() {
       resetSwipeGesture();
       return;
     }
-    if (!touchStartRef.current || e.touches.length !== 1) return;
-    const dx = e.touches[0].clientX - touchStartRef.current.x;
-    const dy = e.touches[0].clientY - touchStartRef.current.y;
-    if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 10) {
-      setSwiping(true);
-      setSwipeOffset(dx);
+    const start = touchStartRef.current;
+    if (!start || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - start.x;
+    const dy = e.touches[0].clientY - start.y;
+    // A vertical scroll or an armed edge owns the rest of the gesture,
+    // even if the finger later travels horizontally across several days.
+    if (start.dx === undefined) {
+      if (start.edgeStart !== undefined && Date.now() - start.edgeStart >= TOUCH_DRAG_HOLD_MS) return resetSwipeGesture();
+      if (Math.hypot(dx, dy) < TASK_PRESS_SLOP) return;
+      if (Math.abs(dx) <= Math.abs(dy)) return resetSwipeGesture();
     }
+    start.dx = dx;
+    setSwiping(true);
+    setSwipeOffset(dx);
   }, [isNavigationGestureBlocked, resetSwipeGesture]);
 
   const handleTouchEnd = useCallback((e: React.TouchEvent) => {
@@ -246,15 +257,16 @@ export function WeekView() {
       resetSwipeGesture();
       return;
     }
-    if (Math.abs(swipeOffset) > 60) {
-      if (swipeOffset > 0) {
+    const dx = touchStartRef.current?.dx ?? 0;
+    if (Math.abs(dx) > 60) {
+      if (dx > 0) {
         setWeekOffset(o => o - 1);
       } else {
         setWeekOffset(o => o + 1);
       }
     }
     resetSwipeGesture();
-  }, [isNavigationGestureBlocked, resetSwipeGesture, swipeOffset]);
+  }, [isNavigationGestureBlocked, resetSwipeGesture, setWeekOffset]);
 
   const goToCurrentWeek = () => { setWeekOffset(0); setDayShift(0); };
   const isCurrentWeek = weekOffset === 0;

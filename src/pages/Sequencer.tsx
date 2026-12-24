@@ -1,4 +1,4 @@
-import { bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, TOUCH_CARRY_HOLD_MS, TASK_PRESS_SLOP } from '@/lib/taskPress';
+import { bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, SCHEDULED_PICKUP_MS, TASK_PRESS_SLOP } from '@/lib/taskPress';
 import { useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { AppNav } from '@/components/AppNav';
 import { useTaskStore, type Task } from '@/store/taskStore';
@@ -36,7 +36,7 @@ const LABEL_COL_W = 46;
 //   PICKUP_START_MS + FILL_MS: pickup commits → task goes into inventory
 const LOCK_MS = TOUCH_DRAG_HOLD_MS;
 const PICKUP_START_MS = 500;
-const PICKUP_FILL_MS = TOUCH_CARRY_HOLD_MS - PICKUP_START_MS;
+const PICKUP_FILL_MS = SCHEDULED_PICKUP_MS - PICKUP_START_MS;
 const MOVE_THRESHOLD_PX = TASK_PRESS_SLOP;
 
 // Day window is configurable via Settings → Advanced. These mirror the store

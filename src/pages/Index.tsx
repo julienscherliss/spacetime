@@ -279,7 +279,7 @@ const Index = ({ initialSettingsOpen }: ScheduleProps) => {
   return (
     <div className="app-workspace min-h-screen bg-background pb-16 sm:pb-0" data-library-sidebar-open={librarySidebarOpen}>
       <AppNav />
-      <TutorialRoot />
+      <TutorialRoot overlayOpen={anyOverlayOpen} />
 
 
       <div ref={viewMotion} key={viewMode}>

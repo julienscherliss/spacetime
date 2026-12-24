@@ -1,5 +1,5 @@
 import { useEffect, useRef, type PointerEvent, type MouseEvent } from 'react';
-import { SCHEDULED_PICKUP_MS, bindTaskTouchGuard, bridgeTaskTouchHandoff, isDirectTouch, touchIntent, MOUSE_DRAG_SLOP, TASK_PRESS_SLOP, TOUCH_DRAG_HOLD_MS } from '@/lib/taskPress';
+import { startTaskPressFeedback, SCHEDULED_PICKUP_MS, bindTaskTouchGuard, bridgeTaskTouchHandoff, isDirectTouch, MOUSE_DRAG_SLOP, TASK_PRESS_SLOP, TOUCH_DRAG_HOLD_MS } from '@/lib/taskPress';
 import { useCarryStore } from '@/store/carryStore';
 
 // Shared by calendar agenda and Day/Week list rows. A stationary hold picks up the row.
@@ -17,21 +17,16 @@ export function useTaskRowPress(resetKey: string | null) {
     const { clientX, clientY, pointerId, pointerType, currentTarget } = event;
     const touch = isDirectTouch(pointerType);
     const start = Date.now();
-    let armed = !touch;
+    const armed = () => !touch || Date.now() - start >= TOUCH_DRAG_HOLD_MS;
     let removeGuard: (() => void) | undefined;
-    const arm = touch && onDrag ? window.setTimeout(() => {
-      armed = true;
-      currentTarget.dataset.taskPressReady = 'true';
-      navigator.vibrate?.(15);
-    }, TOUCH_DRAG_HOLD_MS) : undefined;
+    const clearFeedback = startTaskPressFeedback(currentTarget, touch);
     const carry = window.setTimeout(() => {
       suppressTap.current = true;
       cleanup();
       if (!useCarryStore.getState().carried) onCarry();
     }, SCHEDULED_PICKUP_MS);
     function cleanup() {
-      clearTimeout(arm); clearTimeout(carry);
-      delete currentTarget.dataset.taskPressReady;
+      clearFeedback(); clearTimeout(carry);
       removeGuard?.();
       window.removeEventListener('blur', cancel);
       window.removeEventListener('keydown', escape);
@@ -46,7 +41,7 @@ export function useTaskRowPress(resetKey: string | null) {
       const distance = Math.hypot(ev.clientX - clientX, ev.clientY - clientY);
       if (ev.pointerId !== pointerId || distance < (touch ? TASK_PRESS_SLOP : MOUSE_DRAG_SLOP)) return;
       suppressTap.current = true;
-      const canDrag = Boolean(onDrag && (!touch || armed || touchIntent(Date.now() - start, distance) === 'drag'));
+      const canDrag = Boolean(onDrag && armed());
       cleanup();
       if (canDrag) {
         if (touch) bridgeTaskTouchHandoff(pointerId);
@@ -55,14 +50,13 @@ export function useTaskRowPress(resetKey: string | null) {
     }
     function finish(ev: globalThis.PointerEvent) {
       if (ev.pointerId !== pointerId) return;
-      if (ev.type === 'pointercancel' || (touch && armed)) suppressTap.current = true;
+      if (ev.type === 'pointercancel' || (touch && armed())) suppressTap.current = true;
       cleanup();
     }
     cleanupRef.current = cleanup;
     window.addEventListener('blur', cancel);
     window.addEventListener('keydown', escape);
-    if (touch) removeGuard = bindTaskTouchGuard(point => Boolean(onDrag) && (armed ||
-      touchIntent(Date.now() - start, Math.hypot(point.clientX - clientX, point.clientY - clientY)) === 'drag'), cancel, { x: clientX, y: clientY });
+    if (touch) removeGuard = bindTaskTouchGuard(() => Boolean(onDrag) && armed(), cancel, { x: clientX, y: clientY });
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', finish);

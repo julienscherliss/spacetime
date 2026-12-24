@@ -1,3 +1,4 @@
+import { taskHaptic } from '@/native/taskHaptics';
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
 import { describeDue } from '@/lib/dueLabel';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -316,7 +317,7 @@ export function FocusView() {
         setHoldProgress(0);
         holdTimerRef.current = null;
         completeFromFocus(focusedTask, true);
-        if (navigator.vibrate) navigator.vibrate(30);
+        taskHaptic('complete');
         return;
       }
       holdTimerRef.current = requestAnimationFrame(tick);
@@ -454,7 +455,7 @@ export function FocusView() {
       if (!live) return;
       if (live.completed) store.uncompleteTask(id);
       else store.completeTask(id);
-      navigator.vibrate?.(20);
+      taskHaptic('complete');
       return;
     }
     pendingTodayTap.current = {

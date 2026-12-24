@@ -1,3 +1,4 @@
+import { usePlanPrices } from '@/hooks/usePlanPrices';
 import { DayHourSettings } from '@/components/DayHourFields';
 import { useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -48,6 +49,7 @@ export function SettingsStudy({open, onClose, focusSection, onFocusHandled}: Com
   const [calendars, setCalendars] = useState(['Personal']);
   const [methods, setMethods] = useState(['Google']);
   const [help, setHelp] = useState(false);
+  const { prices } = usePlanPrices();
   const [annual, setAnnual] = useState(true);
   const [notice, setNotice] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -243,13 +245,13 @@ export function SettingsStudy({open, onClose, focusSection, onFocusHandled}: Com
             {page === 'Subscription' && <section>
               <h3>{paid ? 'Annual plan' : '7 days left in your free trial'}</h3>
               {paid ? <>
-                <p>$24 per year · Billed through {params.get('scenario') === 'apple' ? 'Apple' : 'Stripe'}.</p>
+                <p>{prices.yearly} per year · Billed through {params.get('scenario') === 'apple' ? 'Apple' : 'Stripe'}.</p>
                 {demo('Manage subscription', 'Preview only. Your subscription hasn’t changed.')}
               </> : <>
                 <p>Choose a plan to keep using Spacetime after your trial.</p>
                 <div className="ss-segments" role="group" aria-label="Plan">
-                  <button aria-pressed={!annual} onClick={() => setAnnual(false)}>$3 monthly</button>
-                  <button aria-pressed={annual} onClick={() => setAnnual(true)}>$24 yearly</button>
+                  <button aria-pressed={!annual} onClick={() => setAnnual(false)}>{prices.monthly} monthly</button>
+                  <button aria-pressed={annual} onClick={() => setAnnual(true)}>{prices.yearly} yearly</button>
                 </div>
                 {demo('Continue with ' + (annual ? 'annual' : 'monthly') + ' plan', 'Preview only. No payment was taken.')}
               </>}

@@ -259,7 +259,7 @@ html:has(.lp-lightbox[open]) { overflow: hidden; }
 .lp-device-shots .lp-phone { position: absolute; right: 0; bottom: 0; width: 24%; }
 .lp-plans { display: flex; gap: 12px; margin-bottom: 14px; }
 .lp-plans > div { text-align: left; flex: 1; padding-block: 16px; border-top: 1px solid var(--line); color: var(--dim); }
-.lp-plans > div span { display: block; color: var(--ink); font-size: clamp(19px, 1.8vw, 26px); letter-spacing: -.035em; margin-top: 4px; }
+.lp-plans > div > span { display: block; color: var(--ink); font-size: clamp(19px, 1.8vw, 26px); letter-spacing: -.035em; margin-top: 4px; }
 .lp-pricing .lp-button { width: 100%; }
 .lp-footer { padding-block: 36px; }
 .lp-footer nav { color: var(--dim); font-size: 14px; }
@@ -360,3 +360,8 @@ html:has(.lp-lightbox[open]) { overflow: hidden; }
   .lp-scene, .lp-scene * { animation: none !important; }
   .lp-stage button, .lp-capture div:first-of-type span, .lp-pointer, .lp-duration, .lp-focus-task:nth-child(2) { display: none; }
 }
+
+.lp-pricing .founding-offer { margin-bottom: 20px; }
+.lp-pricing .founding-offer strong { display: block; font-size: 22px; font-weight: 500; letter-spacing: -.04em; }
+.lp-pricing .founding-offer p { margin-top: 6px; max-width: 50ch; font-size: 16px; }
+.lp-plans .future-price { display: block; margin-top: 4px; font-size: 14px; }

@@ -41,6 +41,8 @@ interface TutorialState extends Progress {
   movedTo: string | null;
   placement: LessonPlacement | null;
   justFinished: boolean;
+  // Only a local end to the first walkthrough can offer videos. Never sync or restore this flag.
+  seriesPending: boolean;
   applyPlacement: (placement: LessonPlacement, placed: boolean) => void;
   initialize: (account: Account | null, empty: boolean) => void;
   reset: () => void;
@@ -76,7 +78,7 @@ function readProgress(key: string): Progress | null {
 }
 
 const initial = { key: null, replay: 0, active: false, step: 0, dismissed: true, completions: [],
-  movedTo: null, hoursPending: undefined, recordPractice: false, lessons: null, placement: null, justFinished: false };
+  movedTo: null, hoursPending: undefined, recordPractice: false, lessons: null, placement: null, justFinished: false, seriesPending: false };
 
 export const useTutorialStore = create<TutorialState>((set, get) => {
   function save(update: Partial<Progress>) {
@@ -92,7 +94,8 @@ export const useTutorialStore = create<TutorialState>((set, get) => {
         }
       } catch { /* Session only. */ }
     }
-    set({ ...next, active: !next.dismissed && next.step < 4,
+    const endedFirstGuide = get().active && recordPractice && (update.step === 4 || update.dismissed === true);
+    set({ ...next, seriesPending: endedFirstGuide || get().seriesPending, active: !next.dismissed && next.step < 4,
       justFinished: update.step === undefined ? get().justFinished : get().active && next.step === 4,
       movedTo: update.step !== undefined || next.dismissed ? null : get().movedTo });
   }
@@ -117,7 +120,7 @@ export const useTutorialStore = create<TutorialState>((set, get) => {
       else if (fresh) save({ dismissed: false, recordPractice: true, hoursPending: true, lessons: startLessons() });
     },
     reset() {
-      set({ replay: get().replay + 1, placement: null });
+      set({ replay: get().replay + 1, placement: null, seriesPending: false });
       save({ step: 0, dismissed: false, recordPractice: false });
     },
     finishHours: () => save({ hoursPending: undefined }),

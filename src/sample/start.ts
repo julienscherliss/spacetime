@@ -45,7 +45,8 @@ const splitDay = params.get('preview') === 'split-day';
 const billingPreview = params.get('preview') === 'billing';
 const noonWrap = splitDay && params.get('scenario') === 'noon-wrap';
 const realClock = billingPreview && params.get('clock') !== 'sample';
-const offset = realClock ? 0 : new RealDate(2026, 11, billingPreview ? 15 : 9, noonWrap ? 11 : splitDay ? 10 : 11, noonWrap ? 15 : splitDay ? 32 : 0).getTime() - RealDate.now();
+const afterOffer = params.get('preview') === 'subscription' && params.get('clock') === 'march';
+const offset = afterOffer ? RealDate.parse('2027-03-01T12:00:00-08:00') - RealDate.now() : realClock ? 0 : new RealDate(2026, 11, billingPreview ? 15 : 9, noonWrap ? 11 : splitDay ? 10 : 11, noonWrap ? 15 : splitDay ? 32 : 0).getTime() - RealDate.now();
 window.Date = new Proxy(RealDate, {
   construct: (target, args) => Reflect.construct(target, args.length ? args : [target.now() + offset]),
   get: (target, property) => property === 'now' ? () => target.now() + offset : Reflect.get(target, property),

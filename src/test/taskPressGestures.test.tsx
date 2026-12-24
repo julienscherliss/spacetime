@@ -1,3 +1,7 @@
+import { useLibraryStore } from '@/store/libraryStore';
+import { WeekView } from '@/components/WeekView';
+import { toast } from 'sonner';
+import * as haptics from '@/native/taskHaptics';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TimelineTaskBlock } from '@/components/TimelineTaskBlock';
@@ -12,7 +16,7 @@ import { useScheduledDragStore } from '@/store/scheduledDragStore';
 import { useDragHandoffStore } from '@/store/dragHandoffStore';
 import { useTaskStore, type Task } from '@/store/taskStore';
 import { useTimezoneStore } from '@/store/timezoneStore';
-import { SCHEDULED_PICKUP_MS, TOUCH_DRAG_HOLD_MS, TOUCH_CARRY_HOLD_MS } from '@/lib/taskPress';
+import { SCHEDULED_PICKUP_MS, TOUCH_DRAG_HOLD_MS } from '@/lib/taskPress';
 
 const original = useTaskStore.getState();
 const timezone = useTimezoneStore.getState().timezone;
@@ -114,7 +118,7 @@ describe('timeline touch intent', () => {
   });
   it('remains ready to drag after one second without switching into carry', () => {
     const { block, edit } = timeline();
-    fireEvent.pointerDown(block, pointer); wait(1200);
+    fireEvent.pointerDown(block, pointer); wait(SCHEDULED_PICKUP_MS - 1);
     expect(useCarryStore.getState().carried).toBeNull();
     fireEvent.pointerMove(window, moved);
     expect(useScheduledDragStore.getState().active).toBe(true);
@@ -165,7 +169,7 @@ describe.each([['Day', DayListView], ['Week', WeekListView]] as const)('%s list 
   });
   it('keeps the list ready for dragging on a long press', () => {
     render(<View />); const row = screen.getByText(task.title).closest('.paper-day-row, .paper-list-row')!;
-    fireEvent.pointerDown(row, pointer); wait(TOUCH_CARRY_HOLD_MS + 10); expect(useCarryStore.getState().carried).toBeNull();
+    fireEvent.pointerDown(row, pointer); wait(SCHEDULED_PICKUP_MS - 1); expect(useCarryStore.getState().carried).toBeNull();
     fireEvent.pointerMove(window, moved); expect(useDragHandoffStore.getState().handoff?.taskId).toBe(task.id);
   });
 });
@@ -202,7 +206,7 @@ describe('Space tutorial gestures', () => {
     fireEvent.pointerDown(row, pointer); fireEvent.pointerUp(window, pointer);
     wait(300);
     expect(row).toHaveAttribute('aria-expanded', 'true');
-    fireEvent.pointerDown(row, pointer); wait(TOUCH_CARRY_HOLD_MS + 10); fireEvent.pointerUp(window, pointer);
+    fireEvent.pointerDown(row, pointer); wait(SCHEDULED_PICKUP_MS + 10); fireEvent.pointerUp(window, pointer);
     expect(useCarryStore.getState().carried?.libraryItemId).toBe('lesson:resize');
     expect(guide().lessons?.finished).toEqual([]);
   });
@@ -221,7 +225,7 @@ describe('Library and Limbo shared drag source', () => {
   it('retains a tap and a deliberate longer hold', () => {
     const tap = vi.fn(), hold = vi.fn(); render(<Source tap={tap} hold={hold}/>); const source = screen.getByRole('button', { name: 'Source' });
     fireEvent.pointerDown(source, pointer); wait(50); fireEvent.pointerUp(window, pointer); expect(tap).toHaveBeenCalledTimes(1);
-    fireEvent.pointerDown(source, pointer); wait(TOUCH_CARRY_HOLD_MS + 1); fireEvent.pointerUp(window, pointer); expect(hold).toHaveBeenCalledTimes(1); expect(tap).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(source, pointer); wait(SCHEDULED_PICKUP_MS + 1); fireEvent.pointerUp(window, pointer); expect(hold).toHaveBeenCalledTimes(1); expect(tap).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -275,5 +279,158 @@ describe('Day list layout', () => {
       if (originalHit) Object.defineProperty(document,'elementFromPoint',originalHit);
       else Reflect.deleteProperty(document, 'elementFromPoint');
     }
+  });
+});
+
+describe('mobile Space swipes and pickup', () => {
+  const originalLibrary = useLibraryStore.getState();
+  const item = { id: 'swipe', title: 'Pick up clay', note: '', defaultDuration: 30, createdAt: task.createdAt,
+    category: '', isUrgent: false, isImportant: false, dueDate: '2026-10-11', subtasks: [] };
+  const edit = vi.fn();
+  const pulse = vi.fn();
+  beforeEach(() => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
+    vi.spyOn(haptics, 'taskHaptic').mockImplementation(pulse);
+    edit.mockClear(); pulse.mockClear();
+    useLibraryStore.setState({ items: [item], panelOpen: true, hideAvailable: true });
+    useTaskStore.setState({ viewMode: 'week' });
+  });
+  afterEach(() => { cleanup(); useLibraryStore.setState(originalLibrary); });
+  function setup() {
+    render(<LibraryItem item={item} isMobile showDetails={false} onEdit={edit} />);
+    const row = screen.getByText(item.title).closest<HTMLElement>('[data-library-row]')!;
+    const start = { ...pointer, clientX: 180 };
+    const point = (dx: number, dy: number) => ({ ...start, clientX: 180 + dx, clientY: 200 + dy });
+    fireEvent.pointerDown(row, start);
+    fireEvent.touchStart(row, { touches: [start] });
+    return {
+      row,
+      move(dx: number, dy = 0) {
+        const p = point(dx, dy);
+        const native = fireEvent.touchMove(row, { touches: [p] });
+        fireEvent.pointerMove(window, p);
+        return native;
+      },
+      finish(dx: number, dy = 0) {
+        const p = point(dx, dy);
+        fireEvent.pointerUp(window, p);
+        fireEvent.touchEnd(row, { touches: [], changedTouches: [p] });
+      },
+    };
+  }
+  it('schedules only on release and ticks once even if the finger changes its mind', () => {
+    const g = setup();
+    expect(g.move(88)).toBe(false);
+    expect(screen.getByText('Schedule')).toHaveAttribute('data-ready', 'true');
+    g.move(50); g.move(99);
+    wait(1350);
+    expect(pulse.mock.calls).toEqual([['threshold']]);
+    expect(useCarryStore.getState().carried).toBeNull();
+    g.finish(99);
+    expect(pulse.mock.calls).toEqual([['threshold'], ['pickup']]);
+    expect(useCarryStore.getState().carried?.libraryItemId).toBe(item.id);
+    expect(useTaskStore.getState()).toMatchObject({ viewMode: 'day', daySubMode: 'timeline', tasks: [task] });
+    expect(useLibraryStore.getState()).toMatchObject({ panelOpen: false, items: [item] });
+    expect(edit).not.toHaveBeenCalled();
+  });
+  it('offers Later, enforces the due date, and undoes only the deferral', () => {
+    const g = setup();
+    g.move(-105);
+    expect(screen.getByText('Later')).toBeInTheDocument();
+    g.finish(-105);
+    expect(useLibraryStore.getState().items[0].hiddenUntil).toBeUndefined();
+    expect(screen.getByRole('menuitem', { name: /Next week/ })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: /Choose date/ })).toBeEnabled();
+    fireEvent.click(screen.getByRole('menuitem', { name: /Tomorrow/ }));
+    expect(useLibraryStore.getState().items[0]).toMatchObject({ hiddenUntil: '2026-10-11', dueDate: item.dueDate });
+    const notice = toast.getToasts().at(-1);
+    const action = notice && 'action' in notice ? notice.action : null;
+    if (!action || typeof action !== 'object' || !('onClick' in action)) throw new Error('No undo');
+    expect(action.label).toBe('Undo');
+    act(() => {
+      useLibraryStore.getState().updateItem(item.id, { title: 'Changed' });
+      action.onClick({} as React.MouseEvent<HTMLButtonElement>);
+    });
+    expect(useLibraryStore.getState().items[0]).toEqual({ ...item, title: 'Changed' });
+    expect(useCarryStore.getState().carried).toBeNull();
+  });
+  it.each(['short','vertical','diagonal','reversal','cancel','second finger','blur'])('keeps a %s gesture harmless', reason => {
+    const g = setup();
+    if (reason === 'vertical' || reason === 'diagonal') {
+      expect(g.move(reason === 'diagonal' ? 18 : 3, 20)).toBe(true);
+    }
+    g.move(reason === 'short' ? 35 : 100);
+    if (reason === 'cancel') fireEvent.pointerCancel(window, pointer);
+    if (reason === 'second finger') fireEvent.touchStart(window, { touches: [pointer, moved] });
+    if (reason === 'blur') fireEvent.blur(window);
+    if (reason === 'reversal') g.move(-97);
+    g.finish(reason === 'short' ? 35 : reason === 'reversal' ? -97 : 100);
+    wait(1600);
+    expect(edit).not.toHaveBeenCalled();
+    expect(useCarryStore.getState().carried).toBeNull();
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(useLibraryStore.getState()).toMatchObject({ panelOpen: true, items: [item] });
+    expect(g.row.style.transform).toBe('');
+    expect(g.row).not.toHaveAttribute('data-task-press-ready');
+  });
+  it('fades while stationary and picks up before the finger lifts', () => {
+    const g = setup();
+    wait(299);
+    expect(g.row).not.toHaveAttribute('data-task-press-ready');
+    wait(1);
+    expect(g.row).toHaveAttribute('data-task-press-ready', 'true');
+    expect(g.row.style.getPropertyValue('--pickup-fade')).toBe('900ms');
+    wait(899);
+    expect(useCarryStore.getState().carried).toBeNull();
+    wait(1);
+    expect(useCarryStore.getState().carried?.taskId).toBe(item.id);
+    expect(g.row).toHaveAttribute('data-space-carried');
+    expect(pulse.mock.calls).toEqual([['ready'], ['pickup']]);
+    g.finish(0);
+    act(() => useCarryStore.getState().cancel());
+    expect(g.row).not.toHaveAttribute('data-space-carried');
+    expect(edit).not.toHaveBeenCalled();
+  });
+  it('clears the fade when a rested finger drags instead of swiping', () => {
+    const g = setup();
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => g.row });
+    try {
+      wait(600);
+      g.move(96);
+      expect(g.row).not.toHaveAttribute('data-task-press-ready');
+      expect(screen.queryByText('Schedule')).toBeNull();
+      wait(1000);
+      fireEvent.pointerCancel(window, pointer);
+      expect(useCarryStore.getState().carried).toBeNull();
+      expect(pulse.mock.calls).toEqual([['ready']]);
+    } finally {
+      Reflect.deleteProperty(document, 'elementFromPoint');
+    }
+  });
+});
+
+describe('mobile Week corner ownership', () => {
+  it.each(['resize', 'scroll', 'swipe'])('keeps a %s on a corner separate from other gestures', mode => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
+    useTaskStore.setState({ viewMode: 'week', weekSubMode: 'timeline', tasks: [{ ...task, duration: 120 }] });
+    const { container } = render(<WeekView />);
+    const corner = container.querySelector<HTMLElement>('[data-task-id="press-task"] [data-resize-corner="bottom"]')!;
+    expect(corner).toBeInTheDocument();
+    const grid = container.querySelector<HTMLElement>('.paper-timeline-scroll > div')!;
+    const first = container.querySelector('[data-column-date]')!.getAttribute('data-column-date');
+    const move = (x: number, y: number) => fireEvent.touchMove(corner, { touches: [{ clientX: x, clientY: y }] });
+    fireEvent.touchStart(corner, { touches: [pointer] });
+    wait(mode === 'resize' ? 310 : 80);
+    if (mode === 'resize') expect(move(104, 203)).toBe(false);
+    if (mode === 'scroll') expect(move(102, 218)).toBe(true);
+    expect(move(189, 240)).toBe(mode !== 'resize');
+    expect(grid.style.transform === 'none').toBe(mode !== 'swipe');
+    fireEvent.touchEnd(corner, { touches: [], changedTouches: [{ clientX: 189, clientY: 240 }] });
+    const next = container.querySelector('[data-column-date]')!.getAttribute('data-column-date');
+    expect(first !== next).toBe(mode === 'swipe');
+    if (mode === 'resize') expect(useTaskStore.getState().tasks[0].duration).toBeGreaterThan(120);
+    else expect(useTaskStore.getState().tasks[0].duration).toBe(120);
   });
 });

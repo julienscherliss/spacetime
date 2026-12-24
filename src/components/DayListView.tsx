@@ -1,3 +1,4 @@
+import { taskHaptic } from '@/native/taskHaptics';
 import { ScheduleRail } from './ScheduleRail';
 import { useTaskStudy } from './TaskStudy';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -173,7 +174,7 @@ export function DayListView() {
         // Double tap on active → complete
         completeTask(taskId);
       }
-      if (navigator.vibrate) navigator.vibrate(20);
+      taskHaptic('complete');
       return;
     }
     lastTapRef.current = { id: taskId, time: now };

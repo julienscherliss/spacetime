@@ -8,6 +8,9 @@ import { supabase } from '@/integrations/supabase/client';
 import { SpacetimeMark } from './SpacetimeMark';
 import { planDate, planSummary, showPlanManagement, type PlanInfo } from '@/lib/planSummary';
 import { ManageSubscription } from './ManageSubscription';
+import { usePlanPrices } from '@/hooks/usePlanPrices';
+import { FoundingOffer, FuturePrice } from './FoundingOffer';
+import { USD_CENTS } from '../../shared/subscriptionPricing';
 import './subscription.css';
 
 export interface PaywallProps {
@@ -21,7 +24,7 @@ export interface PaywallProps {
 
 type Plan = 'monthly' | 'yearly';
 interface ViewProps extends PaywallProps {
-  checkout: (plan: Plan) => Promise<void>;
+  checkout: (plan: Plan, expectedCents?: number) => Promise<void>;
   apple?: {
     available: boolean; awaitingApproval?: boolean; restore: () => Promise<void>; terms: string;
     prices: Partial<Record<Plan, string>> | null; retry: () => void; notice: string;
@@ -54,7 +57,8 @@ export function SubscriptionView({
     inTrial ? deadline ? 'Free until ' + deadline + '. You won’t be charged automatically.' :
       'You have ' + days(trialDaysLeft) + ' left. You won’t be charged automatically.' :
     'Both plans include all features.';
-  const prices = apple ? apple.prices : { monthly: '$3', yearly: '$24' };
+  const web = usePlanPrices();
+  const prices = apple ? apple.prices : web.prices;
   const selected = prices?.[plan] ? plan : prices?.monthly ? 'monthly' : 'yearly';
   const hasPrice = Boolean(prices?.[selected]);
 
@@ -156,20 +160,27 @@ export function SubscriptionView({
           </div>
         ) : (
           <>
+            {!apple && web.rate === 'founding' && <FoundingOffer />}
+            {apple && web.rate === 'founding' && <p className="sub-notice">
+              Founding pricing runs through February 28, 2027 (Pacific time).
+              TestFlight purchases are simulations and don’t reserve a founding rate.
+            </p>}
             <fieldset disabled={!!busy}>
               <legend className="sr-only">Billing frequency</legend>
               {(['monthly', 'yearly'] as const).map(option => prices?.[option] && (
                 <label key={option}>
                   <input type="radio" name="plan" checked={selected === option} onChange={() => setPlan(option)} />
                   <span>{option === 'monthly' ? 'Monthly' : 'Yearly'}
-                    {!apple && option === 'yearly' && <small>Save $12 a year</small>}
+                    {!apple && option === 'yearly' && <small>Save {web.prices.saving} a year</small>}
                   </span>
-                  <span>{prices[option]} / {option === 'monthly' ? 'month' : 'year'}</span>
+                  <span className="sub-price">{prices[option]} / {option === 'monthly' ? 'month' : 'year'}
+                    {!apple && web.rate === 'founding' && <FuturePrice plan={option} />}
+                  </span>
                 </label>
               ))}
             </fieldset>
             {inTrial && <p className="sub-start">If you subscribe now, billing starts today.</p>}
-            <button className="sub-primary" disabled={!!busy || !hasPrice || apple?.awaitingApproval} onClick={() => run('checkout', () => checkout(selected))}>
+            <button className="sub-primary" disabled={!!busy || !hasPrice || apple?.awaitingApproval} onClick={() => run('checkout', () => apple ? checkout(selected) : checkout(selected, USD_CENTS[web.rate][selected]))}>
               {busy === 'checkout' ? 'Processing…' : apple?.awaitingApproval ? 'Awaiting approval' : apple ? 'Subscribe' : 'Continue to checkout'}
             </button>
           </>

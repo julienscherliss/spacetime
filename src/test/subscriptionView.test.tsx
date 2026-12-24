@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Paywall } from '@/components/Paywall';
 
@@ -14,7 +14,7 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: { auth: { getSessio
 const props = { trialDaysLeft: 1, trialExpired: false, onAccessGranted: vi.fn(), onClose: vi.fn() };
 const button = (name: string) => screen.getByRole('button', { name });
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
 it('lets a trial user leave by Escape or close without starting checkout', () => {
   mock.ios.mockReturnValue(false);
@@ -28,7 +28,8 @@ it('lets a trial user leave by Escape or close without starting checkout', () =>
   expect(mock.getSession).not.toHaveBeenCalled();
 });
 
-it('requires an explicit checkout and sends only the selected plan on web', async () => {
+it('requires an explicit checkout and sends the plan and displayed amount on web', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-04T14:00:00Z'));
   mock.ios.mockReturnValue(false);
   const send = vi.fn(async () => Response.json({ error: 'fixture' }));
   vi.stubGlobal('fetch', send);
@@ -38,7 +39,7 @@ it('requires an explicit checkout and sends only the selected plan on web', asyn
   expect(send).not.toHaveBeenCalled();
   fireEvent.click(button('Continue to checkout'));
   await waitFor(() => expect(send).toHaveBeenCalledWith(expect.stringMatching(/stripe-checkout$/),
-    expect.objectContaining({ body: JSON.stringify({ plan: 'monthly' }) })));
+    expect.objectContaining({ body: JSON.stringify({ plan: 'monthly', expectedCents: 300 }) })));
   expect(mock.buy).not.toHaveBeenCalled();
 });
 
@@ -179,4 +180,30 @@ it('explains a pending Apple approval without encouraging a duplicate purchase',
   expect(await screen.findByRole('button', { name: 'Awaiting approval' })).toBeDisabled();
   expect(button('Restore purchases')).toBeEnabled();
   expect(props.onAccessGranted).not.toHaveBeenCalled();
+});
+
+it('switches an open trial at midnight Pacific and keeps the selected plan', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2027-03-01T07:59:59.999Z'));
+  mock.ios.mockReturnValue(false);
+  render(<Paywall {...props} />);
+  expect(screen.getByText('Founding member pricing')).toBeVisible();
+  expect(screen.getByText('Save $12 a year')).toBeVisible();
+  fireEvent.click(screen.getByRole('radio', { name: /Monthly/ }));
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.queryByText('Founding member pricing')).toBeNull();
+  expect(screen.getByText('$5 / month')).toBeVisible();
+  expect(screen.getByText('$39 / year')).toBeVisible();
+  expect(screen.getByText('Save $21 a year')).toBeVisible();
+  expect(screen.getByRole('radio', { name: /Monthly/ })).toBeChecked();
+  expect(mock.getSession).not.toHaveBeenCalled();
+});
+
+it('keeps the verified founding contract visible after the deadline', () => {
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-04-01T08:00:00Z'));
+  mock.ios.mockReturnValue(false);
+  render(<Paywall {...props} subscription={{...plan, billing_environment: 'live', billing_rate: 'founding'}} />);
+  expect(screen.getByText(/Founding member · \$24\/year/)).toBeVisible();
+  expect(screen.queryByText(/39/)).toBeNull();
+  expect(button('Manage subscription')).toBeVisible();
 });

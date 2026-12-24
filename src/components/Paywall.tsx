@@ -7,7 +7,7 @@ import { SubscriptionView, type PaywallProps } from './SubscriptionView';
 export function Paywall(props: PaywallProps) {
   if (isIOSNative()) return <PaywallIOS {...props} />;
 
-  const handleCheckout = async (plan: 'monthly' | 'yearly') => {
+  const handleCheckout = async (plan: 'monthly' | 'yearly', expectedCents?: number) => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) { toast.error('Please sign in first'); return; }
@@ -21,7 +21,7 @@ export function Paywall(props: PaywallProps) {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${session.access_token}`,
           },
-          body: JSON.stringify({ plan }),
+          body: JSON.stringify({ plan, expectedCents }),
         }
       );
       const data = await res.json();

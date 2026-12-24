@@ -1,3 +1,4 @@
+import { usePlanPrices } from '@/hooks/usePlanPrices';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { purchasePlan, restorePurchases, isIAPAvailable, loadApplePrices, type IapPlan } from '@/utils/iapClient';
@@ -14,8 +15,9 @@ export function PaywallIOS(props: PaywallProps) {
   const available = preview || isIAPAvailable();
   const managing = showPlanManagement(props);
   const [attempt, setAttempt] = useState(0);
-  const [prices, setPrices] = useState<Partial<Record<IapPlan, string>> | null>(
-    preview ? { monthly: '$3.00', yearly: '$24.00' } : null);
+  const { rate, prices: samplePrices } = usePlanPrices();
+  const [storePrices, setPrices] = useState<Partial<Record<IapPlan, string>> | null>(null);
+  const prices = preview ? samplePrices : storePrices;
   const [awaitingApproval, setAwaitingApproval] = useState(false);
   const [notice, setNotice] = useState('');
   useEffect(() => {
@@ -29,7 +31,7 @@ export function PaywallIOS(props: PaywallProps) {
       if (active) setPrices({});
     }).finally(() => clearTimeout(timeout));
     return () => { active = false; clearTimeout(timeout); };
-  }, [attempt, preview, available, managing]);
+  }, [attempt, preview, available, managing, rate]);
 
   const handlePurchase = async (plan: IapPlan) => {
     if (awaitingApproval || !prices?.[plan]) return;

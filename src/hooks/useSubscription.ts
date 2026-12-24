@@ -23,6 +23,7 @@ export interface Subscription {
   apple_environment?: string | null;
   apple_expires_at?: string | null;
   apple_auto_renew?: boolean | null;
+  billing_rate?: 'founding' | 'standard' | null;
   billing_environment?: string | null;
   grace_period_end?: string | null;
 }

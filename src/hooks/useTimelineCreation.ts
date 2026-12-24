@@ -1,3 +1,4 @@
+import { taskHaptic } from '@/native/taskHaptics';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { minutesToTime, snapTo15 } from '@/hooks/useCurrentTime';
 import { TOUCH_DRAG_HOLD_MS, touchIntent } from '@/lib/taskPress';
@@ -98,7 +99,7 @@ export function useTimelineCreation({ date, startHour, endHour, hourHeight, colu
         if (!g) return;
         if (touch) {
           g.armed = true;
-          navigator.vibrate?.(15);
+          taskHaptic('ready');
           show(anchor);
         } else {
           clear();
@@ -116,7 +117,7 @@ export function useTimelineCreation({ date, startHour, endHour, hourHeight, colu
         if (intent !== 'drag') return;
         g.armed = true;
         window.clearTimeout(g.timer);
-        navigator.vibrate?.(15);
+        taskHaptic('ready');
       }
       if (event.cancelable) event.preventDefault();
       if (distance > 4) window.clearTimeout(g.timer);

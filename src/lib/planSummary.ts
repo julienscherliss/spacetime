@@ -1,7 +1,8 @@
+import { planPrices } from '../../shared/subscriptionPricing';
 import type { Subscription } from '@/hooks/useSubscription';
 
 export type PlanInfo = Pick<Subscription, 'status' | 'plan' | 'trial_end' | 'current_period_end' |
-  'grace_period_end' | 'payment_source' | 'lifetime_access' | 'stripe_subscription_id'>;
+  'billing_rate' | 'billing_environment' | 'grace_period_end' | 'payment_source' | 'lifetime_access' | 'stripe_subscription_id'>;
 
 export function planDate(value?: string | null, time = false) {
   if (!value || !Number.isFinite(Date.parse(value))) return '';
@@ -35,7 +36,13 @@ export function planSummary(sub: PlanInfo, now = Date.now()) {
     badge: 'Check payment', provider, offer: false };
   const ending = sub.status === 'cancelling' || complimentary;
   const verb = ending ? 'Ends' : managedTrial ? 'Trial ends' : provider ? 'Renews' : 'Access until';
-  const detail = date ? verb + ' ' + date + '.' + (sub.status === 'cancelling' ? ' Your plan won’t renew.' : '') : 'Active subscription.';
+  const rate = sub.billing_rate;
+  const verified = provider === 'stripe' && sub.billing_environment === 'live' &&
+    (rate === 'founding' || rate === 'standard') && (sub.plan === 'yearly' || sub.plan === 'monthly') &&
+    (sub.status === 'active' || sub.status === 'cancelling') && Date.parse(end ?? '') > now;
+  const price = verified ? (rate === 'founding' ? 'Founding member · ' : '') +
+    (sub.plan === 'yearly' ? planPrices(rate).yearly + '/year' : planPrices(rate).monthly + '/month') + '. ' : '';
+  const detail = date ? price + verb + ' ' + date + '.' + (sub.status === 'cancelling' ? ' Your plan won’t renew.' : '') : 'Active subscription.';
   const badge = remaining > 0 && remaining <= 7
     ? verb + ' ' + new Date(end!).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
   return { name, detail, badge, provider, offer: false };

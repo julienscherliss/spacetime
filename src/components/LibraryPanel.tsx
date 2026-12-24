@@ -1,3 +1,5 @@
+import { toast } from 'sonner';
+import { taskHaptic } from '@/native/taskHaptics';
 import { tagHierarchy } from '@/lib/tagHierarchy';
 import { isLesson, spaceLessons } from '@/tutorial/spaceLessons';
 import { useTutorialStore } from '@/tutorial/tutorialStore';
@@ -24,21 +26,21 @@ import { TagAutocomplete } from '@/components/TagAutocomplete';
 import { DateAutocomplete } from '@/components/DateAutocomplete';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useCarryStore } from '@/store/carryStore';
-import { useScheduleSourceDrag } from '@/hooks/useScheduleSourceDrag';
+import { SPACE_SWIPE_PX, useScheduleSourceDrag } from '@/hooks/useScheduleSourceDrag';
 import { useTaskTap } from '@/hooks/useTaskTap';
 import { ScheduleDragGhost } from '@/components/ScheduleDragGhost';
 import { useTaskStore } from '@/store/taskStore';
 import { InlineLibraryDetails, LibraryExpandButton, useInlineLibraryDraft } from '@/components/InlineLibraryDetails';
 import { LibraryEditModal } from '@/components/LibraryEditModal';
 import { LibraryDetailPane } from '@/components/LibraryDetailPane';
-import { hideUntilLabel } from '@/components/HideUntilPicker';
+import { hideUntilLabel, HideUntilMenu } from '@/components/HideUntilPicker';
 import { Calendar } from '@/components/ui/calendar';
 import { useWorkData } from '@/components/tagTree';
 import { useNaturalTitleMeta } from '@/hooks/useNaturalTitleMeta';
 import { NaturalMetaChips } from '@/components/NaturalMetaChips';
 import { commitQuickEntry } from '@/lib/quickEntryCommit';
 import { TagManagerPanel } from '@/components/TagManagerPanel';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { getIconByName } from '@/lib/iconLibrary';
 import { formatLocalDate, parseLocalDate } from '@/lib/dateOnly';
 import { formatMinutes } from '@/lib/analytics';
@@ -80,14 +82,20 @@ export function incrementPlaceCount() {
 }
 
 export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { compact?: boolean; item: LibraryTask; isMobile: boolean; showDetails: boolean; onEdit: () => void }) {
-  const { completeItem } = useLibraryStore();
+  const { completeItem, hideAvailable } = useLibraryStore();
+  const isCarried = useCarryStore(s => s.carried?.libraryItemId === item.id);
+  const [laterOpen, setLaterOpen] = useState(false);
   const lesson = isLesson(item.id);
   const lessonDate = lesson && item.dueDate && item.dueDate >= formatLocalDate(new Date())
     ? relativeDay(item.dueDate) : null;
   const [expanded, setExpanded] = useState(showDetails);
   useEffect(() => { if (lesson) setExpanded(showDetails); }, [lesson, showDetails]);
   const open = lesson ? () => setExpanded(value => !value) : onEdit;
-  const complete = lesson ? () => useTutorialStore.getState().finishLesson(item.id) : () => completeItem(item.id);
+  const complete = () => {
+    if (lesson) useTutorialStore.getState().finishLesson(item.id);
+    else completeItem(item.id);
+    taskHaptic('complete');
+  };
   const tap = useTaskTap(item.id, open, lesson ? complete : undefined);
   const showNote = lesson ? expanded : showDetails;
   const [isHovered, setIsHovered] = useState(false);
@@ -114,15 +122,49 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
     });
   };
 
-  const { dragGhost, onPointerDown } = useScheduleSourceDrag({
+  const mobileRow = isMobile && !compact;
+  const schedule = () => {
+    pickUp();
+    taskHaptic('pickup');
+    const library = useLibraryStore.getState();
+    library.setReopenAfterCarryDrop(!compact && !lesson);
+    library.setPanelOpen(false);
+    if (mobileRow) {
+      const calendar = useTaskStore.getState();
+      calendar.setDaySubMode('timeline');
+      calendar.setViewMode('day');
+    }
+  };
+  const canDefer = mobileRow && !lesson && hideAvailable;
+  const showLater = () => {
+    if (item.dueDate && item.dueDate <= formatLocalDate(new Date())) {
+      toast('This task is already due. Edit its due date to hide it until later.');
+      return;
+    }
+    setLaterOpen(true);
+  };
+  const defer = (day: string | null) => {
+    setLaterOpen(false);
+    const library = useLibraryStore.getState();
+    const live = library.items.find(i => i.id === item.id);
+    if (!day || !library.hideAvailable || !live || live.deletedAt || live.completed ||
+        (live.dueDate && day > live.dueDate) || day <= formatLocalDate(new Date())) return;
+    library.setHiddenUntil(item.id, day);
+    toast(hideUntilLabel(day), {
+      action: { label: 'Undo', onClick: () => {
+        const current = useLibraryStore.getState();
+        if (current.items.find(i => i.id === item.id)?.hiddenUntil === day) {
+          current.setHiddenUntil(item.id, live.hiddenUntil ?? null);
+        }
+      } },
+    });
+  };
+  const { dragGhost, onPointerDown, swipeOffset } = useScheduleSourceDrag({
     item: dragItem,
     onTap: tap,
-    onHold: () => {
-      pickUp();
-      const library = useLibraryStore.getState();
-      library.setReopenAfterCarryDrop(!compact && !lesson);
-      library.setPanelOpen(false);
-    },
+    onHold: schedule,
+    onSwipeRight: mobileRow ? schedule : undefined,
+    onSwipeLeft: canDefer ? showLater : undefined,
     pickUpForDrop: pickUp,
   });
 
@@ -137,6 +179,7 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
     {compact ? (
       <>
       <button type="button" className="rail-item" onPointerDown={onPointerDown}
+        data-space-carried={isCarried || undefined}
         aria-expanded={lesson ? expanded : undefined}
         data-due={lesson ? undefined : railDueState(item.dueDate)}
         onClick={e => { if (e.detail === 0) open(); }}
@@ -147,12 +190,23 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
       {lesson && expanded && <p className="space-lesson-note">{item.note}</p>}
       </>
     ) : (
+    <div className={mobileRow ? 'space-swipe' : undefined}>
+      {swipeOffset !== 0 && (
+        <span aria-hidden="true" className="space-swipe-action"
+          data-side={swipeOffset > 0 ? 'right' : 'left'}
+          data-ready={Math.abs(swipeOffset) >= SPACE_SWIPE_PX}
+          style={{ opacity: Math.min(1, Math.abs(swipeOffset) / SPACE_SWIPE_PX) }}>
+          {swipeOffset > 0 ? <><CalendarDays size={15} />Schedule</> : <>Later<Clock size={15} /></>}
+        </span>
+      )}
     <div
-      
+      style={mobileRow ? { transform: swipeOffset ? 'translateX(' + swipeOffset + 'px)' : undefined,
+        transition: swipeOffset ? 'none' : undefined } : undefined}
       onPointerDown={onPointerDown}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       data-library-row
+      data-space-carried={isCarried || undefined}
       className={`paper-library-row group flex items-center gap-3 cursor-pointer select-none ${
         isMobile ? 'py-3 min-h-[56px]' : 'py-2.5 min-h-[48px]'
       }`}
@@ -226,6 +280,15 @@ export function LibraryItem({ item, isMobile, showDetails, onEdit, compact }: { 
       >
         <Check size={13} strokeWidth={2} />
       </button>
+    </div>
+    {laterOpen && (
+      <Popover open onOpenChange={setLaterOpen}>
+        <PopoverAnchor className="absolute right-0 bottom-0" />
+        <PopoverContent align="end" collisionPadding={12} className="space-later w-auto min-w-56 p-1 z-[10000]">
+          <HideUntilMenu dueDate={item.dueDate} compact onChange={defer} />
+        </PopoverContent>
+      </Popover>
+    )}
     </div>
     )}
     <ScheduleDragGhost point={dragGhost} title={item.title} duration={item.defaultDuration} />

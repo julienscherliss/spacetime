@@ -1,10 +1,15 @@
-import { bindTaskTouchGuard, isDirectTouch, isTaskPressMovement, touchIntent, MOUSE_DRAG_SLOP, TOUCH_CARRY_HOLD_MS, TOUCH_DRAG_HOLD_MS } from '@/lib/taskPress';
+import { taskHaptic } from '@/native/taskHaptics';
+import { bindTaskTouchGuard, isDirectTouch, isTaskPressMovement, touchIntent, MOUSE_DRAG_SLOP, SCHEDULED_PICKUP_MS, TOUCH_DRAG_HOLD_MS, startTaskPressFeedback } from '@/lib/taskPress';
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createTimelineDragAutoScroll } from '@/lib/timelineDragAutoScroll';
 import { useCarryStore } from '@/store/carryStore';
 import { useLibraryDragStore, type LibraryDragItem } from '@/store/libraryDragStore';
 
+export const SPACE_SWIPE_PX = 80;
+
 interface Options {
+  onSwipeRight?: () => void;
+  onSwipeLeft?: () => void;
   item: LibraryDragItem;
   onTap: () => void;
   onHold?: () => void;
@@ -17,7 +22,8 @@ function findDropTarget(x: number, y: number) {
   return element?.closest('[data-timeline-column], [data-sequencer-grid]') ? element : null;
 }
 
-export function useScheduleSourceDrag({ item, onTap, onHold, pickUpForDrop }: Options) {
+export function useScheduleSourceDrag({ item, onTap, onHold, pickUpForDrop, onSwipeRight, onSwipeLeft }: Options) {
+  const [swipeOffset, setSwipeOffset] = useState(0);
   const [dragGhost, setDragGhost] = useState<{ x: number; y: number } | null>(null);
   const stopTracking = useRef<(() => void) | null>(null);
   const dropFrame = useRef<number | null>(null);
@@ -25,11 +31,11 @@ export function useScheduleSourceDrag({ item, onTap, onHold, pickUpForDrop }: Op
   useEffect(() => () => {
     stopTracking.current?.();
     if (dropFrame.current !== null) cancelAnimationFrame(dropFrame.current);
-  }, []);
+  }, [item.id]);
 
   function onPointerDown(event: ReactPointerEvent) {
     if (event.button !== 0 || event.isPrimary === false || (event.target as Element).closest('[data-touch-ignore]')) return;
-    if (stopTracking.current || dropFrame.current !== null) return;
+    if (stopTracking.current || dropFrame.current !== null || useCarryStore.getState().carried) return;
 
     const { clientX: originX, clientY: originY, pointerId } = event;
     const touch = isDirectTouch(event.pointerType);
@@ -37,16 +43,45 @@ export function useScheduleSourceDrag({ item, onTap, onHold, pickUpForDrop }: Op
     const target = event.currentTarget as HTMLElement;
     let removeGuard: (() => void) | undefined;
     let canceled = false;
-    const armTimer = touch ? setTimeout(() => {
-      target.dataset.taskPressReady = 'true';
-      navigator.vibrate?.(15);
-    }, TOUCH_DRAG_HOLD_MS) : undefined;
+    const clearFeedback = startTaskPressFeedback(target, touch, !!onHold);
+    const pickup = onHold && window.setTimeout(() => {
+      cleanup();
+      if (!useCarryStore.getState().carried) onHold();
+    }, SCHEDULED_PICKUP_MS);
+    let swipe = 0;
+    let ticked = false;
+    function disarm() {
+      window.clearTimeout(pickup);
+      clearFeedback();
+    }
+    // Both native touchmove and pointermove can arrive first. Lock the
+    // direction once, before a resting press can turn into a drag.
+    function trackSwipe(x: number, y: number) {
+      const dx = x - originX;
+      const dy = y - originY;
+      if (!swipe) {
+        if (!touch || dragging || Date.now() - startedAt >= TOUCH_DRAG_HOLD_MS ||
+            !isTaskPressMovement(x, y, originX, originY) || Math.abs(dx) <= Math.abs(dy) * 1.5 ||
+            !(dx > 0 ? onSwipeRight : onSwipeLeft)) return false;
+        swipe = Math.sign(dx);
+        disarm();
+      }
+      const travel = Math.max(0, swipe * dx);
+      if (travel >= SPACE_SWIPE_PX && !ticked) {
+        ticked = true;
+        taskHaptic('threshold');
+      }
+      setSwipeOffset(swipe * Math.min(travel, SPACE_SWIPE_PX + 18));
+      return true;
+    }
     const edgeScroll = createTimelineDragAutoScroll();
     let dragging = false;
     function cleanup() {
       edgeScroll.stop();
-      clearTimeout(armTimer);
-      delete target.dataset.taskPressReady;
+      disarm();
+      if (swipe) setSwipeOffset(0);
+      window.removeEventListener('blur', cancel);
+      window.removeEventListener('keydown', escape);
       removeGuard?.();
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', finish);
@@ -58,9 +93,10 @@ export function useScheduleSourceDrag({ item, onTap, onHold, pickUpForDrop }: Op
     function move(event: PointerEvent, fromScroll = false) {
       if (event.pointerId !== pointerId) return;
       const { clientX: x, clientY: y } = event;
+      if (trackSwipe(x, y)) return;
       if (!dragging && (touch ? isTaskPressMovement(x, y, originX, originY) : Math.hypot(x - originX, y - originY) >= MOUSE_DRAG_SLOP)) {
         if (touch && touchIntent(Date.now() - startedAt, Math.hypot(x - originX, y - originY)) !== 'drag') { canceled = true; cleanup(); return; }
-        clearTimeout(armTimer); delete target.dataset.taskPressReady;
+        disarm();
         dragging = true;
         useLibraryDragStore.getState().start(item, x, y);
       }
@@ -75,16 +111,29 @@ export function useScheduleSourceDrag({ item, onTap, onHold, pickUpForDrop }: Op
       setDragGhost(overSurface ? null : { x, y });
     }
 
+    function escape(event: KeyboardEvent) { if (event.key === 'Escape') cancel(); }
+    function cancel() {
+      canceled = true;
+      cleanup();
+      setDragGhost(null);
+    }
+
     function finish(event: PointerEvent) {
       if (event.pointerId !== pointerId) return;
       cleanup();
       setDragGhost(null);
       if (event.type === 'pointercancel' || canceled) return;
+      if (swipe) {
+        const dx = event.clientX - originX;
+        if (swipe * dx >= SPACE_SWIPE_PX && Math.abs(dx) > Math.abs(event.clientY - originY) * 1.5) {
+          if (swipe > 0) onSwipeRight?.();
+          else onSwipeLeft?.();
+        }
+        return;
+      }
       if (!dragging) {
-        // Hold-and-release still places Space items. Holding longer must
-        // never hijack a drag in progress.
-        if (onHold && Date.now() - startedAt >= (touch ? TOUCH_CARRY_HOLD_MS : 400)) onHold();
-        else onTap();
+        if (!isTaskPressMovement(event.clientX, event.clientY, originX, originY) &&
+            (!onHold || Date.now() - startedAt < TOUCH_DRAG_HOLD_MS)) onTap();
         return;
       }
       const { clientX, clientY, pointerType } = event;
@@ -118,16 +167,18 @@ export function useScheduleSourceDrag({ item, onTap, onHold, pickUpForDrop }: Op
     }
 
     if (touch) removeGuard = bindTaskTouchGuard(
-      point => !canceled && (dragging || touchIntent(Date.now() - startedAt,
+      point => !canceled && (dragging || trackSwipe(point.clientX, point.clientY) || touchIntent(Date.now() - startedAt,
         Math.hypot(point.clientX - originX, point.clientY - originY)) === 'drag'),
-      () => { canceled = true; cleanup(); setDragGhost(null); }, { x: originX, y: originY },
+      cancel, { x: originX, y: originY },
     );
     const onPointerMove = (event: PointerEvent) => move(event);
     stopTracking.current = cleanup;
+    window.addEventListener('blur', cancel);
+    window.addEventListener('keydown', escape);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', finish);
   }
 
-  return { dragGhost, onPointerDown };
+  return { dragGhost, onPointerDown, swipeOffset };
 }

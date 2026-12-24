@@ -62,9 +62,15 @@ export default function Privacy() {
         We do not send your email, account ID, survey responses, tasks or calendar data in this signal.
         Clearing storage after it is sent cannot recall it.
       </p>
+      <h2 className="text-base font-medium mt-8 mb-2 text-foreground">Video tutorials</h2>
+      <p>
+        Opening video tutorials on the web loads YouTube’s privacy-enhanced player. YouTube receives
+        your IP address, browser information and the site origin. In the installed apps, the tutorial link
+        opens YouTube directly. <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google’s privacy policy</a> applies.
+      </p>
       <h2 className="text-base font-medium mt-8 mb-2 text-foreground">Optional beta research</h2>
       <p>
-        We remember whether you’ve seen the tutorial invitation in this browser. On our beta page,
+        On our beta page,
         we use a random browser ID for seven days to count visits, signup starts and arrivals in the app by campaign.
         If you join research, we link that campaign, your answers and subscription status to your account.
         With separate permission, we record the time and platform of daily actions such as scheduling

@@ -17,14 +17,15 @@ function LimboRow({ task }: { task: Task }) {
   const isCarried = useCarryStore(s => s.carried?.fromWaitingRoom === true && s.carried.taskId === task.id);
   const duration = task.duration || 30;
   const durationLabel = formatMinutes(duration);
-  const pickUp = () => {
-    pickUpLimboTask(task);
+  const pickUp = (feedback = true) => {
+    pickUpLimboTask(task, feedback);
     incrementPlaceCount();
   };
   const { dragGhost, onPointerDown } = useScheduleSourceDrag({
     item: { id: task.id, title: task.title, duration, icon: task.icon, category: task.category },
     onTap: pickUp,
-    pickUpForDrop: pickUp,
+    onHold: pickUp,
+    pickUpForDrop: () => pickUp(false),
   });
   return (
     <>

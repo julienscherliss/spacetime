@@ -1,3 +1,4 @@
+import { taskHaptic } from '@/native/taskHaptics';
 import { useTaskRowPress } from '@/hooks/useTaskRowPress';
 import { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
@@ -251,7 +252,7 @@ export function CalendarView() {
       const task = tasks.find(t => t.id === taskId);
       if (task?.completed) uncompleteTask(taskId);
       else completeTask(taskId);
-      if (navigator.vibrate) navigator.vibrate(20);
+      taskHaptic('complete');
       return;
     }
     lastTapRef.current = { id: taskId, time: now };

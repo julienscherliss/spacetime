@@ -1,3 +1,4 @@
+import { taskHaptic } from '@/native/taskHaptics';
 import { detachScheduledTask } from '@/lib/detachScheduledTask';
 import { useNoonWrap } from '@/hooks/useNoonWrap';
 import { findColumnAtPoint, localPlacement, paneStart } from '@/lib/timelineDrop';
@@ -218,7 +219,7 @@ export function CalendarEventBlocks({ date, hourHeight, showTimeLabels, visibleH
         } else {
           completeEvent(eventId);
           setFlashId(eventId);
-          if (navigator.vibrate) navigator.vibrate(20);
+          taskHaptic('complete');
           setTimeout(() => setFlashId(null), 600);
         }
         return;
@@ -322,7 +323,7 @@ function CompletedTaskBlock({ task, top, height, showTimeLabels, laneIndex = 0, 
       clearTimeout(clickTimerRef.current);
       clickTimerRef.current = null;
       setFlash(true);
-      if (navigator.vibrate) navigator.vibrate(20);
+      taskHaptic('complete');
       setTimeout(() => {
         if (isLibBlock) {
           useLibraryStore.getState().uncompleteItem(libId);
@@ -872,7 +873,7 @@ export function TimelineColumn({
     // The marks signal readiness only. Releasing a stationary hold is a no-op.
     const readyTimer = touchStart === null ? undefined : window.setTimeout(() => {
       setResizeReady(true);
-      navigator.vibrate?.(15);
+      taskHaptic('ready');
     }, Math.max(0, TOUCH_DRAG_HOLD_MS - (Date.now() - touchStart)));
     const handleTouchStart = (e: TouchEvent) => {
       if (e.touches.length !== 1) handleCancel();
@@ -884,9 +885,18 @@ export function TimelineColumn({
         const dx = Math.abs(clientX - startX);
         const dy = Math.abs(clientY - startY);
         const distance = Math.hypot(dx, dy);
-        if (distance < TASK_PRESS_SLOP) return;
-        // A sideways swipe never starts a resize, even after a pause.
-        if (dx >= dy || touchIntent(Date.now() - touchStart, distance) !== 'drag') return handleCancel();
+        const intent = touchIntent(Date.now() - touchStart, distance);
+        if (intent === 'navigate') return handleCancel();
+        if (intent === 'pending') return;
+        // Once held, consume even the first tiny movement before native
+        // scrolling wins the gesture. Week columns cannot resize sideways.
+        if (!showTimeLabels && !split) {
+          e.preventDefault();
+          if (dy < TASK_PRESS_SLOP) return;
+        } else {
+          if (distance < TASK_PRESS_SLOP) return;
+          if (dx >= dy) return handleCancel();
+        }
         active = true;
         didDragRef.current = true;
       }
@@ -909,6 +919,7 @@ export function TimelineColumn({
       resizeCommitRef.current = null;
       if (commit && (commit.time !== resizing.origTime || commit.duration !== resizing.origDuration)) {
         resizeTask(resizing.id, commit.time, commit.duration);
+        if (touchStart !== null) taskHaptic('placed');
         useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(timeToMinutes(commit.time), commit.duration);
       }
       setResizeReady(false);
@@ -940,7 +951,7 @@ export function TimelineColumn({
       window.removeEventListener('touchcancel', handleCancel);
       window.removeEventListener('blur', handleCancel);
     };
-  }, [resizeGesture, resizeTask, HOUR_HEIGHT, date, routinesEnabled, noon, setResizePreview]);
+  }, [resizeGesture, resizeTask, HOUR_HEIGHT, date, routinesEnabled, noon, setResizePreview, showTimeLabels]);
 
   const handleNewTaskSubmit = useCallback((selection?: { title?: string; category?: string; dueDate?: string }) => {
     // Read from refs so values set synchronously (e.g. by TagAutocomplete just
@@ -1066,6 +1077,7 @@ export function TimelineColumn({
       const source = allTasks.find(t => t.id === dropped.copySourceId);
       if (source) {
         duplicateAt(source, date, newTime);
+        taskHaptic('placed');
         useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, dropDuration);
       }
       return;
@@ -1095,6 +1107,7 @@ export function TimelineColumn({
       if (!source || (source.date === date && source.time === newTime && source.duration === dropDuration)) return;
       if (source.groupId) {
         removeTaskFromGroup(source.id, date, newTime);
+        taskHaptic('placed');
         useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, dropDuration);
         return;
       }
@@ -1106,7 +1119,7 @@ export function TimelineColumn({
           return;
         }
         detachForMove(dropped.taskId);
-        moveTask(dropped.taskId, date, newTime, dropDuration);
+        if (moveTask(dropped.taskId, date, newTime, dropDuration).blocked) return;
         useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, dropDuration);
       } else {
         detachForMove(dropped.taskId);
@@ -1114,6 +1127,7 @@ export function TimelineColumn({
         useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(startMin, dropDuration);
       }
     }
+    taskHaptic('placed');
   }, [date, getMinutesFromY, canMoveTask, moveTask, reorderTask, removeTaskFromGroup]);
 
   // Touch drop handler — listens for touchend globally when a touch drag is active
@@ -1349,6 +1363,7 @@ export function TimelineColumn({
         const group = useTaskStore.getState().tasks.find((t) => t.id === groupId);
         if (!group || group.date !== date) return;
         const ok = useTaskStore.getState().bundleTaskIntoGroup(state.taskId, groupId);
+        if (ok) taskHaptic('placed');
         if (!ok && state.currentMinutes !== null) {
           setDragMsgTop(((state.currentMinutes - START_HOUR * 60) / 60) * HOUR_HEIGHT);
           setDragMsg("Couldn't add to Group");
@@ -1483,6 +1498,10 @@ export function TimelineColumn({
         if (state.unlinkMode) detachForMove(state.taskId);
         reorderTask(state.taskId, newTime);
         useDayWindowPromptStore.getState().notifyIfOutsideDayWindow(state.currentMinutes, effectiveDuration);
+      }
+      const placed = useTaskStore.getState().tasks.find(t => t.id === state.taskId);
+      if (placed && (placed.time !== draggedTask?.time || placed.date !== draggedTask?.date || placed.groupId !== draggedTask?.groupId)) {
+        taskHaptic('placed');
       }
       useScheduledDragStore.getState().endDrag();
     };

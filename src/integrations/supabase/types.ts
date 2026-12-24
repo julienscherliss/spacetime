@@ -855,6 +855,8 @@ export type Database = {
           apple_latest_transaction_id: string | null
           apple_original_transaction_id: string | null
           apple_product_id: string | null
+          billing_environment: string | null
+          billing_rate: string | null
           created_at: string
           current_period_end: string | null
           current_period_start: string | null
@@ -878,6 +880,8 @@ export type Database = {
           apple_latest_transaction_id?: string | null
           apple_original_transaction_id?: string | null
           apple_product_id?: string | null
+          billing_environment?: string | null
+          billing_rate?: string | null
           created_at?: string
           current_period_end?: string | null
           current_period_start?: string | null
@@ -901,6 +905,8 @@ export type Database = {
           apple_latest_transaction_id?: string | null
           apple_original_transaction_id?: string | null
           apple_product_id?: string | null
+          billing_environment?: string | null
+          billing_rate?: string | null
           created_at?: string
           current_period_end?: string | null
           current_period_start?: string | null
