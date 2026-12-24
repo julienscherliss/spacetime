@@ -1,3 +1,4 @@
+import { installAppActivity } from './appActivity';
 import type { CapacitorElectronConfig } from '@capacitor-community/electron';
 import {
   CapElectronEventEmitter,
@@ -177,6 +178,8 @@ export class ElectronCapacitorApp {
         preload: preloadPath,
       },
     });
+
+    installAppActivity(this.MainWindow);
 
     // Traffic lights hover reveal
     if (process.platform === "darwin" && this.MainWindow) {
@@ -404,7 +407,7 @@ export function setupContentSecurityPolicy(customScheme: string): void {
       `style-src 'self' 'unsafe-inline'`,
       `img-src 'self' data: https:`,
       `font-src 'self' data: https:`,
-      `connect-src 'self' https://rhguyvbysqmcwzeuqipr.supabase.co wss://rhguyvbysqmcwzeuqipr.supabase.co https: wss:`,
+      `connect-src 'self' https: wss:`,
     ].join('; ');
 
     console.log('[CSP] applying to:', details.url);
