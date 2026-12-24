@@ -58,6 +58,15 @@ export const useCarryStore = create<CarryState>((set, get) => ({
   markScrollEnd: () => set({ lastScrollEnd: Date.now() }),
 }));
 
+export function pickUpScheduledTask(task: Task) {
+  if (useCarryStore.getState().carried || task.id.startsWith('lib:')) return;
+  navigator.vibrate?.(30);
+  useCarryStore.getState().pickup({
+    taskId: task.id, title: task.title, duration: task.duration || 30,
+    fromDate: task.date, fromTime: task.time, pickedUpAt: Date.now(),
+  });
+}
+
 export function pickUpLimboTask(task: Task) {
   useCarryStore.getState().pickup({
     taskId: task.id,

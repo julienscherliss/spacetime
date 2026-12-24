@@ -158,7 +158,7 @@ const tips: HelpTip[] = [
   {
     id: 'drag-desktop',
     title: 'Drag to reschedule (desktop)',
-    description: 'Drag a task to move it. Drag across noon in either direction to switch panes. Pause over another task to group them. Drag on empty time to draw a new task, including across noon.',
+    description: 'Drag to move a task or draw on empty time to create one. Continue past noon or drag into the other column. Pause over another task to group them. Hold still for 1.5 seconds to pick up a task, then click an open time to place it.',
     icon: <Mouse size={16} strokeWidth={1.5} />,
     category: 'gestures',
     keywords: ['drag', 'move', 'reschedule', 'desktop', 'mouse', 'click', 'week'],
@@ -166,7 +166,7 @@ const tips: HelpTip[] = [
   {
     id: 'drag-mobile',
     title: 'Move a task (mobile)',
-    description: 'Swipe across a task to change days or scroll vertically. Pause briefly before dragging a task to move it. To place it later, open Task settings and choose Pick up.',
+    description: 'Swipe across a task to change days or scroll vertically. Pause briefly before dragging a task to move it. Hold still for 1.5 seconds to pick it up, then lift and tap an open time to place it.',
     icon: <Hand size={16} strokeWidth={1.5} />,
     category: 'gestures',
     keywords: ['hold', 'press', 'touch', 'mobile', 'pickup', 'ring', 'drag', 'long press'],

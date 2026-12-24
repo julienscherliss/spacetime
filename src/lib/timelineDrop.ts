@@ -1,5 +1,43 @@
-import { isInsideTimelineViewport } from './scheduleViewport';
+import { getTimelineScrollContainer, isInsideScheduleArea, isInsideTimelineViewport } from './scheduleViewport';
 import { wouldOverlap, type TimeSlot } from '@/utils/collisionDetection';
+
+// Only an ongoing gesture can cross the inner edge of a pane. The outer
+// day edges, divider, sidebar and ordinary clicks retain strict hit testing.
+export function noonOverflow(grid: Element, x: number, y: number) {
+  for (const pane of grid.querySelectorAll<HTMLElement>('[data-timeline-pane]')) {
+    const rect = pane.getBoundingClientRect();
+    if (!rect.height || x < rect.left || x > rect.right) continue;
+    const morning = pane.dataset.timelinePane === 'start';
+    const distance = morning ? y - rect.bottom : rect.top - y;
+    if (distance <= 0 || !isInsideScheduleArea(pane, x, y)) return null;
+    const other = grid.querySelector<HTMLElement>(morning ? '[data-timeline-pane="end"]' : '[data-timeline-pane="start"]');
+    const element = other?.querySelector<HTMLElement>('[data-timeline-column]');
+    if (!element || !other || !element.dataset.columnDate) return null;
+    const otherRect = other.getBoundingClientRect();
+    // The reverse gesture uses the space occupied by the split headings.
+    const heading = grid.parentElement?.querySelector('.split-day-head')?.getBoundingClientRect();
+    const limit = morning ? Math.max(rect.bottom + 32, otherRect.bottom) : rect.top - (heading?.height || 60);
+    if (morning ? y > limit : y < limit) return null;
+    const port = getTimelineScrollContainer(pane)?.getBoundingClientRect();
+    const nav = document.querySelector('.paper-bottom-nav')?.getBoundingClientRect();
+    const bottom = port?.bottom ?? (nav?.height ? nav.top : window.innerHeight);
+    const edge = morning ? Math.min(limit, bottom) - y : y - Math.max(limit, port?.top ?? 0);
+    return { element, date: element.dataset.columnDate, wrap: {
+      atEdge: edge <= 16,
+      direction: morning ? 1 : -1, distance, available: otherRect.height,
+    } };
+  }
+  return null;
+}
+
+export type NoonWrap = NonNullable<ReturnType<typeof noonOverflow>>['wrap'];
+
+export function wrappedMinute(wrap: NoonWrap, hourHeight: number, extra = 0) {
+  // A fitted day may have just 12px below noon. Allow one grid step
+  // there even at high zoom, with a small dead zone for an exact noon end.
+  const distance = wrap.distance < 4 ? 0 : Math.max(15, wrap.distance * 60 / hourHeight);
+  return 720 + wrap.direction * Math.min(wrap.available * 60 / hourHeight, distance + extra);
+}
 
 export function findColumnAtPoint(x: number, y: number, preview = false, expansion?: { expandedStartHour: number | null; expandedEndHour: number | null }) {
   for (const element of document.querySelectorAll<HTMLElement>('[data-timeline-column]')) {
@@ -12,10 +50,11 @@ export function findColumnAtPoint(x: number, y: number, preview = false, expansi
     const top = rect.top - (growing && expansion.expandedStartHour != null ? 32 : 0);
     const bottom = rect.bottom + (growing && expansion.expandedEndHour != null ? 32 : 0);
     if (date && x >= rect.left && x <= rect.right && (preview || (y >= top && y <= bottom))) {
-      return { date, element };
+      return { date, element, wrap: null };
     }
   }
-  return null;
+  const grid = document.querySelector('.split-day-grid');
+  return grid ? noonOverflow(grid, x, y) : null;
 }
 
 // Keep the preview visible through the narrow gutter, but require the

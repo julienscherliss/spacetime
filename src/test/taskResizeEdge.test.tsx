@@ -1,4 +1,6 @@
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import postcss from 'postcss';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TimelineColumn } from '@/components/TimelineColumn';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
@@ -19,6 +21,7 @@ afterEach(() => {
   cleanup();
   useScheduledDragStore.getState().cancel();
   useTaskStore.setState(original);
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -34,6 +37,51 @@ function renderTasks(tasks = [task], hourHeight = 32) {
   const edge = block.querySelector<HTMLElement>('[data-task-resize]')!;
   return { block, edge };
 }
+
+it('limits the task outline and resize marks to genuine pointer hover', () => {
+  const styles = postcss.parse(readFileSync('src/schedule.css', 'utf8'));
+  const selectors = ['.paper-grid .paper-block:hover', '[data-task-block]:hover [data-task-resize]'];
+  for (const selector of selectors) {
+    const matching = [];
+    styles.walkRules(rule => {
+      if (rule.selectors.includes(selector)) matching.push(rule.parent);
+    });
+    expect(matching, selector).toHaveLength(1);
+    expect(matching[0]).toMatchObject({ name: 'media', params: '(hover: hover) and (pointer: fine)' });
+  }
+});
+
+it('returns to a plain task after dropping it by touch', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('PointerEvent', class extends MouseEvent {
+    pointerId = 1;
+    pointerType = 'touch';
+  });
+  const { block } = renderTasks([{ ...task, duration: 60 }], 60);
+  const column = block.closest<HTMLElement>('[data-timeline-column]')!;
+  vi.spyOn(column, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 960));
+  vi.spyOn(block, 'getBoundingClientRect').mockReturnValue(new DOMRect(50, 180, 240, 60));
+  fireEvent.pointerDown(block, { clientX: 90, clientY: 190 });
+  act(() => vi.advanceTimersByTime(350));
+  const destination = { clientX: 90, clientY: 250 };
+  fireEvent.pointerMove(window, destination);
+  fireEvent.pointerUp(window, destination);
+  expect(useTaskStore.getState().tasks[0].time).toBe('10:00');
+  expect(column.querySelector('[data-scheduled-drag-fragment]')).toBeNull();
+  expect(column.querySelector('[data-task-resize]')).toHaveClass('opacity-0');
+});
+
+it.each(['end', 'cancel'])('shows the corner marks only during a touch resize until %s', finish => {
+  const { edge } = renderTasks([{ ...task, duration: 60 }], 60);
+  expect(edge).toHaveClass('opacity-0');
+  fireEvent.touchStart(edge, { touches: [{ clientY: 100 }] });
+  fireEvent.touchMove(window, { touches: [{ clientY: 115 }] });
+  expect(edge).toHaveClass('opacity-100');
+  if (finish === 'end') fireEvent.touchEnd(window);
+  else fireEvent.touchCancel(window);
+  expect(edge).toHaveClass('opacity-0');
+  expect(useTaskStore.getState().tasks[0].duration).toBe(finish === 'end' ? 75 : 60);
+});
 
 it.each([
   [-16, '08:30', '80px'],

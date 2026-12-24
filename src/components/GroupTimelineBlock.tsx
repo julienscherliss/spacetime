@@ -1,7 +1,8 @@
+import { useNoonWrap } from '@/hooks/useNoonWrap';
 import { findColumnAtPoint, isSplitDivider, localPlacement, paneStart } from '@/lib/timelineDrop';
 import { TaskResizeEdge, type ResizeStart } from './TaskResizeEdge';
-import { bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, TASK_PRESS_SLOP, MOUSE_DRAG_SLOP, touchIntent } from '@/lib/taskPress';
-import { useCarryStore } from '@/store/carryStore';
+import { SCHEDULED_PICKUP_MS, bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, TASK_PRESS_SLOP, MOUSE_DRAG_SLOP, touchIntent } from '@/lib/taskPress';
+import { pickUpScheduledTask, useCarryStore } from '@/store/carryStore';
 import { useRef, useState, useCallback, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Layers, Check } from 'lucide-react';
@@ -74,6 +75,7 @@ export function GroupTimelineBlock({
   const [confirming, setConfirming] = useState(false);
   const clickTimer = useRef<number | null>(null);
   const elRef = useRef<HTMLDivElement | null>(null);
+  const noon = useNoonWrap();
   const edgeScroll = useRef<ReturnType<typeof createTimelineDragAutoScroll> | null>(null);
   useEffect(() => () => edgeScroll.current?.stop(), [task.id]);
 
@@ -82,8 +84,12 @@ export function GroupTimelineBlock({
   const dragActivated = useRef(false);
   const lastProjection = useRef<PointerEvent | null>(null);
   const touchGuard = useRef<(() => void) | null>(null);
+  const isCarried = useCarryStore(s => s.carried?.taskId === task.id);
+  const pickupTimer = useRef<number>();
   const readyTimer = useRef<number | null>(null);
   const releaseGuard = () => {
+    noon.stop();
+    window.clearTimeout(pickupTimer.current);
     touchGuard.current?.(); touchGuard.current = null;
     if (readyTimer.current !== null) clearTimeout(readyTimer.current);
     readyTimer.current = null;
@@ -131,8 +137,17 @@ export function GroupTimelineBlock({
         duration: task.duration || 30,
         grabOffsetY: grabOffsetRef.current,
       });
+      pickupTimer.current = window.setTimeout(() => {
+        const drag = useScheduledDragStore.getState();
+        if (!pointerStartRef.current || drag.active || drag.taskId !== task.id) return;
+        pointerStartRef.current = null;
+        suppressClickRef.current = true;
+        releaseGuard();
+        drag.cancel();
+        pickUpScheduledTask(task);
+      }, SCHEDULED_PICKUP_MS);
     },
-    [isResizingThis, task.id, task.date, task.time, task.duration, clippedStartPx],
+    [isResizingThis, task, clippedStartPx],
   );
 
   // Global pointermove / up while a press is in progress on this group
@@ -153,6 +168,7 @@ export function GroupTimelineBlock({
       const s = useScheduledDragStore.getState();
       if (!s.active) {
         if (distance < (pointerStartRef.current.touch ? TASK_PRESS_SLOP : MOUSE_DRAG_SLOP)) return;
+        window.clearTimeout(pickupTimer.current);
         useScheduledDragStore.getState().activate();
         dragActivated.current = true;
         suppressClickRef.current = true;
@@ -161,7 +177,9 @@ export function GroupTimelineBlock({
       lastProjection.current = e;
       const previewY = clampTimelineDragPreviewY(e.clientX, e.clientY);
       const col = findColumnAtPoint(e.clientX, previewY, true);
-      if (!fromScroll) {
+      const wrapMinute = noon.project(col?.wrap, hourHeight, () => handleMove(e, true));
+      if (col?.wrap) edgeScroll.current?.stop();
+      else if (!fromScroll) {
         edgeScroll.current ??= createTimelineDragAutoScroll();
         edgeScroll.current.update(col?.element ?? null, e.clientX, e.clientY,
           () => handleMove(e, true), () => {
@@ -170,10 +188,9 @@ export function GroupTimelineBlock({
           });
       }
       if (col) {
-        const colRect = col.element.getBoundingClientRect();
-        const yInCol = previewY - colRect.top - useScheduledDragStore.getState().grabOffsetY;
+        const pointerMin = wrapMinute ?? START_HOUR * 60 + (previewY - col.element.getBoundingClientRect().top) * 60 / hourHeight;
         const taskDuration = task.duration || 30;
-        const rawMinutes = paneStart(col.element, START_HOUR * 60 + (yInCol / hourHeight) * 60, timeToMinutes(task.time || '09:00'), taskDuration);
+        const rawMinutes = paneStart(col.element, pointerMin - s.grabOffsetY * 60 / hourHeight, timeToMinutes(task.time || '09:00'), taskDuration);
         const dragWindow = expandTimelineForDrag(rawMinutes, taskDuration, hourHeight, START_HOUR, END_HOUR);
         const snapped = dragWindow.minutes;
         const allTasks = useTaskStore.getState().tasks;
@@ -225,11 +242,24 @@ export function GroupTimelineBlock({
       }, 50);
     };
 
+    const abort = () => {
+      if (!pointerStartRef.current) return;
+      releaseGuard();
+      edgeScroll.current?.stop();
+      pointerStartRef.current = null;
+      suppressClickRef.current = true;
+      useScheduledDragStore.getState().cancel();
+    };
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') abort(); };
+    window.addEventListener('blur', abort);
+    window.addEventListener('keydown', escape);
     const onPointerMove = (event: PointerEvent) => handleMove(event);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', handleUp, true);
     window.addEventListener('pointercancel', handleCancel);
     return () => {
+      window.removeEventListener('blur', abort);
+      window.removeEventListener('keydown', escape);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', handleUp, true);
       window.removeEventListener('pointercancel', handleCancel);
@@ -274,6 +304,8 @@ export function GroupTimelineBlock({
     <div
       ref={elRef}
       data-task-block
+      data-origin={isCarried || undefined}
+      data-carrying={isCarried || undefined}
       data-group-block
       data-group-id={task.id}
       data-paper-task="minimal"
@@ -345,7 +377,7 @@ export function GroupTimelineBlock({
         )}
       </motion.div>
 
-      <TaskResizeEdge task={task} height={height} onStart={handleResizeStart} />
+      <TaskResizeEdge task={task} height={height} resizing={isResizingThis} onStart={handleResizeStart} />
 
       {isResizingThis && resizePreview && (
         <div className="absolute -right-1 top-1/2 -translate-y-1/2 translate-x-full z-30 px-2 py-1 rounded-sm bg-card border border-border shadow-sm pointer-events-none">

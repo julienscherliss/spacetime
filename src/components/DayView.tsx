@@ -149,6 +149,9 @@ export function DayView() {
     touchStartRef.current = null;
   }, []);
 
+  // A fresh swipe can change dates while carrying a scheduled task.
+  // The original pickup press itself must never navigate.
+  const carryAtTouchStart = useRef<string | null>(null);
   const isNavigationGestureBlocked = useCallback((target?: EventTarget | null) => {
     const el = target as HTMLElement | null;
     if (el?.closest('button, input, textarea, select, [data-touch-ignore]')) {
@@ -158,13 +161,15 @@ export function DayView() {
     const scheduledDrag = useScheduledDragStore.getState();
     return Boolean(
       useTouchDragStore.getState().dragging ||
-      useCarryStore.getState().carried ||
+      (useCarryStore.getState().carried?.taskId ?? null) !== carryAtTouchStart.current ||
       scheduledDrag.active
     );
   }, []);
 
   // Swipe gesture handlers
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
+    const carried = useCarryStore.getState().carried;
+    carryAtTouchStart.current = carried?.fromTime ? carried.taskId : null;
     if (e.touches.length !== 1 || isNavigationGestureBlocked(e.target)) {
       resetSwipeGesture();
       return;

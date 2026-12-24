@@ -12,7 +12,7 @@ import { useScheduledDragStore } from '@/store/scheduledDragStore';
 import { useDragHandoffStore } from '@/store/dragHandoffStore';
 import { useTaskStore, type Task } from '@/store/taskStore';
 import { useTimezoneStore } from '@/store/timezoneStore';
-import { TOUCH_DRAG_HOLD_MS, TOUCH_CARRY_HOLD_MS } from '@/lib/taskPress';
+import { SCHEDULED_PICKUP_MS, TOUCH_DRAG_HOLD_MS, TOUCH_CARRY_HOLD_MS } from '@/lib/taskPress';
 
 const original = useTaskStore.getState();
 const timezone = useTimezoneStore.getState().timezone;
@@ -84,6 +84,34 @@ describe('timeline touch intent', () => {
     expect(block).not.toHaveAttribute('data-origin');
     expect(useScheduledDragStore.getState().active).toBe(false);
   });
+  it.each(['touch', 'mouse'])('picks up a stationary %s press and keeps it after release', pointerType => {
+    const { block, edit, complete } = timeline();
+    const press = { ...pointer, pointerType };
+    fireEvent.pointerDown(block, press);
+    wait(SCHEDULED_PICKUP_MS - 1);
+    expect(useCarryStore.getState().carried).toBeNull();
+    wait(1);
+    expect(block).toHaveAttribute('data-carrying', 'true');
+    expect(useScheduledDragStore.getState().taskId).toBeNull();
+    fireEvent.pointerUp(block, press);
+    fireEvent.click(block);
+    wait(400);
+    expect(useCarryStore.getState().carried).toMatchObject({ taskId: task.id, fromTime: task.time, fromDate: task.date });
+    expect(useTaskStore.getState().tasks).toEqual([task]);
+    expect(edit).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+  });
+  it.each(['cancel', 'escape', 'blur', 'move'])('disarms pickup on %s', reason => {
+    const { block } = timeline();
+    fireEvent.pointerDown(block, pointer); wait(450);
+    if (reason === 'cancel') fireEvent.pointerCancel(window, pointer);
+    if (reason === 'escape') fireEvent.keyDown(window, { key: 'Escape' });
+    if (reason === 'blur') fireEvent.blur(window);
+    if (reason === 'move') fireEvent.pointerMove(window, moved);
+    wait(SCHEDULED_PICKUP_MS);
+    expect(useCarryStore.getState().carried).toBeNull();
+    expect(useScheduledDragStore.getState().active).toBe(reason === 'move');
+  });
   it('remains ready to drag after one second without switching into carry', () => {
     const { block, edit } = timeline();
     fireEvent.pointerDown(block, pointer); wait(1200);
@@ -120,6 +148,16 @@ describe.each([['Day', DayListView], ['Week', WeekListView]] as const)('%s list 
     render(<View />); const title = screen.getByText(task.title); const row = title.closest('.paper-day-row, .paper-list-row')!;
     fireEvent.pointerDown(row, pointer); wait(200); fireEvent.pointerMove(window, moved); wait(1200); fireEvent.pointerUp(window, moved); fireEvent.click(title); wait(400);
     expect(useCarryStore.getState().carried).toBeNull(); expect(useDragHandoffStore.getState().handoff).toBeNull(); expect(useTaskStore.getState().editingTaskId).toBeNull();
+  });
+  it('picks up a scheduled row after a longer stationary press without opening the editor', () => {
+    render(<View />);
+    const row = screen.getByText(task.title).closest('.paper-day-row, .paper-list-row')!;
+    fireEvent.pointerDown(row, pointer); wait(SCHEDULED_PICKUP_MS);
+    fireEvent.pointerUp(row, pointer); fireEvent.click(row); wait(450);
+    expect(useCarryStore.getState().carried?.taskId).toBe(task.id);
+    expect(View === DayListView ? useTaskStore.getState().daySubMode : useTaskStore.getState().weekSubMode).toBe('timeline');
+    expect(useTaskStore.getState().editingTaskId).toBeNull();
+    expect(useDragHandoffStore.getState().handoff).toBeNull();
   });
   it('keeps the list ready for dragging on a long press', () => {
     render(<View />); const row = screen.getByText(task.title).closest('.paper-day-row, .paper-list-row')!;

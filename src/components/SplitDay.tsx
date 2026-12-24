@@ -1,7 +1,7 @@
 import { useCreationRange } from '@/hooks/useTimelineCreation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DayOverviewProps } from '@/components/DayView';
-import { TimelineColumn } from '@/components/TimelineColumn';
+import { TimelineColumn, type ResizePreview } from '@/components/TimelineColumn';
 import { timeToMinutes } from '@/hooks/useCurrentTime';
 import { getTaskScheduleTime } from '@/utils/taskVisibility';
 import { eventSpansDate, useCalendarStore } from '@/store/calendarStore';
@@ -30,7 +30,9 @@ export function SplitDay({ tasks, date, nowMinutes, isToday, startHour, endHour 
   // Keep the approved spacious layout for short days, but fit longer
   // configured hours without forcing the user to scroll immediately.
   const creation = useCreationRange();
-  const activeDrag = useScheduledDragStore(s => s.active) || (creation[0]?.date === date && !creation[0].editing);
+  const resize = useState<ResizePreview | null>(null);
+  const [preview] = resize;
+  const activeDrag = useScheduledDragStore(s => s.active) || !!preview || (creation[0]?.date === date && !creation[0].editing);
   const preferredScale = Math.max(fit ? 32 : 48, Math.floor(space / rows));
   // All zoom requests operate on the same two panes. A minute is relative to
   // that pane's start, not to a hidden full-day column.
@@ -204,6 +206,12 @@ export function SplitDay({ tasks, date, nowMinutes, isToday, startHour, endHour 
       <div className="split-day-grid" ref={grid}>
         {panes.map(({ label, from, until }) => {
           const visibleTasks = tasks.filter(task => {
+            if (preview?.id === task.id) {
+              const start = timeToMinutes(preview.time);
+              const offset = preview.edgeOffsetPx * 60 / scale;
+              return start + (preview.edge === 'top' ? offset : 0) < until * 60 &&
+                start + preview.duration + (preview.edge === 'bottom' ? offset : 0) > from * 60;
+            }
             const time = getTaskScheduleTime(task);
             if (!time) return false;
             const start = timeToMinutes(time);
@@ -214,7 +222,7 @@ export function SplitDay({ tasks, date, nowMinutes, isToday, startHour, endHour 
           return (
             <section key={label} data-timeline-pane={from === 12 ? 'end' : 'start'} aria-label={label} style={{ height: (until - from) * scale }}>
               <div className="split-day-track" style={{ top: (bounds.startHour - from) * scale }}>
-                <TimelineColumn sharedCreation={creation} date={date} tasks={visibleTasks} nowMinutes={nowMinutes}
+                <TimelineColumn sharedResize={resize} sharedCreation={creation} date={date} tasks={visibleTasks} nowMinutes={nowMinutes}
                   isToday={isToday} activeTaskIdOverride={activeTaskId} hourHeight={scale} {...bounds} visibleHours={{ from, until }}
                   onZoomToCluster={(_, targetScale, minute) => focusAt(Math.max(from * 60, Math.min(until * 60 - 1, minute)), targetScale)} />
               </div>

@@ -5,7 +5,7 @@ import { useTaskStore, Task } from '@/store/taskStore';
 import { useTimezoneStore } from '@/store/timezoneStore';
 import { eventSpansDate, useCalendarStore } from '@/store/calendarStore';
 import { calendarEventKey, convertedCalendarEventKeys } from '@/lib/calendarConversion';
-import { useCarryStore } from '@/store/carryStore';
+import { pickUpScheduledTask, useCarryStore } from '@/store/carryStore';
 import { useDragHandoffStore } from '@/store/dragHandoffStore';
 
 import { formatMinutes } from '@/lib/analytics';
@@ -263,18 +263,6 @@ export function CalendarView() {
     }, 400);
   }, [tasks, setEditingTask, completeTask, uncompleteTask]);
 
-  const carryPickup = (task: Task) => {
-    if (navigator.vibrate) navigator.vibrate(30);
-    useCarryStore.getState().pickup({
-      taskId: task.id,
-      title: task.title,
-      duration: task.duration || 30,
-      fromDate: task.date,
-      fromTime: task.time,
-      pickedUpAt: Date.now(),
-    });
-  };
-
   /** Portal to the day timeline (with optional zoom) so the existing drag
    *  system can take over via the handoff store. */
   const enterScheduleForDrag = (task: Task) => {
@@ -286,7 +274,6 @@ export function CalendarView() {
     setDaySubMode('timeline');
     setViewMode('day');
   };
-
 
   const monthKey = `${currentMonth.getFullYear()}-${currentMonth.getMonth()}`;
 
@@ -440,7 +427,10 @@ export function CalendarView() {
                     const { task } = row;
                     return <div
                       key={task.id}
-                      onPointerDown={(event) => taskRowPress.begin(event, () => carryPickup(task),
+                      onPointerDown={(event) => taskRowPress.begin(event, () => {
+                        pickUpScheduledTask(task);
+                        enterScheduleForDrag(task);
+                      },
                         task.time && task.type !== 'group' ? (ev) => {
                           useDragHandoffStore.getState().setHandoff({ taskId: task.id, pointerId: ev.pointerId,
                             pointerType: ev.pointerType, clientX: ev.clientX, clientY: ev.clientY, startedAt: Date.now() });

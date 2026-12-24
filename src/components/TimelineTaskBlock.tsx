@@ -2,16 +2,17 @@ import { useTaskStudy } from './TaskStudy';
 import { TaskResizeEdge, type ResizeStart } from './TaskResizeEdge';
 import { isPractice, useTutorialStore, WELCOME } from '@/tutorial/tutorialStore';
 import { useTaskTap } from '@/hooks/useTaskTap';
-import { bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, MOUSE_DRAG_SLOP, touchIntent, TASK_PRESS_SLOP } from '@/lib/taskPress';
+import { SCHEDULED_PICKUP_MS, bindTaskTouchGuard, isDirectTouch, TOUCH_DRAG_HOLD_MS, MOUSE_DRAG_SLOP, touchIntent, TASK_PRESS_SLOP } from '@/lib/taskPress';
 import { motionAllowed } from '@/hooks/useScheduleMotion';
 import { MutableRefObject, useLayoutEffect, useRef, useCallback, useEffect, useState } from 'react';
 import { Check } from 'lucide-react';
 import { useTimezoneStore, getTodayInTz } from '@/store/timezoneStore';
 import { Task, useTaskStore, isTaskStillRecurring } from '@/store/taskStore';
+import { useNoonWrap } from '@/hooks/useNoonWrap';
 import { findColumnAtPoint, isSplitDivider, localPlacement, paneStart } from '@/lib/timelineDrop';
 import { formatTime12h, timeToMinutes } from '@/hooks/useCurrentTime';
 import { useScheduledDragStore } from '@/store/scheduledDragStore';
-import { useCarryStore } from '@/store/carryStore';
+import { pickUpScheduledTask, useCarryStore } from '@/store/carryStore';
 import { useDragHandoffStore } from '@/store/dragHandoffStore';
 import { useColorSchemeStore } from '@/store/colorSchemeStore';
 import { END_HOUR, START_HOUR } from '@/components/TimelineColumn';
@@ -171,11 +172,13 @@ export function TimelineTaskBlock({
     const settle = elRef.current.animate([from, box], { duration: 100, easing: 'ease-out' });
     return () => settle.cancel();
   }, [isResizingThis, top, height]);
+  const noon = useNoonWrap();
   const edgeScroll = useRef<ReturnType<typeof createTimelineDragAutoScroll> | null>(null);
   useEffect(() => () => edgeScroll.current?.stop(), [task.id]);
   const touchGuardRef = useRef<(() => void) | null>(null);
   const fromHandoffRef = useRef(false);
   const pendingHandoff = useRef(false);
+  const pickupTimer = useRef<number>();
   const readyTimer = useRef<number>();
   const [dragReady, setDragReady] = useState(false);
   const dragActivated = useRef(false);
@@ -188,6 +191,8 @@ export function TimelineTaskBlock({
   const releaseTouchGuard = () => {
     touchGuardRef.current?.();
     touchGuardRef.current = null;
+    noon.stop();
+    window.clearTimeout(pickupTimer.current);
     window.clearTimeout(readyTimer.current);
     clearHover();
   };
@@ -277,13 +282,24 @@ export function TimelineTaskBlock({
       isLinkedTask: !!(task.linked && task.linkedGroupId),
     });
 
+    if (!handoff && !practice && !task.id.startsWith('lib:')) {
+      pickupTimer.current = window.setTimeout(() => {
+        const drag = useScheduledDragStore.getState();
+        if (!pointerStartRef.current || drag.active || drag.taskId !== task.id) return;
+        pointerStartRef.current = null;
+        releaseTouchGuard();
+        setDragReady(false);
+        drag.cancel();
+        pickUpScheduledTask(task);
+      }, SCHEDULED_PICKUP_MS);
+    }
     if (touch && !handoff && task.id !== WELCOME) {
       readyTimer.current = window.setTimeout(() => {
         setDragReady(true);
         navigator.vibrate?.(15);
       }, TOUCH_DRAG_HOLD_MS);
     }
-  }, [isLocked, isResizingThis, task.id, task.date, task.time, task.duration, task.title, task.linked, task.linkedGroupId, dragOffsetRef, handleTaskClick, clippedStartPx]);
+  }, [isLocked, isResizingThis, task, practice, dragOffsetRef, handleTaskClick, clippedStartPx]);
 
   // Consume a drag handoff from DayListView: when the user starts dragging a
   // task in list view, we portal them into the timeline and replay a
@@ -357,6 +373,7 @@ export function TimelineTaskBlock({
           return;
         }
         if (distance < (touch ? TASK_PRESS_SLOP : MOUSE_DRAG_SLOP)) return;
+        window.clearTimeout(pickupTimer.current);
         window.clearTimeout(readyTimer.current);
         if (touch && elapsed < TOUCH_DRAG_HOLD_MS) navigator.vibrate?.(15);
         dragActivated.current = true;
@@ -370,7 +387,9 @@ export function TimelineTaskBlock({
       lastProjection.current = e;
       const previewY = clampTimelineDragPreviewY(e.clientX, e.clientY);
       const col = findColumnAtPoint(e.clientX, previewY, dragState.active);
-      if (!fromScroll) {
+      const wrapMinute = noon.project(col?.wrap, hourHeight, () => handleMove(e, true));
+      if (col?.wrap) edgeScroll.current?.stop();
+      else if (!fromScroll) {
         edgeScroll.current ??= createTimelineDragAutoScroll();
         edgeScroll.current.update(col?.element ?? null, e.clientX, e.clientY,
           () => handleMove(e, true), () => {
@@ -387,20 +406,18 @@ export function TimelineTaskBlock({
         return;
       }
       if (col) {
-        const colRect = col.element.getBoundingClientRect();
+        const pointerMin = wrapMinute ?? START_HOUR * 60 + (previewY - col.element.getBoundingClientRect().top) * 60 / hourHeight;
         const taskDuration = task.duration || 30;
         const { tasks: allTasks, routinesEnabled: routinesOn } = useTaskStore.getState();
-        const yInCol = previewY - colRect.top - dragState.grabOffsetY;
-        const rawMinutes = paneStart(col.element, START_HOUR * 60 + (yInCol / hourHeight) * 60, taskMinutes, taskDuration);
+        const rawMinutes = paneStart(col.element, pointerMin - dragState.grabOffsetY * 60 / hourHeight, taskMinutes, taskDuration);
         const copy = !pointerStartRef.current.touch && e.altKey && !practice && !task.id.startsWith('lib:');
         const series = !pointerStartRef.current.touch && e.shiftKey && dragState.isLinkedTask && !copy;
-        const pointerMin = START_HOUR * 60 + ((previewY - colRect.top) / hourHeight) * 60;
         const dragWindow = expandTimelineForDrag(rawMinutes, taskDuration, hourHeight, START_HOUR, END_HOUR);
         const snapped = dragWindow.minutes;
 
         // Require a deliberate pause over the same block. Leaving the target,
         // crossing the divider or holding a modifier resets the dwell.
-        const target = copy || series || practice ? undefined : allTasks.find(t => {
+        const target = col.wrap || copy || series || practice ? undefined : allTasks.find(t => {
           if (t.id === task.id || !t.time || t.date !== col.date || t.completed || t.archivedAt || t.inWaitingRoom) return false;
           const start = timeToMinutes(t.time);
           return pointerMin >= start && pointerMin < start + (t.duration || 30);
@@ -914,7 +931,7 @@ export function TimelineTaskBlock({
         )}
 
         {!isLocked && !practice && (
-          <TaskResizeEdge task={task} height={height} compact={isCompact} onStart={handleResizeStart} />
+          <TaskResizeEdge task={task} height={height} compact={isCompact} resizing={isResizingThis} onStart={handleResizeStart} />
         )}
       </div>
     </div>

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { minutesToTime, snapTo15 } from '@/hooks/useCurrentTime';
 import { TOUCH_DRAG_HOLD_MS, touchIntent } from '@/lib/taskPress';
+import { useNoonWrap } from './useNoonWrap';
+import { noonOverflow } from '@/lib/timelineDrop';
 import { isInsideTimelineViewport } from '@/lib/scheduleViewport';
 import { isInDropCooldown, useCarryStore } from '@/store/carryStore';
 import { getOccupiedSlots, wouldOverlap } from '@/utils/collisionDetection';
@@ -26,6 +28,7 @@ type Options = {
 // A split day owns one selection. Only the pane containing the earlier
 // endpoint mounts an input, even for a backwards drag starting after noon.
 export function useTimelineCreation({ date, startHour, endHour, hourHeight, column, proxy, visibleHours, shared, group }: Options) {
+  const edge = useNoonWrap();
   const local = useCreationRange();
   const [range, setRange] = shared ?? local;
   const dismiss = useCallback(() => setRange(null), [setRange]);
@@ -45,17 +48,21 @@ export function useTimelineCreation({ date, startHour, endHour, hourHeight, colu
     const grid = el.closest('.split-day-grid');
     const lower = startHour * 60;
     const upper = endHour * 60;
-    function minute(x: number, y: number) {
+    function minute(x: number, y: number, update?: () => void) {
       // Each track has the same midnight origin, shifted under a clipped pane.
       const target = grid
         ? Array.from(grid.querySelectorAll<HTMLElement>('[data-timeline-column]')).find(col => isInsideTimelineViewport(col, x, y))
         : el;
-      if (!target) return null;
-      const value = lower + (y - target.getBoundingClientRect().top) * 60 / hourHeight;
+      const overflow = !target && grid && gesture.current ? noonOverflow(grid, x, y) : null;
+      const value = target ? lower + (y - target.getBoundingClientRect().top) * 60 / hourHeight
+        : edge.project(overflow?.wrap, hourHeight, update);
+      if (target) edge.stop();
+      if (value === null) return null;
       return Math.min(upper, Math.max(lower, snapTo15(value)));
     }
     function clear() {
       if (!gesture.current) return;
+      edge.stop();
       window.clearTimeout(gesture.current.timer);
       gesture.current = null;
       setRange(null);
@@ -113,13 +120,18 @@ export function useTimelineCreation({ date, startHour, endHour, hourHeight, colu
       }
       if (event.cancelable) event.preventDefault();
       if (distance > 4) window.clearTimeout(g.timer);
-      const end = minute(x, y);
-      if (end !== null) show(end);
+      function refresh() {
+        if (gesture.current !== g) return;
+        const end = minute(x, y, refresh);
+        if (end !== null) show(end);
+      }
+      refresh();
     }
     function finish(x: number, y: number) {
       const g = gesture.current;
       if (!g) return;
       const end = minute(x, y);
+      edge.stop();
       if (!g.armed || end === null) return clear();
       window.clearTimeout(g.timer);
       show(end, true);
@@ -179,7 +191,7 @@ export function useTimelineCreation({ date, startHour, endHour, hourHeight, colu
       window.removeEventListener('blur', clear);
       window.removeEventListener('keydown', key);
     };
-  }, [column, date, startHour, endHour, hourHeight, group, proxy, setRange]);
+  }, [column, date, startHour, endHour, hourHeight, group, proxy, setRange, edge]);
 
   return { editing, preview: editing ? null : active, dismiss };
 }

@@ -8,7 +8,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useTaskStore, Task } from '@/store/taskStore';
 import { useTouchDragStore } from '@/store/touchDragStore';
 import { useCalendarStore } from '@/store/calendarStore';
-import { useCarryStore } from '@/store/carryStore';
+import { pickUpScheduledTask, useCarryStore } from '@/store/carryStore';
 import { useLibraryDragStore } from '@/store/libraryDragStore';
 import { useDragHandoffStore } from '@/store/dragHandoffStore';
 import { useCurrentTime, formatTime12h } from '@/hooks/useCurrentTime';
@@ -285,20 +285,6 @@ export function DayListView() {
     setDaySubMode('timeline');
   };
 
-  /** Long-press (still) → pick the task up into carry mode so the user can
-   *  navigate dates while holding it. Mirrors the timeline carry behaviour. */
-  const carryPickup = (task: Task) => {
-    if (navigator.vibrate) navigator.vibrate(30);
-    useCarryStore.getState().pickup({
-      taskId: task.id,
-      title: task.title,
-      duration: task.duration || 30,
-      fromDate: task.date,
-      fromTime: task.time,
-      pickedUpAt: Date.now(),
-    });
-  };
-
   // Swipe handlers
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
     if (useTouchDragStore.getState().dragging) return;
@@ -543,7 +529,10 @@ export function DayListView() {
         data-completed={!!task.completed}
         data-current={isCurrentTask || undefined}
         data-child={isChild || undefined}
-        onPointerDown={(event) => taskRowPress.begin(event, () => carryPickup(task),
+        onPointerDown={(event) => taskRowPress.begin(event, () => {
+          pickUpScheduledTask(task);
+          enterScheduleForDrag(task, { zoomToTask: false });
+        },
           task.time && task.type !== 'group' ? (ev) => {
             useDragHandoffStore.getState().setHandoff({ taskId: task.id, pointerId: ev.pointerId,
               pointerType: ev.pointerType, clientX: ev.clientX, clientY: ev.clientY, startedAt: Date.now() });

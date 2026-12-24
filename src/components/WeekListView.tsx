@@ -13,7 +13,7 @@ import { useWeekPosition } from '@/hooks/useWeekPosition';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { useTaskStore, Task } from '@/store/taskStore';
-import { useCarryStore } from '@/store/carryStore';
+import { pickUpScheduledTask } from '@/store/carryStore';
 import { useDragHandoffStore } from '@/store/dragHandoffStore';
 import { useCalendarStore } from '@/store/calendarStore';
 import { useCurrentTime, formatTime12h, getWeekBounds } from '@/hooks/useCurrentTime';
@@ -127,18 +127,6 @@ export function WeekListView() {
     setViewMode('week');
   };
 
-  const carryPickup = (task: Task) => {
-    if (navigator.vibrate) navigator.vibrate(30);
-    useCarryStore.getState().pickup({
-      taskId: task.id,
-      title: task.title,
-      duration: task.duration || 30,
-      fromDate: task.date,
-      fromTime: task.time,
-      pickedUpAt: Date.now(),
-    });
-  };
-
   const tasksFor = (date: string) =>
     tasks
       .filter((t) => t.date === date && shouldShowScheduledTask(t, { showCompleted: showCompletedTasks, routinesEnabled }))
@@ -185,7 +173,10 @@ export function WeekListView() {
         data-completed={!!task.completed}
         data-current={isCurrentTask || undefined}
         data-past={isPast || undefined}
-        onPointerDown={(event) => taskRowPress.begin(event, () => carryPickup(task),
+        onPointerDown={(event) => taskRowPress.begin(event, () => {
+          pickUpScheduledTask(task);
+          enterWeekScheduleForTask(task);
+        },
           task.time && task.type !== 'group' ? (ev) => {
             useDragHandoffStore.getState().setHandoff({ taskId: task.id, pointerId: ev.pointerId,
               pointerType: ev.pointerType, clientX: ev.clientX, clientY: ev.clientY, startedAt: Date.now() });

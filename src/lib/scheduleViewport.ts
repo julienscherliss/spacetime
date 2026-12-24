@@ -49,6 +49,14 @@ export function isInsideTimelineViewport(element: HTMLElement, x: number, y: num
     const top = rect.top - (pane.dataset.timelinePane === 'start' ? edge : 0);
     const bottom = rect.bottom + (pane.dataset.timelinePane === 'end' ? edge : 0);
     if (x < rect.left || x > rect.right || y < top || y > bottom) return false;
+  }
+  return isInsideScheduleArea(element, x, y);
+}
+
+// A drag may continue through noon in the space beyond a clipped pane,
+// but it must still respect the scrollport, header and bottom navigation.
+export function isInsideScheduleArea(element: HTMLElement, x: number, y: number): boolean {
+  if (element.closest('[data-timeline-pane]')) {
     const header = document.querySelector<HTMLElement>('[data-schedule-header]');
     const nav = document.querySelector<HTMLElement>('.paper-bottom-nav');
     if (header && y < header.getBoundingClientRect().bottom) return false;

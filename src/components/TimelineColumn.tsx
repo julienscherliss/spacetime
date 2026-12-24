@@ -1,5 +1,6 @@
 import { detachScheduledTask } from '@/lib/detachScheduledTask';
-import { localPlacement, paneStart } from '@/lib/timelineDrop';
+import { useNoonWrap } from '@/hooks/useNoonWrap';
+import { findColumnAtPoint, localPlacement, paneStart } from '@/lib/timelineDrop';
 import { useTimelineCreation, type useCreationRange } from '@/hooks/useTimelineCreation';
 import type { ResizeEdge, ResizeStart } from './TaskResizeEdge';
 import { isPractice, practiceTitles, useTutorialStore } from '@/tutorial/tutorialStore';
@@ -148,7 +149,16 @@ function detachForMove(id: string) {
   if (tasks !== updated) useTaskStore.setState({ tasks: updated });
 }
 
+export type ResizePreview = {
+  id: string;
+  edge: 'top' | 'bottom';
+  edgeOffsetPx: number;
+  time: string;
+  duration: number;
+};
+
 interface TimelineColumnProps {
+  sharedResize?: [ResizePreview | null, (value: ResizePreview | null) => void];
   sharedCreation?: ReturnType<typeof useCreationRange>;
   date: string;
   tasks: Task[];
@@ -398,6 +408,7 @@ export function TimelineColumn({
   endHour: endHourProp,
   visibleHours,
   sharedCreation,
+  sharedResize,
   onZoomToCluster,
   onZoomToSlot,
 }: TimelineColumnProps) {
@@ -435,20 +446,19 @@ export function TimelineColumn({
   const didDragRef = useRef(false);
   const dragOffsetRef = useRef(0);
 
-  const [resizing, setResizing] = useState<{
+  const [resizeGesture, setResizing] = useState<{
     id: string;
     edge: ResizeEdge;
+    startX: number;
     startY: number;
     origTime: string;
     origDuration: number;
   } | null>(null);
 
-  const [resizePreview, setResizePreview] = useState<{
-    edge: 'top' | 'bottom';
-    edgeOffsetPx: number;
-    time: string;
-    duration: number;
-  } | null>(null);
+  const localResize = useState<ResizePreview | null>(null);
+  const [resizePreview, setResizePreview] = sharedResize ?? localResize;
+  const resizing = resizeGesture ?? resizePreview;
+  const noon = useNoonWrap();
   const resizeCommitRef = useRef<{ time: string; duration: number } | null>(null);
 
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -757,6 +767,7 @@ export function TimelineColumn({
     setResizing({
       id: task.id,
       edge,
+      startX: 'touches' in e ? e.touches[0].clientX : e.clientX,
       startY: clientY,
       origTime: task.time || '09:00',
       origDuration: task.duration || 30,
@@ -764,10 +775,28 @@ export function TimelineColumn({
   }, []);
 
   useEffect(() => {
+    // Only the originating column owns the gesture. Both render its preview.
+    const resizing = resizeGesture;
     if (!resizing) return;
-    const handleMove = (clientY: number) => {
-      const deltaY = clientY - resizing.startY;
-      const deltaMinutes = (deltaY / HOUR_HEIGHT) * 60;
+    const source = colRef.current;
+    const split = source?.closest('.split-day-grid');
+    const origStartMin = timeToMinutes(resizing.origTime);
+    const origEndMin = origStartMin + resizing.origDuration;
+    const handleMove = (clientX: number, clientY: number) => {
+      const target = split ? findColumnAtPoint(clientX, clientY) : null;
+      const wrap = noon.project(target?.wrap, HOUR_HEIGHT, () => handleMove(clientX, clientY));
+      if (split && !target) return;
+      // A cross-pane pull follows the destination clock. On the original
+      // pane keep the grip offset, including the middle of a tiny block.
+      const destination = wrap ?? (target && target.element !== source
+        ? START_HOUR * 60 + (clientY - target.element.getBoundingClientRect().top) * 60 / HOUR_HEIGHT
+        : null);
+      const auto = resizing.edge === 'auto';
+      const upwardPull = destination === null ? clientY < resizing.startY : destination < origStartMin;
+      const edge = resizing.edge === 'auto' ? (upwardPull ? 'top' : 'bottom') : resizing.edge;
+      const deltaMinutes = destination === null
+        ? (clientY - resizing.startY) * 60 / HOUR_HEIGHT
+        : destination - (edge === 'top' ? origStartMin : origEndMin);
 
       // Get collision bounds. When resizing a Group container, its own children
       // should not block the resize. When resizing a child inside a Group, its
@@ -787,12 +816,6 @@ export function TimelineColumn({
         }
         return true;
       });
-      const origStartMin = timeToMinutes(resizing.origTime);
-      const origEndMin = origStartMin + resizing.origDuration;
-      // Re-evaluate from the original press, so crossing back over it
-      // switches ends without moving or shrinking the original block.
-      const auto = resizing.edge === 'auto';
-      const edge = resizing.edge === 'auto' ? (deltaY < 0 ? 'top' : 'bottom') : resizing.edge;
       const bounds = clampResize(resizing.id, edge, origStartMin, origEndMin, occupiedSlots, 0, 24 * 60);
       const stepSnap = isGroupChild ? (m: number) => Math.round(m / 5) * 5 : snapTo15;
       const minDur = isGroupChild ? 5 : 15;
@@ -800,12 +823,13 @@ export function TimelineColumn({
       if (auto) {
         const upward = edge === 'top';
         const room = Math.max(0, upward ? origStartMin - bounds.minStart : bounds.maxEnd - origEndMin);
-        const extension = Math.min(room, stepSnap(Math.abs(deltaMinutes)));
-        const visual = Math.min(room, Math.abs(deltaMinutes));
+        const change = Math.max(0, upward ? -deltaMinutes : deltaMinutes);
+        const extension = Math.min(room, stepSnap(change));
+        const visual = Math.min(room, change);
         const time = upward ? minutesToTime(origStartMin - extension) : resizing.origTime;
         resizeCommitRef.current = { time, duration: resizing.origDuration + extension };
         setResizePreview({
-          ...resizeCommitRef.current, edge,
+          id: resizing.id, ...resizeCommitRef.current, edge,
           edgeOffsetPx: (visual - extension) * (upward ? -1 : 1) * HOUR_HEIGHT / 60,
         });
       } else if (edge === 'bottom') {
@@ -817,31 +841,38 @@ export function TimelineColumn({
         const finalDuration = Math.max(minDur, clampedEnd - origStartMin);
         resizeCommitRef.current = { time: resizing.origTime, duration: finalDuration };
         const visualEnd = Math.max(origStartMin + minDur, Math.min(bounds.maxEnd, origEndMin + deltaMinutes));
-        setResizePreview({ ...resizeCommitRef.current, edge, edgeOffsetPx: (visualEnd - origStartMin - finalDuration) * HOUR_HEIGHT / 60 });
+        setResizePreview({ id: resizing.id, ...resizeCommitRef.current, edge, edgeOffsetPx: (visualEnd - origStartMin - finalDuration) * HOUR_HEIGHT / 60 });
       } else {
         const origStart = timeToMinutes(resizing.origTime);
         const newStart = stepSnap(origStart + deltaMinutes);
         // Clamp start to not go past previous task
-        const clampedStart = Math.max(newStart, bounds.minStart);
+        const clampedStart = Math.min(origEndMin - minDur, Math.max(newStart, bounds.minStart));
         const newDuration = resizing.origDuration + (origStart - clampedStart);
         if (newDuration >= minDur) {
           resizeCommitRef.current = { time: minutesToTime(clampedStart), duration: newDuration };
           const visualStart = Math.min(origEndMin - minDur, Math.max(bounds.minStart, origStart + deltaMinutes));
-          setResizePreview({ ...resizeCommitRef.current, edge, edgeOffsetPx: (visualStart - clampedStart) * HOUR_HEIGHT / 60 });
+          setResizePreview({ id: resizing.id, ...resizeCommitRef.current, edge, edgeOffsetPx: (visualStart - clampedStart) * HOUR_HEIGHT / 60 });
         }
       }
     };
-    const handleMouseMove = (e: MouseEvent) => handleMove(e.clientY);
+    const handleMouseMove = (e: MouseEvent) => handleMove(e.clientX, e.clientY);
     const handleTouchMove = (e: TouchEvent) => {
       if (e.touches.length !== 1) return handleCancel();
       e.preventDefault();
-      handleMove(e.touches[0].clientY);
+      handleMove(e.touches[0].clientX, e.touches[0].clientY);
     };
     const handleCancel = () => {
       resizeCommitRef.current = null;
       handleUp();
     };
-    const handleUp = () => {
+    const handleUp = (e?: MouseEvent | TouchEvent) => {
+      const point = e && ('changedTouches' in e ? e.changedTouches?.[0] : e);
+      if (split && point) {
+        if ((point.clientX === resizing.startX && point.clientY === resizing.startY) ||
+            !findColumnAtPoint(point.clientX, point.clientY)) resizeCommitRef.current = null;
+        else handleMove(point.clientX, point.clientY);
+      }
+      noon.stop();
       const commit = resizeCommitRef.current;
       resizeCommitRef.current = null;
       if (commit && (commit.time !== resizing.origTime || commit.duration !== resizing.origDuration)) {
@@ -852,6 +883,8 @@ export function TimelineColumn({
       setResizePreview(null);
       setTimeout(() => { didDragRef.current = false; }, 50);
     };
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') handleCancel(); };
+    window.addEventListener('keydown', escape);
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleUp);
     window.addEventListener('touchmove', handleTouchMove, { passive: false });
@@ -859,6 +892,8 @@ export function TimelineColumn({
     window.addEventListener('touchcancel', handleCancel);
     window.addEventListener('blur', handleCancel);
     return () => {
+      noon.stop();
+      window.removeEventListener('keydown', escape);
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleUp);
       window.removeEventListener('touchmove', handleTouchMove);
@@ -866,7 +901,7 @@ export function TimelineColumn({
       window.removeEventListener('touchcancel', handleCancel);
       window.removeEventListener('blur', handleCancel);
     };
-  }, [resizing, resizeTask, HOUR_HEIGHT, date, routinesEnabled]);
+  }, [resizeGesture, resizeTask, HOUR_HEIGHT, date, routinesEnabled, noon, setResizePreview]);
 
   const handleNewTaskSubmit = useCallback((selection?: { title?: string; category?: string; dueDate?: string }) => {
     // Read from refs so values set synchronously (e.g. by TagAutocomplete just
@@ -945,7 +980,7 @@ export function TimelineColumn({
   const carryTapRef = useRef<{ x: number; y: number } | null>(null);
 
   const handleCarryPointerDown = useCallback((e: React.PointerEvent) => {
-    if (!useCarryStore.getState().carried) return;
+    if (!useCarryStore.getState().carried) { carryTapRef.current = null; return; }
     carryTapRef.current = { x: e.clientX, y: e.clientY };
   }, []);
 
@@ -1246,12 +1281,14 @@ export function TimelineColumn({
         return;
       }
 
-      if (colRef.current && !isInsideTimelineViewport(colRef.current, e.clientX, e.clientY)) {
-        // Split Day has two columns on the same date. A release in the
-        // other visible pane belongs to that pane, not to this listener.
-        if (visibleHours && Array.from(document.querySelectorAll<HTMLElement>('[data-timeline-pane] [data-timeline-column]'))
-          .some(col => col !== colRef.current && isInsideTimelineViewport(col, e.clientX, e.clientY))) return;
-        useScheduledDragStore.getState().cancel();
+      if (visibleHours) {
+        // Both columns listen for the same release. Only the destination
+        // owns it, including a vertical continuation through noon.
+        const target = findColumnAtPoint(e.clientX, e.clientY);
+        if (!target) { state.cancel(); return; }
+        if (target.element !== colRef.current) return;
+      } else if (colRef.current && !isInsideTimelineViewport(colRef.current, e.clientX, e.clientY)) {
+        state.cancel();
         return;
       }
 

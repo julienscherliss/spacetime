@@ -1,6 +1,8 @@
 // A moving finger is a scroll until it has deliberately rested on a task.
 // These timings are shared by the timeline, agenda, and task-source lists.
 export const TOUCH_DRAG_HOLD_MS = 300;
+// Scheduled tasks need a longer stationary press so a slow drag still wins.
+export const SCHEDULED_PICKUP_MS = 1500;
 export const TOUCH_CARRY_HOLD_MS = 1000;
 export const TASK_PRESS_SLOP = 8;
 
