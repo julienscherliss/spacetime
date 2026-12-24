@@ -1,5 +1,8 @@
 {
   "appId": "com.julienscherliss.spacetime",
+  "protocols": [
+    { "name": "Spacetime sign-in", "schemes": ["com.spacetimelabs.spacetime"] }
+  ],
   "directories": {
     "buildResources": "resources"
   },
@@ -35,5 +38,6 @@
     "gatekeeperAssess": false,
     "artifactName": "Spacetime-${version}-${arch}.${ext}"
   },
+  "afterPack": "scripts/task-titles.js",
   "afterSign": "scripts/notarize.js"
 }
